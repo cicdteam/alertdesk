@@ -2,6 +2,8 @@ module github.com/cicdteam/alertdesk
 
 go 1.27.0
 
+toolchain go1.27.5
+
 ignore ./web/node_modules
 
 require (
