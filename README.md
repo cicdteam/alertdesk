@@ -19,10 +19,10 @@ This starts a one-node Kubernetes with broken demo workloads, VictoriaMetrics, v
 
 ## Install
 
-alertdesk runs in Kubernetes >= 1.30 from the chart in `deploy/helm/alertdesk` and needs a Postgres of its own:
+alertdesk runs in Kubernetes >= 1.30 and needs a Postgres of its own:
 
-    kubectl apply -f deploy/kubernetes/rbac.yaml
-    helm install alertdesk deploy/helm/alertdesk -n alertdesk -f values.yaml
+    kubectl apply -f https://github.com/cicdteam/alertdesk/releases/latest/download/rbac.yaml
+    helm install alertdesk oci://ghcr.io/cicdteam/charts/alertdesk -n alertdesk -f values.yaml
 
 What goes into `values.yaml`, and the access to other clusters, are in [docs/install.md](docs/install.md).
 
