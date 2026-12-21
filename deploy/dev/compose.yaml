@@ -15,7 +15,7 @@ services:
   # The directory, not the file: a bind-mounted file keeps its old content
   # once an editor replaces it, so a restart would not apply an edit.
   am-a: &am
-    image: prom/alertmanager:v0.28.1
+    image: prom/alertmanager:v0.35.1
     command: ["--config.file=/config/alertmanager.yml", "--storage.path=/alertmanager"]
     volumes:
       - .:/config:ro
@@ -33,7 +33,7 @@ services:
   # A one-node Kubernetes with the demo workloads of seed/workloads.yaml.
   # k3s needs a privileged container, as kind and k3d do.
   k3s:
-    image: rancher/k3s:v1.37.3-k3s1
+    image: rancher/k3s:v1.37.4-k3s1
     command:
       - server
       - --disable=traefik,servicelb,metrics-server,local-storage
@@ -48,7 +48,7 @@ services:
       - kube:/kube
       - k3s:/var/lib/rancher/k3s
   seed:
-    image: rancher/k3s:v1.37.3-k3s1
+    image: rancher/k3s:v1.37.4-k3s1
     entrypoint: ["/bin/sh", "/seed/seed.sh"]
     volumes:
       - kube:/kube
