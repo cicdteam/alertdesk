@@ -1,10 +1,10 @@
 # Install
 
-alertdesk runs in Kubernetes >= 1.30 from the chart in `deploy/helm/alertdesk`, with the image `ghcr.io/cicdteam/alertdesk`. Until a release is published there, build the image with `make image`, push it to your registry and set `image.repository` and `image.tag`. It needs a Postgres of its own: the chart does not ship one (see [Database](database.md)). Two replicas run by default, both serving the UI and the webhook; one of them is the leader that polls (see [Monitoring alertdesk](monitoring.md)).
+alertdesk runs in Kubernetes >= 1.30 from the chart `oci://ghcr.io/cicdteam/charts/alertdesk`, with the image `ghcr.io/cicdteam/alertdesk` (amd64 and arm64) of the same version; [releases](https://github.com/cicdteam/alertdesk/releases) list the versions. To run your own build, `make image`, push it to your registry and set `image.repository` and `image.tag`. It needs a Postgres of its own: the chart does not ship one (see [Database](database.md)). Two replicas run by default, both serving the UI and the webhook; one of them is the leader that polls (see [Monitoring alertdesk](monitoring.md)).
 
 1. In every cluster alertdesk should snapshot, apply the read-only access (see [Kubernetes access](kubernetes.md)). This also creates the namespace `alertdesk` in the cluster alertdesk itself runs in:
 
-        kubectl apply -f deploy/kubernetes/rbac.yaml
+        kubectl apply -f https://github.com/cicdteam/alertdesk/releases/latest/download/rbac.yaml
 
 2. Put the secrets into a Secret. Every key becomes an environment variable of alertdesk, and the configuration refers to it as `${NAME}`:
 
@@ -64,7 +64,7 @@ alertdesk runs in Kubernetes >= 1.30 from the chart in `deploy/helm/alertdesk`, 
 
 5. Install, then open it through a port-forward or the chart's ingress (`ingress.enabled`, `ingress.className`, `ingress.host`, `ingress.tls`, `ingress.annotations`). Behind an ingress set both `client_ip_header: X-Forwarded-For` and `trusted_proxies` (the pod network) under `auth:`, and add the NetworkPolicy from [Login](login.md); without the header the login limit counts every user as the ingress's one address:
 
-        helm install alertdesk deploy/helm/alertdesk -n alertdesk -f values.yaml
+        helm install alertdesk oci://ghcr.io/cicdteam/charts/alertdesk -n alertdesk -f values.yaml
         kubectl -n alertdesk port-forward svc/alertdesk 8080
 
 A change of `config` or `secretEnv` rolls the pods on `helm upgrade`; after changing `existingSecret` run `kubectl -n alertdesk rollout restart deployment/alertdesk`. Metrics are off by default: `metrics.enabled: true` opens port `metrics` (9090) on every pod and the Service `alertdesk-metrics`, scraped through its endpoints pod by pod (its one address would reach one replica at a time). Then add the scrape object: `metrics.serviceMonitor.enabled` for prometheus-operator, `metrics.vmServiceScrape.enabled` for the VictoriaMetrics operator, one or both, each with its own `labels` (what the scraper's selector expects) and `interval`. That port has no authentication, so it is never on the Service `service.type` may expose, nor on the ingress, which serves only port `http` (8080). Other values: `image`, `replicaCount`, `topologySpread.maxSkew` (spread the replicas over nodes, off by default), `resources` (alertdesk sets its Go soft memory limit to 90% of the container's memory limit itself, so the GC works harder near it instead of the pod being OOM-killed; `GOMEMLIMIT` in the environment, e.g. through `secretEnv`, overrides it), `secretEnv` (env vars kept in a Secret the chart owns), `service.type`, `podAnnotations`, `nodeSelector`, `tolerations`, `affinity`. The pods run as non-root with a read-only root filesystem and no automatically mounted service account token (the token of step 4 is mounted on purpose), and pass the Pod Security `restricted` profile.
