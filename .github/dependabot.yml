@@ -1,0 +1,45 @@
+# Weekly dependency updates. Minor and patch updates of one ecosystem come in
+# one pull request, each major update in its own.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      go:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+    groups:
+      web:
+        update-types: [minor, patch]
+
+  # Base images of the Dockerfile, pinned by digest.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      images:
+        update-types: [minor, patch]
+
+  # Images of the dev stack and e2e.
+  - package-ecosystem: docker-compose
+    directory: /deploy/dev
+    schedule:
+      interval: weekly
+    groups:
+      dev-stack:
+        update-types: [minor, patch]
