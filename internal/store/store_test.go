@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Andrei Taranik
+
+package store_test
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"net/url"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/cicdteam/alertdesk/internal/store"
+	"github.com/cicdteam/alertdesk/internal/store/storetest"
+)
+
+func TestMigrateIdempotent(t *testing.T) {
+	s := storetest.New(t)
+	if err := s.Migrate(context.Background()); err != nil {
+		t.Errorf("second Migrate() = %v, want nil", err)
+	}
+}
+
+func TestMigrateConcurrent(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	a, err := store.Open(ctx, storetest.URL(t, s))
+	if err != nil {
+		t.Fatalf("Open() = %v", err)
+	}
+	defer a.Close()
+	b, err := store.Open(ctx, storetest.URL(t, s))
+	if err != nil {
+		t.Fatalf("Open() = %v", err)
+	}
+	defer b.Close()
+
+	var wg sync.WaitGroup
+	for _, x := range []*store.Store{a, b} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := x.Migrate(ctx); err != nil {
+				t.Errorf("Migrate() = %v, want nil", err)
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestMigrateWaitsWithDeadline(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	conn, err := pgx.ConnectConfig(ctx, s.ConnConfig())
+	if err != nil {
+		t.Fatalf("ConnectConfig() = %v", err)
+	}
+	defer conn.Close(ctx)
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended(current_schema() || ':migrate', 0))"); err != nil {
+		t.Fatalf("lock = %v", err)
+	}
+
+	cctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if err := s.Migrate(cctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Migrate() = %v, want error wrapping context.DeadlineExceeded", err)
+	}
+}
+
+func TestOpenAppliesSafetyDefaults(t *testing.T) {
+	base := storetest.New(t)
+	ctx := context.Background()
+	show := func(t *testing.T, u, param string) string {
+		t.Helper()
+		s, err := store.Open(ctx, u)
+		if err != nil {
+			t.Fatalf("Open() = %v", err)
+		}
+		defer s.Close()
+		conn, err := pgx.ConnectConfig(ctx, s.ConnConfig())
+		if err != nil {
+			t.Fatalf("ConnectConfig() = %v", err)
+		}
+		defer conn.Close(ctx)
+		var v string
+		if err := conn.QueryRow(ctx, "SHOW "+param).Scan(&v); err != nil {
+			t.Fatalf("SHOW %s = %v", param, err)
+		}
+		return v
+	}
+
+	u := storetest.URL(t, base)
+	for param, want := range map[string]string{"idle_in_transaction_session_timeout": "1min", "tcp_user_timeout": "30000"} {
+		if got, err := base.PoolSetting(ctx, param); got != want || err != nil {
+			t.Errorf("pool %s = %q, %v, want %q", param, got, err, want)
+		}
+	}
+	if got, want := show(t, u, "idle_in_transaction_session_timeout"), "1min"; got != want {
+		t.Errorf("idle_in_transaction_session_timeout = %q, want %q", got, want)
+	}
+	if got, want := show(t, u, "tcp_keepalives_idle"), "30"; got != want {
+		t.Errorf("tcp_keepalives_idle = %q, want %q", got, want)
+	}
+
+	pu, err := url.Parse(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := pu.Query()
+	q.Set("idle_in_transaction_session_timeout", "5000")
+	pu.RawQuery = q.Encode()
+	if got, want := show(t, pu.String(), "idle_in_transaction_session_timeout"), "5s"; got != want {
+		t.Errorf("explicit idle_in_transaction_session_timeout = %q, want %q", got, want)
+	}
+}
+
+// PgBouncer refuses startup parameters it does not track, so the safety
+// settings must not travel in the startup packet.
+func TestOpenSendsNoExtraStartupParams(t *testing.T) {
+	u, got := storetest.StartupParams(t)
+	if _, err := store.Open(context.Background(), u); err == nil {
+		t.Fatal("Open() = nil, want the test server's refusal")
+	}
+	select {
+	case p := <-got:
+		if diff := cmp.Diff([]string{"database", "user"}, slices.Sorted(maps.Keys(p))); diff != "" {
+			t.Errorf("startup parameters mismatch (-want +got):\n%s", diff)
+		}
+	default:
+		t.Fatal("no connection reached the test server")
+	}
+}
+
+func TestNow(t *testing.T) {
+	s := storetest.New(t)
+	got, err := s.Now(context.Background())
+	if err != nil {
+		t.Fatalf("Now() = %v", err)
+	}
+	if d := time.Since(got).Abs(); d > 5*time.Second {
+		t.Errorf("Now() = %v, differs from local time by %v", got, d)
+	}
+}

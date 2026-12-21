@@ -1,0 +1,13 @@
+# vmalert-e2e's rules: the heartbeat of cluster e2e (compose.yaml) and the
+# broken rule of the dashboard's banner (web/e2e/behavior.spec.ts).
+groups:
+  - name: heartbeat
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels: {severity: none}
+  # Fails at every evaluation, as DemoBrokenRule of rules.yml.
+  - name: broken
+    rules:
+      - alert: E2EBrokenRule
+        expr: up / on() up

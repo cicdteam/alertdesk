@@ -1,0 +1,2 @@
+{"apiVersion":"autoscaling/v2","kind":"HorizontalPodAutoscaler","metadata":{"namespace":"shop","name":"api","uid":"u-hpa"},
+"spec":{"scaleTargetRef":{"apiVersion":"apps/v1","kind":"Deployment","name":"api"},"maxReplicas":5},"status":{"currentReplicas":3,"desiredReplicas":4}}

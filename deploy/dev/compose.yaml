@@ -1,0 +1,164 @@
+# The dev stack: make dev-up. Needs Docker with compose; nothing else on the
+# host. Published on 127.0.0.1 only; a port taken on the host moves with its
+# variable, e.g. VM_PORT=18428 make dev-up.
+name: alertdesk-dev
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      retries: 30
+
+  # The directory, not the file: a bind-mounted file keeps its old content
+  # once an editor replaces it, so a restart would not apply an edit.
+  am-a: &am
+    image: prom/alertmanager:v0.28.1
+    command: ["--config.file=/config/alertmanager.yml", "--storage.path=/alertmanager"]
+    volumes:
+      - .:/config:ro
+    ports: ["127.0.0.1:${AM_PORT:-9093}:9093"]
+  am-b:
+    <<: *am
+    ports: []
+  # The browser tests' Alertmanager (web/e2e/setup.ts): it sends only to
+  # alertdesk-e2e, so their alerts stay out of the demo.
+  am-e2e:
+    <<: *am
+    command: ["--config.file=/config/alertmanager-e2e.yml", "--storage.path=/alertmanager"]
+    ports: ["127.0.0.1:${AM_E2E_PORT:-9095}:9093"]
+
+  # A one-node Kubernetes with the demo workloads of seed/workloads.yaml.
+  # k3s needs a privileged container, as kind and k3d do.
+  k3s:
+    image: rancher/k3s:v1.37.3-k3s1
+    command:
+      - server
+      - --disable=traefik,servicelb,metrics-server,local-storage
+      - --tls-san=k3s
+      - --node-name=node-1
+    privileged: true
+    tmpfs: [/run, /var/run]
+    environment:
+      K3S_KUBECONFIG_OUTPUT: /kube/k3s.yaml
+      K3S_KUBECONFIG_MODE: "644"
+    volumes:
+      - kube:/kube
+      - k3s:/var/lib/rancher/k3s
+  seed:
+    image: rancher/k3s:v1.37.3-k3s1
+    entrypoint: ["/bin/sh", "/seed/seed.sh"]
+    volumes:
+      - kube:/kube
+      - kube-alertdesk:/alertdesk
+      - ./seed:/seed:ro
+      - ../kubernetes/rbac.yaml:/rbac.yaml:ro
+    depends_on: [k3s]
+
+  kube-state-metrics:
+    image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0
+    command:
+      - --kubeconfig=/kube/admin.kubeconfig
+      - --metric-labels-allowlist=pods=[app.kubernetes.io/name]
+    volumes: [kube:/kube]
+    depends_on:
+      seed: {condition: service_completed_successfully}
+  vm:
+    image: victoriametrics/victoria-metrics:v1.158.0
+    command: ["-promscrape.config=/etc/vm/scrape.yml", "-retentionPeriod=7d"]
+    volumes:
+      - ./scrape.yml:/etc/vm/scrape.yml:ro
+    ports: ["127.0.0.1:${VM_PORT:-8428}:8428"]
+  vmalert:
+    image: victoriametrics/vmalert:v1.158.0
+    command:
+      - -rule=/config/rules.yml
+      - -datasource.url=http://vm:8428
+      - -remoteWrite.url=http://vm:8428
+      - -remoteRead.url=http://vm:8428
+      - -notifier.url=http://am-a:9093
+      - -notifier.url=http://am-b:9093
+      - -external.url=http://127.0.0.1:${VMALERT_PORT:-8880}
+      - -evaluationInterval=15s
+    volumes:
+      - .:/config:ro # the directory, as for am-a
+    ports: ["127.0.0.1:${VMALERT_PORT:-8880}:8880"]
+    depends_on: [vm, am-a, am-b]
+  # The Watchdog, to am-e2e: without a heartbeat the dashboard shows cluster
+  # e2e as NO HEARTBEAT. And a broken rule, for the broken rules banner.
+  vmalert-e2e:
+    image: victoriametrics/vmalert:v1.158.0
+    command:
+      - -rule=/config/rules-e2e.yml
+      - -datasource.url=http://vm:8428
+      - -notifier.url=http://am-e2e:9093
+      - -evaluationInterval=15s
+    volumes:
+      - .:/config:ro
+    depends_on: [vm, am-e2e]
+
+  # Samba AD with the logins of ldap-seed.sh, on the TLS certificate of
+  # internal/auth/testdata (valid for the name ldap).
+  ldap:
+    image: smblds/smblds@sha256:af3586e5b73b159556af30b77bb73207cb60253e4281b698c58d6a846a3061f8
+    environment:
+      REALM: EXAMPLE.TEST
+      DOMAIN: EXAMPLE
+      ADMINPASS: Adm1n-Passw0rd! # test fixture, as in the Makefile's ldap-up
+    volumes:
+      - ../ldap-test/10-tls.sh:/entrypoint.d/10-tls.sh:ro
+      - ./ldap-seed.sh:/entrypoint.d/20-seed.sh:ro
+      - ../../internal/auth/testdata:/certs:ro
+    # Samba provisions the domain on its first start; LDAPS answers after.
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "636"]
+      interval: 2s
+      retries: 90
+
+  alertdesk-a: &alertdesk
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    command: ["-config", "/config/alertdesk.yaml"]
+    volumes:
+      - .:/config:ro # the directory, as for am-a
+      - ../../internal/auth/testdata/ca.pem:/etc/alertdesk/ldap-ca.pem:ro
+      - kube-alertdesk:/kube:ro # only its read-only token and the CA
+    depends_on:
+      postgres: {condition: service_healthy}
+      seed: {condition: service_completed_successfully}
+      ldap: {condition: service_healthy}
+    ports: ["127.0.0.1:${ALERTDESK_PORT:-8080}:8080"]
+  alertdesk-b:
+    <<: *alertdesk
+    ports: ["127.0.0.1:${ALERTDESK_B_PORT:-8081}:8080"]
+
+  # The browser tests' alertdesk (make e2e) on a database of its own,
+  # alertdesk_e2e: e2e-db creates it, make e2e empties it before each run.
+  e2e-db:
+    image: postgres:18
+    environment: {PGHOST: postgres, PGUSER: postgres, PGPASSWORD: postgres}
+    command:
+      - sh
+      - -c
+      - psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'alertdesk_e2e'" | grep -q 1 || createdb alertdesk_e2e
+    depends_on:
+      postgres: {condition: service_healthy}
+  alertdesk-e2e:
+    <<: *alertdesk
+    command: ["-config", "/config/alertdesk-e2e.yaml"]
+    # No Kubernetes behind the tests' instance, so no token either.
+    volumes:
+      - .:/config:ro
+      - ../../internal/auth/testdata/ca.pem:/etc/alertdesk/ldap-ca.pem:ro
+    depends_on:
+      e2e-db: {condition: service_completed_successfully}
+      ldap: {condition: service_healthy}
+    ports: ["127.0.0.1:${ALERTDESK_E2E_PORT:-8082}:8080"]
+
+volumes:
+  kube:
+  kube-alertdesk:
+  k3s:

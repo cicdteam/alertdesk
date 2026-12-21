@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Andrei Taranik
+
+import { Fragment, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { ApiError, sendJSON } from '../api/client';
+import type { ClusterRow, Dashboard as DashboardData, Row, RuleSource } from '../api/types';
+import { SeverityBadge } from '../components/Badges';
+import { Freshness, LoadFailed } from '../components/Freshness';
+import { appName } from '../lib/feed';
+import { feedUrl } from '../lib/feedUrl';
+import { formatTime, since } from '../lib/format';
+import { hintParts, hintTitle } from '../lib/hint';
+import { usePoll } from '../lib/usePoll';
+import { useSession } from '../session';
+import { SilenceById } from '../silence/SilenceById';
+
+// nonZero lists the buckets of order, then "?", that count above zero.
+function nonZero(counts: Record<string, number>, order: string[]): string[] {
+  return [...order, '?'].filter((b) => (counts[b] ?? 0) > 0);
+}
+
+// SourceLink names a rule source that cannot be read by its cluster and
+// address, says since when or else when it last failed, and leads to the
+// rules of the cluster.
+function SourceLink({ s, at }: { s: RuleSource; at: Date }) {
+  const { t } = useTranslation();
+  const source = s.url ? `${s.cluster} (${s.url})` : s.cluster;
+  let text = t('dashboard.brokenSource', { source });
+  if (s.last_ok_at) {
+    text = t('dashboard.brokenSourceSince', { source, time: formatTime(s.last_ok_at, at) });
+  } else if (s.last_error_at) {
+    text = t('dashboard.brokenSourceFailed', { source, time: formatTime(s.last_error_at, at) });
+  }
+  return <Link to={`/rules?${new URLSearchParams({ cluster: s.cluster })}`}>{text}</Link>;
+}
+
+// RefreshButton has the server poll the Alertmanagers of cluster at once and
+// calls onRefreshed on its answer; it is off and spins meanwhile. A failure
+// is said in the tile, not on the page, until the dashboard loads again (now,
+// the dashboard's time, changes).
+function RefreshButton({ cluster, now, onRefreshed }: { cluster: string; now: string; onRefreshed: () => void }) {
+  const { t } = useTranslation();
+  const [state, setState] = useState<'busy' | 'failed'>();
+  const [seen, setSeen] = useState(now);
+  if (seen !== now) {
+    setSeen(now);
+    if (state === 'failed') {
+      setState(undefined);
+    }
+  }
+  const label = t('dashboard.refresh', { cluster });
+  const refresh = () => {
+    setState('busy');
+    sendJSON('POST', `/api/v1/clusters/${encodeURIComponent(cluster)}/refresh`).then(
+      () => {
+        setState(undefined);
+        onRefreshed();
+      },
+      (e: unknown) => {
+        if (!(e instanceof ApiError)) {
+          throw e;
+        }
+        setState('failed');
+      },
+    );
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="refresh"
+        aria-label={label}
+        title={label}
+        disabled={state === 'busy'}
+        onClick={refresh}
+      >
+        {/* A circular arrow. */}
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          <path d="M12.5 1v3.5H9" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        </svg>
+      </button>
+      {state === 'failed' && (
+        <div role="alert" className="notice banner text">
+          {t('freshness.failed')}
+        </div>
+      )}
+    </>
+  );
+}
+
+// ClusterTile is the tile of one cluster: its firing counts, each a link to
+// those alerts in the feed, its state, its burst and the rule sources of
+// the cluster that cannot be read, and its refresh in the top-right corner;
+// now is the dashboard's time. The bar on top is grey while the cluster is
+// not heard from, else the color of its worst firing severity, else ok.
+function ClusterTile({
+  c,
+  order,
+  now,
+  sources,
+  onRefreshed,
+}: {
+  c: ClusterRow;
+  order: string[];
+  now: string;
+  sources: RuleSource[];
+  onRefreshed: () => void;
+}) {
+  const { t } = useTranslation();
+  const at = new Date(now);
+  const sinceAt = (iso?: string) => (iso ? ` ${t('dashboard.since', { time: formatTime(iso, at) })}` : '');
+  // Without data the stored counts are stale: no counts, never ok.
+  const noData = c.state === 'no_data';
+  const unheard = noData || c.state === 'no_heartbeat';
+  const firing = noData ? [] : nonZero(c.counts, order);
+  const worst = firing[0];
+  const bar = unheard ? 'state-gray' : worst ? `sev-${worst === '?' ? 'unknown' : worst}` : 'state-ok';
+  return (
+    <li className="panel tile">
+      <div className={`tile-bar ${bar}`} />
+      <div className="line">
+        <Link to={feedUrl({ cluster: c.name, status: 'firing' })}>{c.name}</Link>
+        {c.state === 'ok' && <span className="badge state-ok">{t('dashboard.ok')}</span>}
+        {firing.map((b) => (
+          // data-count is the number of alerts the link leads to, read by e2e/crawl.spec.ts.
+          <Link key={b} to={feedUrl({ cluster: c.name, status: 'firing', severity: [b] })} data-count={c.counts[b]}>
+            <SeverityBadge severity={b} order={order} count={c.counts[b]} />
+          </Link>
+        ))}
+        {!noData && c.silenced > 0 && <span className="muted">{t('dashboard.silenced', { count: c.silenced })}</span>}
+      </div>
+      <RefreshButton cluster={c.name} now={now} onRefreshed={onRefreshed} />
+      {unheard && (
+        <div className="text">
+          <b>{t(noData ? 'dashboard.noData' : 'dashboard.noHeartbeat')}</b>
+          {sinceAt(c.since) + (c.reason ? `: ${c.reason}` : '')}
+        </div>
+      )}
+      {c.burst && (
+        <div className="muted">
+          {t('dashboard.burst', { time: formatTime(c.burst.since, at), n: c.burst.count })}{' '}
+          <Link to={`/a/${c.burst.first_id}`}>{c.burst.first_title}</Link>{' '}
+          {/* data-count is the number of alerts the link leads to, read by e2e/crawl.spec.ts. */}
+          <Link
+            to={feedUrl({ cluster: c.name, status: 'firing', started_from: c.burst.since, started_to: c.burst.until })}
+            data-count={c.burst.count}
+          >
+            {t('dashboard.window')}
+          </Link>
+        </div>
+      )}
+      {sources.map((s) => (
+        <div key={s.origin}>
+          <SourceLink s={s} at={at} />
+        </div>
+      ))}
+    </li>
+  );
+}
+
+// FiringTable lists firing rows under title, unless there are none. A row
+// links its object (app or node) and each of its alertnames to their alerts
+// in the feed, and offers Silence by the preset of its object when it holds
+// one alertname (with more the preset would silence only one of them) to a
+// user with the right. The dialog stays open when its row goes away;
+// onSilenced is called once it created a silence.
+export function FiringTable({
+  title,
+  rows,
+  order,
+  now,
+  onSilenced,
+}: {
+  title: string;
+  rows: Row[];
+  order: string[];
+  now: string;
+  onSilenced?: () => void;
+}) {
+  const { t } = useTranslation();
+  const { can_silence } = useSession().me;
+  const [silencing, setSilencing] = useState<{ id: number; preset: 'app' | 'node' }>();
+  const at = new Date(now);
+  return (
+    <>
+      {rows.length > 0 && (
+        <>
+          <h3>{title}</h3>
+          <div className="scroll">
+            {/* The roles keep the table to screen readers when the phone
+                layout changes its display (WebKit drops it otherwise). */}
+            <table className="t firing" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">
+                    {t('dashboard.col.object')}
+                  </th>
+                  <th scope="col" role="columnheader">
+                    {t('dashboard.col.cluster')}
+                  </th>
+                  <th scope="col" role="columnheader">
+                    {t('dashboard.col.severity')}
+                  </th>
+                  <th scope="col" role="columnheader">
+                    {t('dashboard.col.alerts')}
+                  </th>
+                  <th scope="col" role="columnheader">
+                    {t('dashboard.col.since')}
+                  </th>
+                  <th scope="col" role="columnheader">
+                    {t('dashboard.col.reason')}
+                  </th>
+                  <th scope="col" role="columnheader" aria-label={t('dashboard.col.action')} />
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                {rows.map((r) => {
+                  const object = appName(r.app, r.namespace) || r.node;
+                  const by = r.app
+                    ? { app: r.app, ...(r.namespace && { labels: { namespace: r.namespace } }) }
+                    : r.node
+                      ? { node: r.node }
+                      : {};
+                  // The app preset matches the namespace too: an app without one has none.
+                  const preset = r.app ? (r.namespace ? 'app' : undefined) : r.node ? 'node' : undefined;
+                  const [only] = r.alertnames.length === 1 ? r.alertnames : [];
+                  return (
+                    <tr key={r.alert_id} role="row">
+                      <th scope="row" role="rowheader">
+                        {object ? (
+                          <Link to={feedUrl({ cluster: r.cluster, ...by, status: 'firing' })}>{object}</Link>
+                        ) : (r.nodes ?? 0) > 1 ? (
+                          t('dashboard.onNodes', { count: r.nodes })
+                        ) : (
+                          t('dashboard.wholeCluster')
+                        )}
+                      </th>
+                      <td role="cell">{r.cluster}</td>
+                      <td className="severity" role="cell">
+                        <SeverityBadge severity={r.severity} order={order} />
+                      </td>
+                      <td className="names" role="cell">
+                        {r.alertnames.map((n, i) => (
+                          <Fragment key={n.name}>
+                            {i > 0 && ', '}
+                            <Link to={feedUrl({ cluster: r.cluster, ...by, alertname: n.name, status: 'firing' })}>
+                              {n.name}
+                            </Link>
+                            {n.count > 1 && ` x${n.count}`}
+                          </Fragment>
+                        ))}
+                      </td>
+                      <td className="since mono" role="cell">{`${formatTime(r.since, at)} (${since(r.since, at)})`}</td>
+                      <td className="hint muted" role="cell" title={hintTitle(r.hint, t)}>
+                        {hintParts(r.hint, r.since, t).join(' | ')}
+                      </td>
+                      <td className="act" role="cell">
+                        {can_silence && only && preset && (
+                          <button
+                            type="button"
+                            aria-label={t('dashboard.silenceRow', { alertname: only.name, object })}
+                            onClick={() => setSilencing({ id: r.alert_id, preset })}
+                          >
+                            {t('feed.silence')}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {silencing && (
+        <SilenceById
+          id={silencing.id}
+          preset={silencing.preset}
+          onClose={() => setSilencing(undefined)}
+          onDone={onSilenced}
+        />
+      )}
+    </>
+  );
+}
+
+// Dashboard is the home page: what fires now, by cluster, app and node.
+export function Dashboard() {
+  const { t } = useTranslation();
+  const { settings } = useSession();
+  const { data, error, updatedAt, offline, reload } = usePoll<DashboardData>('/api/v1/dashboard');
+  if (!data) {
+    return error ? <LoadFailed onRetry={reload} /> : null;
+  }
+  const order = settings.severity_order;
+  const resolved = nonZero(data.resolved_12h, order);
+  const at = new Date(data.now);
+  const tiled = new Set(data.clusters.map((c) => c.name));
+  // The same app may be noisy in two clusters: then each row names its own.
+  const manyClusters = new Set(data.noisy_24h.map((n) => n.cluster)).size > 1;
+  return (
+    <div className="dashboard">
+      <Freshness updatedAt={updatedAt} offline={offline} failed={!!error} onRetry={reload} />
+      {data.truncated && <p className="notice banner">{t('dashboard.truncated')}</p>}
+      {data.broken_rules > 0 && (
+        <p className="notice banner">
+          {/* data-count is the number of rules the link leads to, read by e2e/crawl.spec.ts. */}
+          <Link to="/rules?broken=1" data-count={data.broken_rules}>
+            {t('dashboard.brokenRules', { count: data.broken_rules })}
+          </Link>
+        </p>
+      )}
+      {/* A source of a cluster no longer configured has no tile to go to. */}
+      {data.broken_rule_sources
+        .filter((s) => !tiled.has(s.cluster))
+        .map((s) => (
+          <p key={`${s.cluster}/${s.origin}`} className="notice banner">
+            <SourceLink s={s} at={at} />
+          </p>
+        ))}
+      <ul className="tiles">
+        {data.clusters.map((c) => (
+          <ClusterTile
+            key={c.name}
+            c={c}
+            order={order}
+            now={data.now}
+            sources={data.broken_rule_sources.filter((s) => s.cluster === c.name)}
+            onRefreshed={reload}
+          />
+        ))}
+      </ul>
+      <section className="panel firing-now">
+        <div className="panel-head">
+          <h2>{t('dashboard.firing')}</h2>
+          <Link to={feedUrl({ status: 'firing' })}>{t('dashboard.allInFeed')}</Link>
+        </div>
+        {/* A silenced row leaves the table at once, not at the next poll. */}
+        <FiringTable title={t('dashboard.apps')} rows={data.apps} order={order} now={data.now} onSilenced={reload} />
+        <FiringTable title={t('dashboard.infra')} rows={data.infra} order={order} now={data.now} onSilenced={reload} />
+        <FiringTable
+          title={t('dashboard.chronic')}
+          rows={data.chronic}
+          order={order}
+          now={data.now}
+          onSilenced={reload}
+        />
+      </section>
+      {resolved.length > 0 && (
+        <p>
+          {t('dashboard.resolved')}{' '}
+          {resolved.map((b, i) => (
+            <Fragment key={b}>
+              {i > 0 && ', '}
+              {/* data-count is the number of alerts the link leads to, read by e2e/crawl.spec.ts. */}
+              <Link
+                to={feedUrl({ status: 'resolved', range: '12h', severity: [b] })}
+                data-count={data.resolved_12h[b]}
+              >
+                {`${data.resolved_12h[b]} ${b}`}
+              </Link>
+            </Fragment>
+          ))}
+        </p>
+      )}
+      {data.noisy_24h.length > 0 && (
+        <p>
+          {t('dashboard.noisy')}{' '}
+          {data.noisy_24h.map((n, i) => (
+            <Fragment key={i}>
+              {i > 0 && ', '}
+              {/* The same app name in another namespace is another app. */}
+              <Link
+                to={feedUrl({
+                  cluster: n.cluster,
+                  ...(n.app
+                    ? { app: n.app, ...(n.namespace && { labels: { namespace: n.namespace } }) }
+                    : { alertname: n.alertname }),
+                  range: '24h',
+                })}
+                title={n.cluster}
+              >
+                {appName(n.app, n.namespace) || n.alertname}
+                {`${manyClusters ? ` (${n.cluster})` : ''} ${n.count}`}
+              </Link>
+            </Fragment>
+          ))}
+        </p>
+      )}
+    </div>
+  );
+}

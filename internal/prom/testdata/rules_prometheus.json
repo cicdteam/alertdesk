@@ -1,0 +1,3 @@
+{"status":"success","data":{"groups":[{"name":"api","file":"/etc/rules/api.yml","rules":[
+{"state":"firing","name":"HighErrors","query":"rate(errors_total[5m]) > 1","duration":300,"labels":{"severity":"page"},"annotations":{"summary":"errors"},"alerts":[{"labels":{"alertname":"HighErrors","pod":"api-1"},"annotations":{},"state":"firing","activeAt":"2026-12-18T10:00:00Z","value":"2"}],"health":"ok","lastError":"","lastEvaluation":"2026-12-18T10:05:00.5Z","evaluationTime":0.01,"type":"alerting"},
+{"name":"job:errors:rate5m","query":"rate(errors_total[5m])","labels":{},"health":"ok","lastEvaluation":"2026-12-18T10:05:00Z","type":"recording"}]}]}}

@@ -1,0 +1,42 @@
+# Dev stack only. Both replicas log in through the stack's Samba AD (oncall,
+# who may silence, and viewer, who may not; see ldap-seed.sh).
+listen: ":8080"
+metrics_listen: ":9090"
+database_url: "postgres://postgres:postgres@postgres:5432/postgres?sslmode=disable"
+auth:
+  mode: ldap
+  # The stand is plain http: Safari keeps a Secure cookie only over https.
+  insecure_cookie: true
+  ldap:
+    url: ldaps://ldap:636
+    ca_file: /etc/alertdesk/ldap-ca.pem
+    bind_dn_template: "{user}@example.test"
+    user_base_dn: "DC=example,DC=test"
+    user_filter: "(sAMAccountName={user})"
+    login_attribute: sAMAccountName
+    name_attribute: cn
+    groups:
+      - "CN=oncall-team,CN=Users,DC=example,DC=test"
+      - "CN=oncall-viewers,CN=Users,DC=example,DC=test"
+    silence_groups: ["CN=oncall-team,CN=Users,DC=example,DC=test"]
+# Source dev is polled only, as docs/alertmanager.md suggests:
+# am-a and am-b send alertdesk nothing.
+poll_interval: 30s
+poll_grace: 30s
+rules_interval: 30s
+sources:
+  - name: dev
+    cluster: dev
+    webhook_auth: "off"
+    alertmanager_urls:
+      - http://am-a:9093
+      - http://am-b:9093
+clusters:
+  - name: dev
+    kubernetes:
+      api_url: https://k3s:6443
+      token_file: /kube/alertdesk-token
+      ca_file: /kube/ca.crt
+    metrics: {url: "http://vm:8428"}
+    rules: {urls: ["http://vmalert:8880"]}
+# No log backend (see docs/logs.md); the card's container logs come from k3s.

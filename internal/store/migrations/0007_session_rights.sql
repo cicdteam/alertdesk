@@ -1,0 +1,1 @@
+ALTER TABLE sessions ADD COLUMN can_silence BOOLEAN NOT NULL DEFAULT false;

@@ -1,0 +1,1 @@
+{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"__name__":"up","job":"api"},"values":[[1700000000,"1.5"],[1700000015,"NaN"],[1700000030,"+Inf"]]}]}}

@@ -1,0 +1,19 @@
+{{- if .Values.metrics.enabled }}
+# The metrics port has no authentication: it gets its own Service, always
+# ClusterIP, apart from the one service.type may expose. Scrape it through
+# its endpoints, pod by pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-metrics
+  labels:
+    {{- include "alertdesk.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+spec:
+  selector:
+    {{- include "alertdesk.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+{{- end }}

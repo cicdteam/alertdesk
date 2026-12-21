@@ -1,0 +1,6 @@
+{"apiVersion":"apps/v1","kind":"ReplicaSetList","metadata":{},"items":[
+{"metadata":{"name":"api-old","namespace":"shop","creationTimestamp":"2026-12-10T00:00:00Z","annotations":{"deployment.kubernetes.io/revision":"1"},"ownerReferences":[{"apiVersion":"apps/v1","kind":"Deployment","name":"api","uid":"u-dep","controller":true}]},
+"spec":{"template":{"spec":{"containers":[{"image":"example/api:1.1"}]}}},"status":{"replicas":0}},
+{"metadata":{"name":"api-7d9f","namespace":"shop","creationTimestamp":"2026-12-17T00:00:00Z","annotations":{"deployment.kubernetes.io/revision":"2"},"ownerReferences":[{"apiVersion":"apps/v1","kind":"Deployment","name":"api","uid":"u-dep","controller":true}]},
+"spec":{"template":{"spec":{"containers":[{"image":"example/api:1.2"}]}}},"status":{"replicas":3}},
+{"metadata":{"name":"stranger","namespace":"shop","annotations":{"deployment.kubernetes.io/revision":"9"},"ownerReferences":[{"apiVersion":"apps/v1","kind":"Deployment","name":"other","uid":"u-x","controller":true}]},"spec":{"template":{"spec":{"containers":[]}}}}]}

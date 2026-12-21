@@ -1,0 +1,9 @@
+bin/
+coverage.out
+go.work*
+internal/auth/testdata/*.pem
+web/dist/*
+!web/dist/.keep
+web/node_modules/
+web/test-results/
+web/playwright-report/

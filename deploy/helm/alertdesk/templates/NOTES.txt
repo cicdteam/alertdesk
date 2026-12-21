@@ -1,0 +1,13 @@
+alertdesk is starting with {{ .Values.replicaCount }} replica(s).
+
+Open it locally:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }} 8080
+  then http://localhost:8080
+
+Point each Alertmanager's webhook at /api/v1/webhook/alertmanager/<source>.
+{{- if .Values.metrics.enabled }}
+Metrics: port metrics (9090) of the endpoints of Service {{ .Release.Name }}-metrics.
+{{- else }}
+Metrics are off (metrics.enabled).
+{{- end }}
+See docs/install.md in the alertdesk repository.

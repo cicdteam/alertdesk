@@ -1,0 +1,43 @@
+{
+ "hits": {
+  "total": {
+   "value": 43,
+   "relation": "eq"
+  },
+  "hits": [
+   {
+    "fields": {
+     "@timestamp": [
+      "2026-12-17T13:54:00Z"
+     ],
+     "status": [
+      502
+     ],
+     "upstream_status": [
+      "502"
+     ],
+     "upstream_addr": [
+      "10.0.0.1:8080"
+     ],
+     "request": [
+      "GET /x HTTP/1.1"
+     ]
+    }
+   }
+  ]
+ },
+ "aggregations": {
+  "upstream": {
+   "buckets": [
+    {
+     "key": "502",
+     "doc_count": 40
+    },
+    {
+     "key": "504",
+     "doc_count": 3
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,3 @@
+{"apiVersion":"v1","kind":"Node","metadata":{"name":"w1","uid":"u-node"},"spec":{"unschedulable":true,"taints":[{"key":"dedicated","value":"gpu","effect":"NoSchedule"},{"key":"node.kubernetes.io/unreachable","effect":"NoExecute"}]},
+"status":{"addresses":[{"type":"InternalIP","address":"10.0.1.1"},{"type":"Hostname","address":"w1"}],
+"conditions":[{"type":"Ready","status":"False","reason":"KubeletNotReady","message":"down","lastTransitionTime":"2026-12-17T09:00:00Z"}]}}

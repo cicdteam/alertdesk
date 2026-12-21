@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Andrei Taranik
+
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import type uPlot from 'uplot';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
+import type { GraphResponse, Series, WindowData } from '../api/types';
+import { initI18n } from '../i18n';
+import { fetchStub, json } from '../test/fetchStub';
+import UPlotFake from '../test/uPlotFake';
+import { GraphSection } from './GraphSection';
+
+vi.mock('uplot', () => import('../test/uPlotFake'));
+
+const now = '2026-12-18T15:00:00Z';
+const sec = (hhmm: string) => Date.parse(`2026-12-18T${hhmm}:00Z`) / 1000;
+
+const labels = { alertname: 'HighErrorRate', namespace: 'shop', pod: 'checkout-2', severity: 'critical' };
+
+// The server sorts the series by their labels: the alert's own comes second.
+const other: Series = { labels: { namespace: 'shop', pod: 'checkout-1' }, points: [[sec('14:50'), 0.1], [sec('14:51'), 0.2]] };
+const own: Series = { labels: { namespace: 'shop', pod: 'checkout-2' }, points: [[sec('14:50'), 0.6], [sec('14:50') + 30, 0.9]] };
+
+const win = (start: string, end: string, series: Series[], total = series.length): WindowData => ({
+  start: `2026-12-18T${start}:00Z`,
+  end: `2026-12-18T${end}:00Z`,
+  step: 30e9,
+  series,
+  total,
+});
+
+const graph = (windows: WindowData[]): GraphResponse => ({
+  status: 'ok',
+  source: 'live',
+  rule: {
+    group: 'shop',
+    name: 'HighErrorRate',
+    expr: 'rate(http_errors_total[5m]) > 0.5',
+    for: 300e9,
+    labels: null,
+    annotations: null,
+    match_by: 'labels',
+    series_labels: { namespace: 'shop' },
+  },
+  firing: { start: '2026-12-18T14:48:00Z' },
+  graph: {
+    query: '(rate(http_errors_total[5m])) and on(namespace) label_replace(vector(1), "namespace", "shop", "", "")',
+    op: '>',
+    threshold: 0.5,
+    windows,
+    taken_at: now,
+  },
+});
+
+async function tick(ms: number) {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+}
+
+// answers serves the graph with rs in turn, the last one again and again,
+// and returns the request counter.
+function answers(...rs: GraphResponse[]): () => number {
+  let calls = 0;
+  fetchStub({
+    'GET /api/v1/alerts/7/graph': () => json(200, rs[Math.min(calls++, rs.length - 1)]),
+  });
+  return () => calls;
+}
+
+// show renders the section and returns the value lines it reported.
+async function show() {
+  const lines: (string | undefined)[] = [];
+  const r = render(<GraphSection id={7} labels={labels} onValueLine={(l) => lines.push(l)} />);
+  await tick(0);
+  return { lines, container: r.container };
+}
+
+beforeEach(async () => {
+  await initI18n('en');
+  UPlotFake.made = [];
+  vi.useFakeTimers({
+    now: new Date(now),
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+  });
+});
+
+test('GraphSection draws a chart per window once the graph is collected', async () => {
+  const calls = answers({ status: 'pending' }, graph([win('12:00', '13:00', [other, own]), win('14:18', '15:00', [other, own])]));
+  const { lines } = await show();
+  expect(screen.getByText('Collecting the graph')).toBeTruthy();
+  expect(UPlotFake.made).toHaveLength(0);
+
+  await tick(5000);
+  expect(UPlotFake.made).toHaveLength(2);
+  const opts = UPlotFake.made[1]?.opts;
+  expect(opts?.series.map((s) => s.label)).toEqual([
+    undefined,
+    'namespace="shop", pod="checkout-2"',
+    'namespace="shop", pod="checkout-1"',
+    '> 0.5',
+  ]);
+  expect(opts?.series[3]?.dash).toEqual([6, 4]);
+  const x = [sec('14:50'), sec('14:50') + 30, sec('14:51')];
+  expect(UPlotFake.made[1]?.data).toEqual([x, [0.6, 0.9, null], [0.1, null, 0.2], [0.5, 0.5, 0.5]]);
+  expect(lines.at(-1)).toBe('now 0.9 > 0.5, rising');
+  expect(screen.getAllByText('namespace="shop", pod="checkout-2"')).toHaveLength(2); // the legends
+  expect(screen.getByText('rate(http_errors_total[5m]) > 0.5')).toBeTruthy();
+
+  // The firing interval, 14:48 to now, shaded over the plot of 14:18 - 15:00.
+  const rects: number[][] = [];
+  const u = {
+    bbox: { left: 0, top: 0, width: 420, height: 100 },
+    valToPos: (v: number) => (v - sec('14:18')) / 6, // 10 px a minute
+    ctx: { save() {}, restore() {}, fillRect: (...r: number[]) => rects.push(r) },
+  };
+  opts?.hooks?.draw?.forEach((h) => h?.(u as unknown as uPlot));
+  expect(rects).toEqual([[300, 0, 120, 100]]);
+
+  await tick(15_000);
+  expect(calls()).toBe(2);
+});
+
+// Over 6 h the graph is the first hour and the last one: each says which,
+// the last how long lies between them.
+test('GraphSection names the start and the last hour of a long firing', async () => {
+  answers(graph([win('02:00', '03:00', [own]), win('14:18', '15:00', [own])]));
+  await show();
+  await tick(0);
+  expect(screen.getByText('Start: 02:00 - 03:00')).toBeTruthy();
+  expect(screen.getByText('Last hour: 14:18 - 15:00 (11h 18m skipped)')).toBeTruthy();
+});
+
+test('GraphSection gives one window its time alone', async () => {
+  answers(graph([win('14:18', '15:00', [own])]));
+  await show();
+  await tick(0);
+  expect(screen.getByText('14:18 - 15:00')).toBeTruthy();
+});
+
+test('GraphSection shows the values under the cursor beside it', async () => {
+  answers(graph([win('14:18', '15:00', [other, own])]));
+  await show();
+  const chart = UPlotFake.made[0];
+  const over = document.createElement('div');
+  const move = (cursor: Partial<uPlot.Cursor>) => {
+    const u = { over, cursor, data: chart?.data };
+    chart?.opts.hooks?.setCursor?.forEach((h) => h?.(u as unknown as uPlot));
+    return over.querySelector<HTMLElement>('.graph-tip');
+  };
+  // Each series named by the labels the others lack; not the threshold.
+  const tip = move({ idx: 1, left: 50, top: 20 });
+  expect(tip?.textContent).toBe('14:50:30 | pod="checkout-2" 0.9');
+  expect(tip?.hidden).toBe(false);
+  expect(move({ idx: 2, left: 60, top: 20 })?.textContent).toBe('14:51:00 | pod="checkout-1" 0.2');
+  // Off the plot: gone.
+  expect(move({ idx: null, left: -10, top: -10 })?.hidden).toBe(true);
+  expect(over.querySelectorAll('.graph-tip')).toHaveLength(1);
+});
+
+// The plot is 600 x 200 px, the box under the cursor 150 x 40 px.
+test('GraphSection keeps the box under the cursor inside the plot', async () => {
+  answers(graph([win('14:18', '15:00', [other, own])]));
+  await show();
+  const chart = UPlotFake.made[0];
+  const over = document.createElement('div');
+  Object.defineProperties(over, { clientWidth: { value: 600 }, clientHeight: { value: 200 } });
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(150);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40);
+  onTestFinished(() => void vi.restoreAllMocks());
+  const move = (left: number, top: number) => {
+    const u = { over, cursor: { idx: 1, left, top }, data: chart?.data };
+    chart?.opts.hooks?.setCursor?.forEach((h) => h?.(u as unknown as uPlot));
+    const tip = over.querySelector<HTMLElement>('.graph-tip');
+    return [tip?.style.left, tip?.style.top];
+  };
+  // Below right of the cursor where it fits.
+  expect(move(50, 20)).toEqual(['62px', '32px']);
+  // Left of it at the right edge, above it at the bottom.
+  expect(move(500, 170)).toEqual(['338px', '118px']);
+});
+
+// The dated labels of the time axis need more room than the times alone.
+test('GraphSection spaces the time labels wider on a narrow plot', async () => {
+  answers(graph([win('14:18', '15:00', [own])]));
+  await show();
+  const space = UPlotFake.made[0]?.opts.axes?.[0]?.space;
+  const at = (width: number) =>
+    typeof space === 'function' ? space(UPlotFake.made[0] as unknown as uPlot, 0, 0, 1, width) : space;
+  expect([at(400), at(499), at(500), at(1200)]).toEqual([80, 80, 50, 50]);
+});
+
+test('GraphSection draws the chart again in the colors of a new theme, its cursor box too', async () => {
+  answers(graph([win('14:18', '15:00', [own])]));
+  const root = document.documentElement.style;
+  root.setProperty('--chart-1', '#1a56b0');
+  await show();
+  root.setProperty('--chart-1', '#86b4ff');
+  document.documentElement.dataset.theme = 'dark';
+  await tick(0);
+  root.removeProperty('--chart-1');
+  expect(UPlotFake.made.map((c) => [c.destroyed, c.opts.series[1]?.stroke])).toEqual([
+    [true, '#1a56b0'],
+    [false, '#86b4ff'],
+  ]);
+  // The cursor box takes its colors from the stylesheet; the new chart has it too.
+  expect(UPlotFake.made[1]?.opts.hooks?.setCursor).toHaveLength(1);
+});
+
+test('GraphSection says how many series it shows', async () => {
+  answers(graph([win('14:18', '15:00', [own], 9)]));
+  await show();
+  expect(screen.getByText('showing 1 of 9 series')).toBeTruthy();
+});
+
+test('GraphSection tells why there is no graph and retries', async () => {
+  const calls = answers({ status: 'failed', reason: 'tsdb: connection refused' }, graph([win('14:18', '15:00', [own])]));
+  await show();
+  // The raw reason is for the title alone.
+  expect(screen.getByText('Could not build the graph').title).toBe('tsdb: connection refused');
+  expect(screen.queryByText(/connection refused/)).toBe(null);
+  await tick(15_000);
+  expect(calls()).toBe(1);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await tick(0);
+  expect([calls(), UPlotFake.made.length]).toEqual([2, 1]);
+});
+
+test('GraphSection keeps the raw reason of a stored graph in its title', async () => {
+  answers({
+    ...graph([win('14:18', '15:00', [own])]),
+    source: 'snapshot',
+    reason: 'tsdb: connection refused',
+  });
+  await show();
+  expect(screen.getByText('Points stored with the alert; no live data').title).toBe('tsdb: connection refused');
+  expect(screen.queryByText(/connection refused/)).toBe(null);
+});
+
+test('GraphSection shows series labels as text', async () => {
+  answers(graph([win('14:18', '15:00', [{ labels: { pod: '<b>x</b>' }, points: [[sec('14:50'), 1]] }])]));
+  const { container, lines } = await show();
+  expect(screen.getByText('pod="<b>x</b>"')).toBeTruthy();
+  expect(container.querySelector('b')).toBe(null);
+  expect(lines.at(-1)).toBe('now 1 > 0.5');
+});
+
+// An alert that will never have a graph, as one that resolved while
+// silenced, is answered so: the section stops asking.
+test('GraphSection tells why an ok answer has no graph and asks no more', async () => {
+  const calls = answers({ status: 'ok', reason: 'not captured: suppressed until it resolved' });
+  await show();
+  expect(screen.getByText('No graph').title).toBe('not captured: suppressed until it resolved');
+  expect(screen.queryByRole('button')).toBe(null);
+  await tick(15_000);
+  expect(calls()).toBe(1);
+});
+
+// Asking again finds no rule either: no retry.
+test('GraphSection says no rule was found in words, without a retry', async () => {
+  answers({ status: 'no_rule', reason: 'no rule named FwChronic' });
+  await show();
+  expect(screen.getByText('No rule found for this alert').title).toBe('no rule named FwChronic');
+  expect(screen.queryByText(/no rule named/)).toBe(null);
+  expect(screen.queryByRole('button')).toBe(null);
+});
+
+test('GraphSection offers a retry when its request fails', async () => {
+  fetchStub({ 'GET /api/v1/alerts/7/graph': () => json(500, { error: 'internal error' }) });
+  await show();
+  expect(screen.getByText('Could not load the data.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+});
+
+test('GraphSection tells the shaded firing time in its legend', async () => {
+  answers(graph([win('14:18', '15:00', [own])]));
+  const { container } = await show();
+  const item = screen.getByText('red - firing time');
+  expect(item.tagName).toBe('LI');
+  expect(item.querySelector('.swatch.fire')).toBeTruthy();
+  expect(container.querySelectorAll('.legend li')).toHaveLength(3);
+});
+
+test('GraphSection keeps the digits that tell the value from the threshold', async () => {
+  const g = graph([win('14:18', '15:00', [{ labels: { pod: 'checkout-2' }, points: [[sec('14:50'), 99.97]] }])]);
+  answers({ ...g, graph: g.graph && { ...g.graph, threshold: 99.95 } });
+  const { lines } = await show();
+  expect(lines.at(-1)).toBe('now 99.97 > 99.95');
+});

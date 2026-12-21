@@ -1,0 +1,6 @@
+# am-a and am-b: alertdesk polls them (source dev of alertdesk.yaml is polled
+# only), so they notify nobody.
+route:
+  receiver: none
+receivers:
+  - name: none

@@ -1,0 +1,2 @@
+{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"namespace":"shop","name":"api","uid":"u-dep","generation":5,"creationTimestamp":"2026-12-01T00:00:00Z","labels":{"app":"api","x":"y"},"annotations":{"team":"payments","noise":"n"}},
+"spec":{"replicas":3,"selector":{"matchLabels":{"app":"api"}}},"status":{"observedGeneration":4,"readyReplicas":2}}

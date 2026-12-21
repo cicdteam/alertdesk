@@ -1,0 +1,67 @@
+# Read-only access for alertdesk. Apply once per cluster that alertdesk
+# should snapshot. Only get and list: no watch, no secrets, no exec.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: alertdesk
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: alertdesk
+  namespace: alertdesk
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: alertdesk-read
+rules:
+  # list only for the kinds alertdesk lists (always scoped by a selector or a limit)
+  - apiGroups: [""]
+    resources: [pods, events]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [replicasets, controllerrevisions]
+    verbs: [get, list]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list]
+  # get only for the rest
+  - apiGroups: [""]
+    resources: [nodes, services, pods/log]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, daemonsets]
+    verbs: [get]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes, grpcroutes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: alertdesk-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: alertdesk-read
+subjects:
+  - kind: ServiceAccount
+    name: alertdesk
+    namespace: alertdesk
+---
+# Long-lived token for the ServiceAccount, to be mounted as token_file.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: alertdesk-token
+  namespace: alertdesk
+  annotations:
+    kubernetes.io/service-account.name: alertdesk
+type: kubernetes.io/service-account-token

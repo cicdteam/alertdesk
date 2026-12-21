@@ -1,0 +1,30 @@
+{
+  "version": "4",
+  "groupKey": "{}:{alertname=\"HighCPU\"}",
+  "status": "firing",
+  "receiver": "alertdesk",
+  "groupLabels": {"alertname": "HighCPU"},
+  "commonLabels": {"alertname": "HighCPU", "severity": "critical"},
+  "commonAnnotations": {},
+  "externalURL": "http://alertmanager:9093",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {"alertname": "HighCPU", "severity": "critical", "app": "web", "instance": "10.0.0.1:9100"},
+      "annotations": {"summary": "CPU is high"},
+      "startsAt": "2026-12-17T10:00:00.123456789+03:00",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "generatorURL": "http://prometheus:9090/graph?g0.expr=up",
+      "fingerprint": "0123456789abcdef"
+    },
+    {
+      "status": "resolved",
+      "labels": {"alertname": "DiskFull", "severity": "warning", "deployment": "db"},
+      "annotations": {},
+      "startsAt": "2026-12-17T09:00:00Z",
+      "endsAt": "2026-12-17T09:30:00Z",
+      "generatorURL": "http://prometheus:9090/graph?g0.expr=disk",
+      "fingerprint": "fedcba9876543210"
+    }
+  ]
+}

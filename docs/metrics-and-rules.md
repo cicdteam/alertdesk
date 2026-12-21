@@ -1,0 +1,42 @@
+# Metrics and rules
+
+Per cluster, `metrics` gives the graph on an alert card and `rules` finds the rule that fired:
+
+    clusters:
+      - name: prod-1
+        metrics:
+          url: https://vm.example.com
+          extra_labels: ["cluster=prod-1"]
+          http_config:
+            authorization:
+              credentials_file: /etc/alertdesk/vm-token
+        rules:
+          urls: [https://vmalert.example.com]
+          ignore_labels: [prometheus, cluster]
+
+A cluster without `metrics` has no live graph; without `rules` it has no rule lookup. Both replicas of an HA pair may be listed in `urls`: a rule they both serve counts once. A VictoriaMetrics single started with `-vmalert.proxyURL` (the victoria-metrics-k8s-stack chart sets it) answers `/api/v1/rules` for its vmalert, so `metrics.url` and `rules.urls` can both point at one vmauth or vmsingle address. URLs must not carry credentials (use `http_config`), and the server never fetches a `generatorURL` from an alert.
+
+`grafana_url` puts a Grafana link on the alert card:
+
+    clusters:
+      - name: prod-1
+        grafana_url: "https://grafana.example.com/d/pods?var-namespace={namespace}&var-pod={pod}&var-team={label.team}&from={from}&to={to}"
+
+The placeholders are `{cluster}`, `{namespace}`, `{app}`, `{node}`, `{pod}`, `{label.<name>}` for any alert label, and `{from}` and `{to}` in Unix milliseconds: 30 minutes before the condition start (`startsAt` minus the rule's `for`) to 15 minutes after the end, or after now while the alert fires. Every value is query-escaped; a missing one is empty. With every placeholder replaced by `x` the template must be an absolute http(s) URL without userinfo. The card's runbook (`runbook_url` annotation), generator and Grafana links are returned only when they are absolute http(s) URLs without userinfo.
+
+A central VictoriaMetrics can serve many clusters: `extra_labels` sends `extra_label=name=value` with every query so each cluster sees only its own series. Prometheus ignores `extra_label`, so pointing several clusters at one central Prometheus would mix their series in every graph. Use it only with one Prometheus per cluster.
+
+With `snapshot.overrides` on, an `alertdesk_cluster` label moves the snapshot and the logs to that cluster; metrics and rules still use the cluster of the alert's source.
+
+`ignore_labels` lists labels the rule evaluator adds to alerts (external labels such as `prometheus` or `cluster`) that the stored series do not have, so alert labels still match series. `alertname`, vmalert's `alertgroup` and the rule's own labels are left out of the series filter without being listed.
+
+How alertdesk keeps the load on the TSDB low:
+
+- Only `GET /api/v1/query_range` and `GET /api/v1/rules`: no instant queries, no subqueries, no `series` or `labels` endpoints.
+- A range over 7 h, a step below 10 s, a step below range/1100 or a step over the range is refused before any request (a window-less rollup reads one step, so this bounds it too).
+- The rule's own expression is checked before any request: one that does not parse, has a subquery (also an implicit one such as `rate(sum(x))` or `sum(x) offset 1d`) or reads a range window over 24 h (for example `increase(x[30d])`) or below zero gets no graph, only the rule and the reason. A range window over 1 h raises the step to at least a tenth of that window, so `increase(x[6h])` is queried with a step of 36 m or more; a window shorter than that step is widened back to one step. A window given in steps (MetricsQL `[Ni]`) is measured again at the step actually sent, so one that the raised step would push over 24 h gets no graph either.
+- Windows are `[startsAt-30m, now]` while firing and `[startsAt-30m, endsAt+15m]` after; a span over 6 h becomes two windows (`[startsAt-30m, startsAt+1h]` and `[end-1h, end]`). The step is `max(10s, span/500)`.
+- At most 2 concurrent queries per backend per replica (`concurrency`), 15 s timeout, 16 MiB response cap (64 MiB for rules), 5 series kept per window.
+- "Before" and "repeats daily" come from Postgres, never from the TSDB.
+
+Points are captured when the alert fires and again after it resolves, and stored with the alert. Once the TSDB retention has passed, the card shows the stored points (marked as a snapshot) instead of a live graph.

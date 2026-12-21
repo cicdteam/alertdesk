@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Andrei Taranik
+
+package store_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/cicdteam/alertdesk/internal/store"
+	"github.com/cicdteam/alertdesk/internal/store/storetest"
+)
+
+func enqueueMetrics(t *testing.T, s *store.Store) int {
+	t.Helper()
+	n, err := s.EnqueueMetrics(context.Background())
+	if err != nil {
+		t.Fatalf("EnqueueMetrics() = %v", err)
+	}
+	return n
+}
+
+func dueMetrics(t *testing.T, s *store.Store) []store.MetricsTask {
+	t.Helper()
+	got, err := s.DueMetrics(context.Background(), 100)
+	if err != nil {
+		t.Fatalf("DueMetrics() = %v", err)
+	}
+	return got
+}
+
+func TestEnqueueMetrics(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	active := upsert(t, s, firing("f1", t0), web).ID
+	supp := upsert(t, s, firing("f2", t0), web).ID
+	sqlExec(t, s, "UPDATE alerts SET state='suppressed' WHERE id=$1", supp)
+	recent := upsert(t, s, firing("f3", t0), web).ID
+	sqlExec(t, s, "UPDATE alerts SET status='resolved', ends_at=now() - interval '5 minutes' WHERE id=$1", recent)
+	old := upsert(t, s, firing("f4", t0), web).ID
+	sqlExec(t, s, "UPDATE alerts SET status='resolved', ends_at=now() - interval '1 hour' WHERE id=$1", old)
+
+	if got := enqueueMetrics(t, s); got != 2 {
+		t.Errorf("EnqueueMetrics() = %d, want 2", got)
+	}
+	for id, want := range map[int64]bool{active: true, supp: false, recent: true, old: false} {
+		_, err := s.AlertMetricsOf(ctx, id)
+		if (err == nil) != want {
+			t.Errorf("AlertMetricsOf(%d) err = %v, want row = %v", id, err, want)
+		}
+	}
+	if got := enqueueMetrics(t, s); got != 0 {
+		t.Errorf("second EnqueueMetrics() = %d, want 0", got)
+	}
+}
+
+func TestDueMetricsTail(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	id := upsert(t, s, firing("f1", t0), web).ID
+	enqueueMetrics(t, s)
+	tasks := dueMetrics(t, s)
+	if len(tasks) != 1 || tasks[0].Alert.ID != id || tasks[0].Metrics.Status != "pending" || tasks[0].Now.IsZero() {
+		t.Fatalf("DueMetrics() = %+v, want the pending row with Now", tasks)
+	}
+	if err := s.SaveMetrics(ctx, id, store.MetricsUpdate{Status: "ok", Rule: json.RawMessage(`{"a":1}`)}); err != nil {
+		t.Fatalf("SaveMetrics() = %v", err)
+	}
+	if got := dueMetrics(t, s); len(got) != 0 {
+		t.Errorf("DueMetrics() while firing = %d rows, want 0", len(got))
+	}
+	sqlExec(t, s, "UPDATE alerts SET status='resolved', ends_at=now() - interval '16 minutes' WHERE id=$1", id)
+	if got := dueMetrics(t, s); len(got) != 1 {
+		t.Fatalf("DueMetrics() after 16m = %d rows, want 1", len(got))
+	}
+	if err := s.SaveMetrics(ctx, id, store.MetricsUpdate{Status: "ok", Tail: json.RawMessage(`{}`), TailDone: true}); err != nil {
+		t.Fatalf("SaveMetrics() = %v", err)
+	}
+	if got := dueMetrics(t, s); len(got) != 0 {
+		t.Errorf("DueMetrics() after tail done = %d rows, want 0", len(got))
+	}
+}
+
+func TestSaveMetricsRetry(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name         string
+		u            store.MetricsUpdate
+		wantAttempts int
+		wantDue      bool
+	}{
+		{"retry", store.MetricsUpdate{Status: "pending", RetryAfter: time.Minute}, 1, false},
+		{"wait", store.MetricsUpdate{Status: "pending", RetryAfter: time.Minute, Wait: true}, 0, false},
+		{"plain", store.MetricsUpdate{Status: "pending"}, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := upsert(t, s, firing(tc.name, t0), web).ID
+			enqueueMetrics(t, s)
+			if err := s.SaveMetrics(ctx, id, store.MetricsUpdate{Status: "pending", Rule: json.RawMessage(`{"r":1}`)}); err != nil {
+				t.Fatalf("SaveMetrics() = %v", err)
+			}
+			if err := s.SaveMetrics(ctx, id, tc.u); err != nil {
+				t.Fatalf("SaveMetrics() = %v", err)
+			}
+			m, err := s.AlertMetricsOf(ctx, id)
+			if err != nil {
+				t.Fatalf("AlertMetricsOf() = %v", err)
+			}
+			if m.Attempts != tc.wantAttempts {
+				t.Errorf("Attempts = %d, want %d", m.Attempts, tc.wantAttempts)
+			}
+			if string(m.Rule) != `{"r": 1}` {
+				t.Errorf("Rule = %s, want the stored rule kept", m.Rule)
+			}
+			due := false
+			for _, x := range dueMetrics(t, s) {
+				due = due || x.Alert.ID == id
+			}
+			if due != tc.wantDue {
+				t.Errorf("due = %v, want %v", due, tc.wantDue)
+			}
+		})
+	}
+}
+
+func TestAlertMetricsOfNotFound(t *testing.T) {
+	s := storetest.New(t)
+	if _, err := s.AlertMetricsOf(context.Background(), 42); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("AlertMetricsOf() err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestAlertMetricsCascade(t *testing.T) {
+	s := storetest.New(t)
+	id := upsert(t, s, resolved("f1", t0, t0.Add(time.Minute)), web).ID
+	sqlExec(t, s, "INSERT INTO alert_metrics (alert_id, status) VALUES ($1, 'pending')", id)
+	if _, err := s.DeleteResolvedBefore(context.Background(), t0.Add(time.Hour)); err != nil {
+		t.Fatalf("DeleteResolvedBefore() = %v", err)
+	}
+	if got := queryInt(t, s, "SELECT count(*) FROM alert_metrics"); got != 0 {
+		t.Errorf("alert_metrics rows = %d, want 0", got)
+	}
+}
+
+func TestSaveMetricsCleansReason(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	id := upsert(t, s, firing("f1", t0), web).ID
+	enqueueMetrics(t, s)
+	if err := s.SaveMetrics(ctx, id, store.MetricsUpdate{Status: "pending", Reason: "403 \xff\x00body"}); err != nil {
+		t.Fatalf("SaveMetrics() = %v, want a short invalid reason cleaned", err)
+	}
+	m, err := s.AlertMetricsOf(ctx, id)
+	if err != nil {
+		t.Fatalf("AlertMetricsOf() = %v", err)
+	}
+	if want := "403 body"; m.Reason != want {
+		t.Errorf("Reason = %q, want %q", m.Reason, want)
+	}
+}
+
+func TestDueMetricsRulesRead(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	upsert(t, s, firing("f1", t0), web)
+	// A source read before the row exists does not count.
+	if err := s.ReplaceRules(ctx, store.RuleOrigin{Cluster: "c1", Origin: 0}, dbNow(t, s), nil); err != nil {
+		t.Fatalf("ReplaceRules() = %v", err)
+	}
+	enqueueMetrics(t, s)
+	if got := dueMetrics(t, s); len(got) != 1 || got[0].RulesRead != 0 {
+		t.Fatalf("DueMetrics() = %+v, want one row with RulesRead 0", got)
+	}
+	for _, o := range []store.RuleOrigin{{Cluster: "c1", Origin: 0}, {Cluster: "c1", Origin: 1}, {Cluster: "c2", Origin: 0}} {
+		if err := s.ReplaceRules(ctx, o, dbNow(t, s), nil); err != nil {
+			t.Fatalf("ReplaceRules(%v) = %v", o, err)
+		}
+	}
+	if got := dueMetrics(t, s); len(got) != 1 || got[0].RulesRead != 2 {
+		t.Errorf("DueMetrics() = %+v, want RulesRead 2 (both origins of c1)", got)
+	}
+}
+
+func TestDueMetricsTailAfterFailedFire(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	id := upsert(t, s, firing("f1", t0), web).ID
+	enqueueMetrics(t, s)
+	if err := s.SaveMetrics(ctx, id, store.MetricsUpdate{Status: "failed", Rule: json.RawMessage(`{"a":1}`)}); err != nil {
+		t.Fatalf("SaveMetrics() = %v", err)
+	}
+	sqlExec(t, s, "UPDATE alerts SET status='resolved', ends_at=now() - interval '16 minutes' WHERE id=$1", id)
+	if got := dueMetrics(t, s); len(got) != 1 {
+		t.Errorf("DueMetrics() = %d rows, want the failed row's tail", len(got))
+	}
+}

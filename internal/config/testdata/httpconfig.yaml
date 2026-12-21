@@ -1,0 +1,12 @@
+database_url: postgres://u:p@db/alertdesk
+auth:
+  mode: none
+sources:
+  - name: prod-1
+    alertmanager_urls: ["http://am:9093"]
+    webhook_token: "abcdefghijklmnopqrstuvwx"
+    http_config:
+      authorization:
+        credentials: "${ALERTDESK_TEST_TOKEN}"
+      tls_config:
+        ca_file: /x

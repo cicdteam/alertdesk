@@ -1,0 +1,83 @@
+# vmalert rules of the dev stack: kube-state-metrics on the demo workloads,
+# and alertdesk's own recommended alerts (docs/monitoring.md).
+# Pod rules copy the pod's app.kubernetes.io/name into app, so alertdesk
+# groups them by app (docs/writing-rules.md).
+groups:
+  - name: kubernetes
+    interval: 15s
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels: {severity: none}
+        annotations:
+          summary: Always fires, so a silent rules pipeline shows as NO HEARTBEAT.
+      # Restarts, not the CrashLoopBackOff reason: Kubernetes 1.37 shows the
+      # container as terminated for most of the back-off. 15 minutes hold 2
+      # restarts even at the longest back-off (5 minutes).
+      - alert: KubePodCrashLooping
+        expr: |
+          (increase(kube_pod_container_status_restarts_total[15m]) >= 2)
+          * on (namespace, pod) group_left (app)
+            label_replace(kube_pod_labels, "app", "$1", "label_app_kubernetes_io_name", "(.+)")
+        labels: {severity: critical}
+        annotations:
+          summary: Container {{ $labels.container }} of {{ $labels.namespace }}/{{ $labels.pod }} restarted {{ $value | printf "%.0f" }} times in 15 minutes.
+          runbook_url: https://runbooks.example.com/KubePodCrashLooping
+      - alert: KubePodOOMKilled
+        expr: |
+          (
+            increase(kube_pod_container_status_restarts_total[10m]) >= 1
+            and on (namespace, pod, container)
+            kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+          )
+          * on (namespace, pod) group_left (node)
+            max by (namespace, pod, node) (kube_pod_info)
+          * on (namespace, pod) group_left (app)
+            label_replace(kube_pod_labels, "app", "$1", "label_app_kubernetes_io_name", "(.+)")
+        labels: {severity: warning}
+        annotations:
+          summary: Container {{ $labels.container }} of {{ $labels.namespace }}/{{ $labels.pod }} was OOM-killed.
+      - alert: KubeContainerWaiting
+        expr: |
+          (max by (namespace, pod, container, reason) (kube_pod_container_status_waiting_reason{reason=~"ErrImagePull|ImagePullBackOff"}) >= 1)
+          * on (namespace, pod) group_left (app)
+            label_replace(kube_pod_labels, "app", "$1", "label_app_kubernetes_io_name", "(.+)")
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Container {{ $labels.container }} of {{ $labels.namespace }}/{{ $labels.pod }} waits on {{ $labels.reason }}.
+      - alert: KubeDeploymentReplicasMismatch
+        expr: kube_deployment_spec_replicas - kube_deployment_status_replicas_available > 0
+        for: 3m
+        labels: {severity: info}
+        annotations:
+          summary: Deployment {{ $labels.namespace }}/{{ $labels.deployment }} has {{ $value }} of its replicas not available.
+  - name: alertdesk
+    rules:
+      - alert: AlertdeskNoLeader
+        expr: max(alertdesk_leader) < 1 or absent(alertdesk_leader)
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: No alertdesk replica is the leader, so nothing polls Alertmanager, rules or retention.
+      - alert: AlertdeskPollStale
+        expr: time() - max by (source) (alertdesk_poll_last_success_timestamp_seconds) > 300
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: alertdesk has not read every peer of source {{ $labels.source }} for over 5 minutes.
+      - alert: AlertdeskSnapshotQueue
+        expr: max(alertdesk_snapshot_queue_length) > 100
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: Snapshots are queued faster than they are taken.
+  # Fails at every evaluation, not at load: up has a series per scrape target,
+  # and on() matches them all to one another. A demo of a broken rule.
+  - name: broken
+    rules:
+      - alert: DemoBrokenRule
+        expr: up / on() up
+        labels: {severity: info}
+        annotations:
+          summary: Never fires; the query fails at evaluation, to demo a broken rule.

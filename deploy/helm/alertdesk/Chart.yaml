@@ -1,0 +1,10 @@
+apiVersion: v2
+name: alertdesk
+description: On-call web UI for many Alertmanagers, with the Kubernetes context of each alert
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0" # preStop sleep
+home: https://github.com/cicdteam/alertdesk
+sources:
+  - https://github.com/cicdteam/alertdesk

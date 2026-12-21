@@ -1,0 +1,8 @@
+{"apiVersion":"discovery.k8s.io/v1","kind":"EndpointSliceList","metadata":{},"items":[
+{"metadata":{"name":"api-a"},"addressType":"IPv4","endpoints":[
+{"addresses":["10.0.0.1"],"conditions":{"ready":true}},
+{"addresses":["10.0.0.2"],"conditions":{"ready":false},"targetRef":{"kind":"Pod","name":"api-nr1"}},
+{"addresses":["10.0.0.3"],"conditions":{"ready":false,"terminating":true},"targetRef":{"kind":"Pod","name":"api-term"}}]},
+{"metadata":{"name":"api-b"},"addressType":"IPv4","endpoints":[
+{"addresses":["10.0.0.4"],"conditions":{"ready":true}},
+{"addresses":["10.0.0.5"],"conditions":{"ready":false},"targetRef":{"kind":"Pod","name":"api-nr2"}}]}]}

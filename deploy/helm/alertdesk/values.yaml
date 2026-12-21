@@ -1,0 +1,64 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/cicdteam/alertdesk
+  tag: "" # "" is the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The alertdesk configuration (see docs/ in the repository). Required. Put secrets in a Secret
+# and reference them as ${NAME}: alertdesk expands them from its environment.
+config: {}
+
+# A Secret whose keys become environment variables of alertdesk.
+existingSecret: ""
+# The same, kept in a Secret this chart owns (<release>-secret-env).
+secretEnv: {}
+
+# Files alertdesk reads: kubeconfigs, CA files.
+extraVolumes: []
+extraVolumeMounts: []
+
+# alertdesk sets its Go soft memory limit to 90% of limits.memory itself
+# (GOMEMLIMIT in the environment overrides it).
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+service:
+  type: ClusterIP # port http 8080; metrics 9090 is on <release>-metrics (see metrics)
+
+# Metrics on port 9090 (no authentication). Off: alertdesk opens no metrics
+# port and the chart renders no metrics Service or scrape object. On: the
+# port, the Service <release>-metrics and, each optional, both allowed, the
+# scrape objects below.
+metrics:
+  enabled: false
+  serviceMonitor: # prometheus-operator (monitoring.coreos.com/v1)
+    enabled: false
+    labels: {} # what the Prometheus serviceMonitorSelector expects
+    interval: "" # "": the scraper's default
+  vmServiceScrape: # VictoriaMetrics operator (operator.victoriametrics.com/v1beta1)
+    enabled: false
+    labels: {}
+    interval: ""
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: ""
+  tls: []
+
+# Spread the replicas over nodes: the largest allowed difference in their
+# number between two nodes (soft, ScheduleAnyway). 0: no spread constraint.
+topologySpread:
+  maxSkew: 0
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

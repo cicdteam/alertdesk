@@ -1,0 +1,66 @@
+# Demo workloads of the dev stack, each failing in a known way so vmalert
+# fires and alertdesk has something to show. busybox only.
+apiVersion: v1
+kind: Namespace
+metadata: {name: shop}
+---
+# checkout: crash-looping, with a log line before each exit.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: checkout, namespace: shop, labels: {app.kubernetes.io/name: checkout}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app.kubernetes.io/name: checkout}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: checkout}}
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: ["sh", "-c", "echo starting checkout; sleep 10; echo 'panic: dial tcp payments:8080: connection refused' >&2; exit 2"]
+---
+# payments: runs out of its 32Mi and gets OOM-killed.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: payments, namespace: shop, labels: {app.kubernetes.io/name: payments}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: payments}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: payments}}
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: ["sh", "-c", "echo starting payments; echo loading the price cache; sleep 20; echo cache loaded, 48213 prices; tail /dev/zero"]
+          resources: {limits: {memory: 32Mi}}
+---
+# api: healthy.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: api, namespace: shop, labels: {app.kubernetes.io/name: api}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app.kubernetes.io/name: api}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: api}}
+    spec:
+      containers:
+        - name: app
+          image: busybox:1.37
+          command: ["sleep", "infinity"]
+---
+# frontend: a rollout stuck on an image that does not exist.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: frontend, namespace: shop, labels: {app.kubernetes.io/name: frontend}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: frontend}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: frontend}}
+    spec:
+      containers:
+        - name: app
+          image: busybox:0.0.0-does-not-exist
+          command: ["sleep", "infinity"]

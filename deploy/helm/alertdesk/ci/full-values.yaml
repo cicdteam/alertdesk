@@ -1,0 +1,74 @@
+# Every value set to something other than its default, for make chart-lint.
+replicaCount: 3
+image:
+  repository: registry.example.com/alertdesk
+  tag: "0.1.0-test"
+  pullPolicy: Always
+imagePullSecrets:
+  - name: registry
+config:
+  database_url: ${DATABASE_URL}
+  auth:
+    mode: none
+  sources:
+    - name: prod-1
+      cluster: prod-1
+      webhook_token: ${WEBHOOK_TOKEN}
+      alertmanager_urls: [http://alertmanager.monitoring.svc:9093]
+  clusters:
+    - name: prod-1
+      kubernetes:
+        kubeconfig_file: /etc/alertdesk/kubeconfigs/prod-1
+existingSecret: alertdesk-env
+secretEnv:
+  WEBHOOK_TOKEN: a-webhook-token-of-24-chars-or-more
+extraVolumes:
+  - name: kubeconfigs
+    secret:
+      secretName: alertdesk-kubeconfigs
+extraVolumeMounts:
+  - name: kubeconfigs
+    mountPath: /etc/alertdesk/kubeconfigs
+    readOnly: true
+resources:
+  requests: {cpu: 200m, memory: 256Mi}
+  limits: {memory: 1Gi}
+service:
+  type: NodePort
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    labels: {release: kube-prometheus-stack}
+    interval: 30s
+  vmServiceScrape:
+    enabled: true
+    labels: {team: oncall}
+    interval: 30s
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+  host: alertdesk.example.com
+  tls:
+    - hosts: [alertdesk.example.com]
+      secretName: alertdesk-tls
+topologySpread:
+  maxSkew: 2
+podAnnotations:
+  example.com/team: oncall
+nodeSelector:
+  kubernetes.io/os: linux
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: oncall
+    effect: NoSchedule
+affinity:
+  nodeAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 1
+        preference:
+          matchExpressions:
+            - {key: example.com/pool, operator: In, values: [tools]}

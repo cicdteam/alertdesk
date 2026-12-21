@@ -1,0 +1,3 @@
+{"apiVersion":"apps/v1","kind":"ControllerRevisionList","metadata":{},"items":[
+{"metadata":{"name":"db-aaa","namespace":"shop","creationTimestamp":"2026-12-17T00:00:00Z","ownerReferences":[{"apiVersion":"apps/v1","kind":"StatefulSet","name":"db","uid":"u-sts","controller":true}]},
+"revision":3,"data":{"spec":{"template":{"spec":{"containers":[{"image":"example/db:5"},{"image":"example/sidecar:1"}]}}}}}]}

@@ -1,0 +1,37 @@
+database_url: postgres://u:p@db/alertdesk
+auth:
+  mode: none
+sources:
+  - name: prod-1
+    alertmanager_urls: ["http://am:9093"]
+    webhook_token: "abcdefghijklmnopqrstuvwx"
+clusters:
+  - name: prod-1
+    metrics:
+      url: http://vm.example.com:8428
+      extra_labels: ["cluster=prod-1"]
+    rules:
+      urls: ["http://vmalert-0.example.com:8880", "http://vmalert-1.example.com:8880"]
+      ignore_labels: [cluster]
+logs:
+  elasticsearch:
+    url: https://es.example.com:9200
+    index: logs-k8s-*
+    fields:
+      time: "@timestamp"
+      message: message
+      namespace: kubernetes.namespace
+      pod: kubernetes.pod
+      cluster: cluster
+    cluster_values:
+      prod-1: prod-one
+    kibana_url: "https://kibana.example.com/app/discover#/?from={from}&to={to}&q={query}"
+  access:
+    - reporter: ingress-nginx/controller
+      index: nginx-*
+      fields:
+        time: "@timestamp"
+        status: status
+        namespace: namespace
+        service: service
+        cluster: cluster

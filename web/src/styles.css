@@ -1,0 +1,1376 @@
+/* SPDX-License-Identifier: Apache-2.0
+   Copyright 2026 Andrei Taranik */
+
+/* Style C, "panel". Shared tokens: the header and the logs are dark and the
+   severity fills the same in both themes. Until main.tsx sets data-theme the
+   page follows the system theme. */
+:root {
+  color-scheme: light dark;
+  --font: 'IBM Plex Sans', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, monospace;
+  --radius: 3px;
+  --radius-badge: 2px;
+  --header-fg: #aab4c3;
+  --primary-fg: #ffffff;
+  --log-fg: #d7dde6;
+  --log-muted: #9aa7b7;
+  --log-border: #2b3746;
+  --crit-bg: #b3261e;
+  --crit-fg: #ffffff;
+  --warn-bg: #f2b01e;
+  --warn-fg: #2a1d00;
+  --info-bg: #2b66c9;
+  --info-fg: #ffffff;
+  --ok-bg: #2c7a46;
+  --ok-fg: #ffffff;
+  --unknown-bg: #6b7684;
+  --unknown-fg: #ffffff;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #edf0f4;
+  --panel: #ffffff;
+  --surface: #e4e8ee;
+  --border: #cfd6df;
+  --fg: #1b2430;
+  --muted: #4f5b6b;
+  --accent: #1a56b0;
+  --primary-bg: #1a56b0;
+  --header-bg: #1b2430;
+  --log-bg: #1b2430;
+  --backdrop: rgb(27 36 48 / 0.5);
+  --scroll-shade: rgb(27 36 48 / 0.35);
+  /* Graph series, the alert's own first; the threshold and firing time. */
+  --chart-1: #1a56b0;
+  --chart-2: #bf3989;
+  --chart-3: #1a7f37;
+  --chart-4: #9a6700;
+  --chart-5: #8250df;
+  --fire: #b3261e;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #10161f;
+  --panel: #161e29;
+  --surface: #1a2430;
+  --border: #2b3746;
+  --fg: #dde3ea;
+  --muted: #9aa7b7;
+  --accent: #86b4ff;
+  --primary-bg: #2b66c9;
+  --header-bg: #0a0f15;
+  --log-bg: #0a0f15;
+  --backdrop: rgb(1 4 9 / 0.7);
+  --scroll-shade: rgb(0 0 0 / 0.6);
+  --chart-1: #86b4ff;
+  --chart-2: #f778ba;
+  --chart-3: #3fb950;
+  --chart-4: #d29922;
+  --chart-5: #a371f7;
+  --fire: #f85149;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.45 var(--font);
+}
+
+code,
+pre,
+.mono {
+  font-family: var(--mono);
+}
+
+/* Numbers line up in columns. */
+.t,
+code,
+pre,
+.mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The header is dark in both themes: a 48 px bar whose links are 40 px tall
+   targets, for a tap on a phone at night. On a phone the menu wraps. */
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem 1rem;
+  box-sizing: border-box;
+  min-height: 48px;
+  padding: 0.25rem 1rem;
+  background: var(--header-bg);
+  color: var(--header-fg);
+}
+
+header nav {
+  display: flex;
+  flex-wrap: wrap;
+  margin-right: auto;
+}
+
+header nav a {
+  color: var(--header-fg);
+  text-decoration: none;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 24px;
+  padding: 0.5rem 0.75rem;
+}
+
+header nav a[aria-current='page'],
+header nav a:hover {
+  color: #ffffff;
+}
+
+header nav a[aria-current='page'] {
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 #ffffff;
+}
+
+header a.source {
+  display: inline-flex;
+  /* 18 px mark + 2 x 11 px: a 40 px target like the menu links. */
+  padding: 0.6875rem;
+  color: var(--header-fg);
+}
+
+header a.source:hover {
+  color: #ffffff;
+}
+
+/* The header is dark in both themes: its focus ring is white. */
+header :focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+header button {
+  color: inherit;
+  background: transparent;
+  border-color: rgb(255 255 255 / 0.2);
+  font-size: 14px;
+}
+
+header .controls {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+header .narrow-only {
+  display: none;
+  vertical-align: middle;
+}
+
+/* On a phone the controls keep to one line under the menu: tighter, a long
+   user name cut, the theme button an icon and the language one a code. */
+@media (max-width: 600px) {
+  header .controls {
+    gap: 0.5rem;
+    min-width: 0;
+  }
+
+  header .user {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  header .wide-only {
+    display: none;
+  }
+
+  header .narrow-only {
+    display: inline;
+  }
+}
+
+/* The narrowest phones: tighter still, so the header keeps to two lines
+   and a button's label to one, the user name cut first. */
+@media (max-width: 359px) {
+  header {
+    column-gap: 0.5rem;
+    padding: 0.25rem 0.5rem;
+  }
+
+  header nav a {
+    padding: 0.5rem;
+  }
+
+  header button {
+    padding: 0.25rem 0.5rem;
+    white-space: nowrap;
+  }
+}
+
+a {
+  color: var(--accent);
+}
+
+button {
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.25rem 0.75rem;
+  cursor: pointer;
+}
+
+button.primary {
+  background: var(--primary-bg);
+  border-color: var(--primary-bg);
+  color: var(--primary-fg);
+  font-weight: 500;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+main {
+  padding: 1rem;
+}
+
+input,
+select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.25rem 0.5rem;
+}
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem 1rem;
+}
+
+/* A data table: lines on the cells, so a sticky or rounded box keeps them. */
+.t {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.t th,
+.t td {
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.t thead th {
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.t tbody tr:last-child > * {
+  border-bottom: none;
+}
+
+.badge {
+  border-radius: var(--radius-badge);
+  padding: 0 0.375rem;
+  font-weight: 500;
+}
+
+.notice {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+/* The accent fails on the notice's fill: a link there keeps its text color. */
+.notice a {
+  color: inherit;
+}
+
+.offline {
+  margin: 0 0 1rem;
+  padding: 0.5rem 1rem;
+}
+
+.freshness {
+  color: var(--muted);
+}
+
+.login {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 20rem;
+  margin: 2rem auto;
+}
+
+.login .brand h1 {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 600;
+}
+
+.login .brand p {
+  margin: 0.25rem 0 1rem;
+  color: var(--muted);
+}
+
+.login h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.login label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+/* Severity and status badges always carry their text too. A bucket of
+   severity_order without its own color below takes the unknown one. */
+[class^='sev-'],
+[class*=' sev-'] {
+  background: var(--unknown-bg);
+  color: var(--unknown-fg);
+}
+
+.sev-critical,
+.status-firing {
+  background: var(--crit-bg);
+  color: var(--crit-fg);
+}
+
+.sev-warning {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+
+.sev-info {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.status-resolved,
+.state-ok {
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+}
+
+.status-muted {
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
+/* Untrusted plain text: keep its line breaks, break long URLs. */
+.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+button.more {
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  background: transparent;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.banner {
+  padding: 0.5rem 1rem;
+}
+
+/* Dashboard: a tile per cluster, as many in a row as fit, one on phones. */
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+}
+
+.tile {
+  position: relative; /* for the refresh in its corner */
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.tile > div {
+  margin-top: 0.25rem;
+}
+
+/* The bar runs along the top edge of the tile, inside its border. */
+.tile > .tile-bar {
+  height: 4px;
+  margin: -0.75rem -1rem 0.5rem;
+}
+
+.state-gray {
+  background: var(--unknown-bg);
+  color: var(--unknown-fg);
+}
+
+.tile .line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+  /* Clear of the refresh in the corner. */
+  padding-right: 1.5rem;
+}
+
+.tile .line > a:first-child {
+  font-weight: 600;
+}
+
+/* A count is a badge: no underline under its fill. The burst window link
+   counts too, but in the text, underlined as the others. */
+.tile .line a[data-count] {
+  text-decoration: none;
+}
+
+/* The refresh: a 32 px icon target in the top-right corner, under the bar.
+   The ring is drawn inside, since the tile clips what overflows. It spins
+   while it waits for the poll. */
+.tile .refresh {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.tile .refresh:hover:enabled {
+  color: var(--fg);
+  background: var(--surface);
+}
+
+.tile .refresh:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tile .refresh:disabled svg {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tile .refresh:disabled svg {
+    animation: none;
+  }
+}
+
+/* The card's lists of alerts: a row is one link, wrapped on phones. */
+.rows {
+  list-style: none;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  padding: 0.25rem 0;
+}
+
+.row {
+  color: inherit;
+  text-decoration: none;
+  border-bottom: 1px solid var(--border);
+}
+
+/* A long unbroken app or alertname wraps instead of widening the page. */
+.row,
+.group {
+  overflow-wrap: anywhere;
+}
+
+.row:hover b,
+.row:focus-visible b {
+  text-decoration: underline;
+}
+
+.row .status > * + * {
+  margin-left: 0.375rem;
+}
+
+/* Above 600 px the rows line up in columns: time, severity, status, title,
+   object, hint, the row still one link over all of them. The first three
+   take their width; the names share the rest and wrap inside it. */
+@media (width > 600px) {
+  .rows {
+    display: grid;
+    grid-template-columns: repeat(3, max-content) repeat(3, minmax(0, auto));
+    column-gap: 0.75rem;
+  }
+
+  .rows > li,
+  .row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: baseline;
+  }
+}
+
+/* A wrapped row leaves out its empty cells: no gap for them. */
+@media (max-width: 600px) {
+  .row > :empty {
+    display: none;
+  }
+}
+
+.dashboard h2 {
+  font-size: 15px;
+  margin: 0;
+}
+
+/* The banners and the lines below: a long app or address wraps. */
+.dashboard > p {
+  overflow-wrap: anywhere;
+}
+
+/* "Firing now": a panel of tables, the link to the feed on the right. */
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+.dashboard h3 {
+  font-size: 13px;
+  margin: 0.75rem 0 0.25rem;
+}
+
+.firing {
+  width: 100%;
+}
+
+.firing th[scope='row'] {
+  font-weight: 600;
+}
+
+/* In a card the time and duration stay on one line; above 900 px they wrap
+   in their column. The reason gets room to read. */
+.firing .since {
+  white-space: nowrap;
+}
+
+.firing .hint,
+.groups .hint {
+  min-width: 12rem;
+}
+
+/* Up to 900 px each row is a card: severity, object, cluster and since on
+   the first line, then the alertnames, the reason and Silence. A feed row
+   too: time, severity, alert and object, then the reason, then its status
+   and Silence; a long object wraps in the card. */
+@media (max-width: 900px) {
+  .firing,
+  .firing tbody,
+  .groups table,
+  .groups tbody {
+    display: block;
+  }
+
+  .firing tr,
+  .groups tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.5rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .firing tbody tr:last-child,
+  .groups tbody tr:last-child {
+    border-bottom: none;
+  }
+
+  .groups tbody tr {
+    padding: 0.5rem 0.75rem;
+  }
+
+  .firing th,
+  .firing td,
+  .groups tbody th,
+  .groups tbody td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: none;
+    overflow-wrap: anywhere;
+  }
+
+  .firing .severity {
+    order: -1;
+  }
+
+  .firing .names,
+  .firing .hint,
+  .firing .act,
+  .groups .hint {
+    order: 1;
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  .groups .status,
+  .groups .act {
+    order: 2;
+  }
+
+  .groups .act {
+    margin-left: auto;
+  }
+
+  .firing td:empty {
+    display: none;
+  }
+}
+
+summary {
+  cursor: pointer;
+}
+
+/* Feed: the filter bar, the chips of the filters, a panel of the filters
+   and below a line the grouping, the switches and the actions; on phones
+   the filters, the switches and the actions sit in a drawer behind a button. */
+.filterbar {
+  margin-bottom: 0.5rem;
+}
+
+.filters,
+.filters-foot,
+.filters-foot .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.filters-foot {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.filters-foot .actions {
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+/* The groupings as one segmented control. */
+.segments {
+  display: inline-flex;
+}
+
+.segments button {
+  border-radius: 0;
+}
+
+.segments button + button {
+  border-left: none;
+}
+
+.segments button:first-child {
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+
+.segments button:last-child {
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.feed fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.feed legend {
+  float: left;
+  padding: 0;
+}
+
+.filters-toggle {
+  display: none;
+  margin-bottom: 0.5rem;
+}
+
+/* A chip of each filter above the panel. A filter with a control shows its
+   chip only on phones with the drawer closed: elsewhere the control shows it. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+/* On the chips, not the row: hidden chips leave no gap. */
+.chips .chip {
+  margin-bottom: 0.5rem;
+}
+
+.chips .chip.control {
+  display: none;
+}
+
+@media (max-width: 719px) {
+  .filters-toggle {
+    display: inline-block;
+  }
+
+  .filterbar:not(.open) .chips .chip.control {
+    display: inline-block;
+  }
+
+  .filterbar:not(.open) :is(.filters, .drawer) {
+    display: none;
+  }
+
+  .filterbar:not(.open) .filters-foot {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: none;
+  }
+
+  .filters {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+.chip {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding-left: 0.5rem;
+}
+
+.chip button {
+  border: none;
+  padding: 0 0.5rem;
+  background: transparent;
+}
+
+button[aria-pressed='true'] {
+  background: var(--border);
+}
+
+.fresh {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: block;
+  margin: 0 auto 0.5rem;
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+/* Each group is a panel: its header on the secondary background, then its
+   rows as a table, as cards up to 900 px. */
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+}
+
+.groups > li.panel {
+  padding: 0;
+}
+
+.group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  padding: 0.375rem 0.75rem;
+  background: var(--surface);
+  /* Inside the panel's border: its corners, without clipping a focus ring. */
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+}
+
+.group:last-child {
+  border-radius: calc(var(--radius) - 1px);
+}
+
+.group .toggle {
+  flex: none;
+  box-sizing: border-box;
+  width: 2rem;
+  padding: 0;
+}
+
+.group .end {
+  margin-left: auto;
+}
+
+.group + .scroll {
+  border-top: 1px solid var(--border);
+}
+
+.groups table {
+  width: 100%;
+}
+
+.groups .status,
+.groups .act {
+  white-space: nowrap;
+}
+
+.groups .status > * + * {
+  margin-left: 0.375rem;
+}
+
+/* The Silence of a row is compact; its border stays. */
+.groups .act button {
+  padding: 0 0.5rem;
+}
+
+/* Above 900 px each feed group and each firing list of the dashboard is a
+   table of fixed shares: the columns line up from table to table, and the
+   reason takes what is left. Times, statuses and objects wrap and long
+   names break, so nothing runs into the next column. */
+@media (width > 900px) {
+  .firing,
+  .groups table {
+    table-layout: fixed;
+  }
+
+  .groups thead th:nth-child(1) {
+    width: 8%;
+  }
+
+  .groups thead th:nth-child(2) {
+    width: 9%;
+  }
+
+  .groups thead th:nth-child(3) {
+    width: 19%;
+  }
+
+  .groups thead th:nth-child(4) {
+    width: 20%;
+  }
+
+  .groups thead th:nth-child(6) {
+    width: 12%;
+  }
+
+  .groups thead th:nth-child(7) {
+    width: 12%;
+  }
+
+  .firing thead th:nth-child(1) {
+    width: 18%;
+  }
+
+  .firing thead th:nth-child(2) {
+    width: 7%;
+  }
+
+  .firing thead th:nth-child(3) {
+    width: 8%;
+  }
+
+  .firing thead th:nth-child(4) {
+    width: 19%;
+  }
+
+  .firing thead th:nth-child(5) {
+    width: 10%;
+  }
+
+  .firing thead th:nth-child(7) {
+    width: 11%;
+  }
+
+  .groups .status,
+  .firing .since {
+    white-space: normal;
+  }
+
+  /* Boxes of their own: the status may wrap between them. */
+  .groups .status > * {
+    display: inline-block;
+  }
+
+  .groups tbody th,
+  .groups .hint,
+  .firing :is(th, td):not(.severity, .act) {
+    overflow-wrap: anywhere;
+  }
+}
+
+/* A part of an object (cluster, app, pod or node) wraps as a whole: it
+   breaks inside only when it is wider than the cell. */
+.part {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* The column headers are for screen readers: the rows read as a list. The
+   header holds its hidden text, so the text stays in the scrolling box. */
+.groups thead th {
+  position: relative;
+  padding: 0;
+  border: none;
+}
+
+.groups tbody th {
+  font-weight: 500;
+}
+
+/* Off the screen, not out of the screen readers' reach. The firing tables
+   hide their headers so up to 900 px alone, where each row is a card. */
+.sr-only,
+.firing thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media not all and (max-width: 900px) {
+  .firing thead {
+    all: revert;
+  }
+}
+
+.groups .all-rows {
+  margin: 0.25rem 0.75rem 0.5rem;
+}
+
+/* Card: the top lines wrap on phones; the lists reuse the dashboard rows.
+   The silences and rules pages lay out their lines the same way. */
+.card .line,
+.rules .line,
+.silences .line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  margin: 0.25rem 0;
+}
+
+.card h1 {
+  font-size: 22px;
+  font-weight: 600;
+  margin: 0.25rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* The path to the card and where it fires: long names wrap. */
+.crumbs,
+.meta {
+  overflow-wrap: anywhere;
+}
+
+.crumbs {
+  color: var(--muted);
+}
+
+.meta {
+  margin: 0.25rem 0;
+}
+
+/* Each section of the card is a panel headed by its title on a strip. */
+.card > .panel {
+  margin-top: 0.75rem;
+}
+
+.card .panel > h2 {
+  margin: -0.75rem -1rem 0.5rem;
+  padding: 0.375rem 1rem;
+  border-bottom: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+  background: var(--surface);
+}
+
+/* Findings: label | fact rows, then the end of the log on its dark box. */
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.125rem 1rem;
+  margin: 0.5rem 0;
+  overflow-wrap: anywhere;
+}
+
+.facts dt {
+  color: var(--muted);
+}
+
+.facts dd {
+  margin: 0;
+}
+
+/* The log tail, the graphs and the logs of the snapshot use the width. */
+.card figure {
+  margin: 0.5rem 0;
+}
+
+.card h2 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg);
+  margin: 1rem 0 0;
+}
+
+.labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  list-style: none;
+  margin: 0.25rem 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A label or a matcher reads name = value: the name and the operator
+   muted, the value mono. */
+.label-name,
+.label-op {
+  color: var(--muted);
+  font-family: var(--font);
+  font-weight: 400;
+}
+
+.label-op {
+  margin: 0 0.25em;
+}
+
+.label-value {
+  color: var(--fg);
+  font-family: var(--mono);
+}
+
+/* Card sections: graph, snapshot, logs. Wide tables and logs scroll on
+   their own instead of widening the page. */
+.skeleton {
+  height: 4rem;
+  border-radius: var(--radius);
+  background: var(--border);
+  opacity: 0.4;
+}
+
+/* The parts of a section, the snapshot's above all, set apart by a line;
+   the first follows the section's own lines without one. */
+.card h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0.75rem 0 0.25rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+.card h3:first-of-type {
+  padding-top: 0;
+  border-top: none;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  list-style: none;
+  margin: 0.25rem 0;
+  padding: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.swatch {
+  display: inline-block;
+  width: 1rem;
+  margin-right: 0.25rem;
+  vertical-align: middle;
+  border-top: 2px solid;
+}
+
+.swatch.threshold {
+  border-top: 2px dashed var(--fire);
+}
+
+/* The firing time: a band, as the chart shades it. */
+.swatch.fire {
+  height: 0.625rem;
+  border-top: none;
+  background: var(--fire);
+  opacity: 0.3;
+}
+
+.conditions {
+  margin: 0.25rem 0;
+}
+
+/* A box that scrolls sideways shades the edge it hides more behind: the
+   shades stay at the edges of the box, covers in the panel color scroll
+   with its content and hide each at its end. */
+.scroll {
+  overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--panel) 30%, transparent) left / 2rem 100% no-repeat local,
+    linear-gradient(to left, var(--panel) 30%, transparent) right / 2rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--scroll-shade), transparent) left / 0.5rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--scroll-shade), transparent) right / 0.5rem 100% no-repeat scroll;
+}
+
+.card caption {
+  text-align: left;
+  font-weight: 600;
+}
+
+/* In the snapshot's tables names and numbers stay whole; the messages wrap
+   by words, in a column wide enough to read. */
+.card .t :is(th, td):not(.msg) {
+  white-space: nowrap;
+}
+
+.t .msg {
+  min-width: 16rem;
+}
+
+/* On a phone a message would wrap out of sight to the right and leave
+   blank height under the cells in view: it keeps to one line, and the
+   table scrolls in its box. */
+@media (max-width: 600px) {
+  .t .msg {
+    white-space: nowrap;
+  }
+}
+
+/* The pods table: a pod and its container rows are a row group, one line
+   under the group. */
+.pods tbody th,
+.pods tbody td {
+  border-bottom: none;
+}
+
+.pods tbody + tbody > tr:first-child > * {
+  border-top: 1px solid var(--border);
+}
+
+/* The values under the cursor of a graph, beside it. */
+.graph-tip {
+  position: absolute;
+  z-index: 1;
+  width: max-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* Logs and code blocks are dark in both themes; their muted text and lines
+   follow the dark box. */
+pre,
+.loglines {
+  --muted: var(--log-muted);
+  --border: var(--log-border);
+  margin: 0.25rem 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius);
+  background: var(--log-bg);
+  color: var(--log-fg);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.log {
+  max-height: 20rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.loglines {
+  list-style: none;
+}
+
+.loglines li {
+  padding: 0.125rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Dialogs: the native <dialog>, the silence one full screen on phones. */
+dialog {
+  max-width: min(40rem, 100vw - 2rem);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--fg);
+}
+
+dialog::backdrop {
+  background: var(--backdrop);
+}
+
+dialog h2 {
+  font-size: 15px;
+  margin: 0 0 0.5rem;
+}
+
+dialog fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+dialog .line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+}
+
+dialog .comment {
+  display: grid;
+  gap: 0.25rem;
+}
+
+dialog textarea {
+  font: inherit;
+  color: var(--fg);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-height: 4rem;
+}
+
+.matchers,
+.matched {
+  list-style: none;
+  margin: 0.25rem 0;
+  padding: 0;
+}
+
+.matched {
+  font-size: 12px;
+}
+
+/* The silence dialog is a panel: its title on a strip, its parts spaced
+   like the card's panels, the preview on the secondary background. */
+dialog.silence {
+  padding: 0.75rem 1rem;
+}
+
+dialog.silence[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+dialog.silence > * {
+  margin: 0;
+}
+
+dialog.silence > h2 {
+  margin: -0.75rem -1rem 0;
+  padding: 0.375rem 1rem;
+  border-bottom: 1px solid var(--border);
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
+  background: var(--surface);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+dialog .preview {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+dialog .preview > * {
+  margin: 0;
+}
+
+@media (max-width: 719px) {
+  dialog.silence {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    border: none;
+    border-radius: 0;
+  }
+}
+
+/* Silences and rules pages: one entry per silence or rule. */
+.silence-list,
+.rule-list {
+  list-style: none;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+}
+
+.silence-list > li,
+.rule-list > li {
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.labels .chip {
+  padding-right: 0.5rem;
+}

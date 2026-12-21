@@ -1,0 +1,19 @@
+database_url: postgres://u:p@db/alertdesk
+auth:
+  mode: none
+sources:
+  - name: prod-1
+    alertmanager_urls: ["http://am:9093"]
+    webhook_token: "abcdefghijklmnopqrstuvwx"
+clusters:
+  - name: a
+    kubernetes:
+      kubeconfig_file: /etc/alertdesk/a.kubeconfig
+  - name: b
+    kubernetes:
+      api_url: https://b.example:6443
+      token_file: /var/run/secrets/b/token
+      ca_file: /var/run/secrets/b/ca.crt
+      qps: 2
+    exclude_namespaces: [vault]
+  - name: c

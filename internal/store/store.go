@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Andrei Taranik
+
+// Package store persists alerts in Postgres.
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// safetyDefaults are session settings applied with SET after connecting when
+// the URL does not set them. As startup parameters PgBouncer would refuse them.
+var safetyDefaults = [...][2]string{
+	{"idle_in_transaction_session_timeout", "60000"},
+	{"tcp_user_timeout", "30000"},
+	{"tcp_keepalives_idle", "30"},
+	{"tcp_keepalives_interval", "10"},
+	{"tcp_keepalives_count", "3"},
+}
+
+// Store is a Postgres-backed alert store. It is safe for concurrent use.
+type Store struct {
+	pool       *pgxpool.Pool
+	locks      *pgxpool.Pool // advisory target locks, apart from pool so holders cannot starve it
+	connConfig *pgx.ConnConfig
+}
+
+// Option tunes Open.
+type Option func(*options)
+
+type options struct{ lockConns int }
+
+// WithLockConns sets how many target locks may be held at once (default 4).
+// Size it to the number of snapshot workers.
+func WithLockConns(n int) Option {
+	return func(o *options) { o.lockConns = min(max(n, 1), 1024) }
+}
+
+// Open parses databaseURL, applies connection safety defaults, connects and
+// pings. The caller must Close the Store.
+func Open(ctx context.Context, databaseURL string, opts ...Option) (*Store, error) {
+	o := options{lockConns: 4}
+	for _, f := range opts {
+		f(&o)
+	}
+	cfg, err := pgxpool.ParseConfig(databaseURL)
+	if err != nil {
+		// The parse error can echo the URL, which may hold a password.
+		return nil, errors.New("parsing database url: invalid connection string")
+	}
+	cc := cfg.ConnConfig
+	var set strings.Builder
+	for _, kv := range safetyDefaults {
+		if _, ok := cc.RuntimeParams[kv[0]]; !ok {
+			fmt.Fprintf(&set, "SET %s = '%s';", kv[0], kv[1])
+		}
+	}
+	if stmts := set.String(); stmts != "" {
+		// On the pgconn config, so both pools and every ConnConfig copy run it.
+		cc.AfterConnect = func(ctx context.Context, c *pgconn.PgConn) error {
+			_, err := c.Exec(ctx, stmts).ReadAll()
+			return err
+		}
+	}
+	if cc.ConnectTimeout == 0 {
+		cc.ConnectTimeout = 10 * time.Second
+	}
+	if cc.TLSConfig == nil || cc.TLSConfig.InsecureSkipVerify {
+		slog.Warn("database connection does not verify the server certificate; use sslmode=verify-full")
+	}
+
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		return nil, fmt.Errorf("creating pool: %w", err)
+	}
+	lcfg := cfg.Copy()
+	lcfg.MaxConns, lcfg.MinConns = int32(o.lockConns), 0 //nolint:gosec // clamped to 1..1024 in WithLockConns; no idle cost until a lock is taken
+	locks, err := pgxpool.NewWithConfig(ctx, lcfg)
+	if err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("creating lock pool: %w", err)
+	}
+	s := &Store{pool: pool, locks: locks, connConfig: cc}
+	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := s.Ping(pctx); err != nil {
+		s.Close()
+		return nil, fmt.Errorf("connecting to database: %w", err)
+	}
+	return s, nil
+}
+
+// Ping checks that the database is reachable.
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+
+// Now returns the database clock; use it instead of the local clock for reconciliation.
+func (s *Store) Now(ctx context.Context) (time.Time, error) {
+	var t time.Time
+	err := s.pool.QueryRow(ctx, "SELECT now()").Scan(&t)
+	return t, err
+}
+
+// ConnConfig returns a copy of the connection config, with the same session
+// settings as the pool, for a dedicated connection via pgx.ConnectConfig.
+func (s *Store) ConnConfig() *pgx.ConnConfig { return s.connConfig.Copy() }
+
+// Close releases all pooled connections.
+func (s *Store) Close() {
+	s.locks.Close()
+	s.pool.Close()
+}

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Andrei Taranik
+
+import { useTranslation } from 'react-i18next';
+import type { PreviewResponse } from '../api/types';
+
+// Confirm is what asks for "I understand": the preview, or a create
+// answered with 409 confirm_required.
+export type Confirm = { confirm_reasons: string[]; unanswered_peers: number };
+
+// The texts of the server's confirm_reasons.
+const reasonKeys: Record<string, string> = {
+  matches_many: 'silence.reasons.manyAlerts',
+  no_alertname: 'silence.reasons.noAlertname',
+  no_cluster: 'silence.reasons.noCluster',
+};
+
+// Preview tells what the matchers mute (data), or why that is unknown
+// (error), and asks to confirm what confirm gives reasons for.
+export function Preview({
+  data,
+  error,
+  confirm,
+  understood,
+  onUnderstood,
+}: {
+  data?: PreviewResponse;
+  error?: { text: string; title?: string };
+  confirm?: Confirm;
+  understood: boolean;
+  onUnderstood: (v: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const reasons = confirm?.confirm_reasons ?? [];
+  return (
+    <section className="preview" aria-live="polite">
+      {!data && !error && <p className="muted">{t('silence.checking')}</p>}
+      {error && (
+        <p role="alert" className="text" title={error.title}>
+          {error.text}
+        </p>
+      )}
+      {data && (
+        <>
+          <p>{t('silence.matches', { count: data.matched })}</p>
+          {data.matched > 1 && <p className="notice banner">{t('silence.many')}</p>}
+          <ul className="matched">
+            {data.alerts.map((l, i) => (
+              <li key={i} className="text">
+                {Object.entries(l)
+                  .map(([k, v]) => `${k}=${v}`)
+                  .join(', ')}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {!!confirm?.unanswered_peers && (
+        <p className="notice banner">{t('silence.unanswered', { count: confirm.unanswered_peers })}</p>
+      )}
+      {reasons.length > 0 && (
+        <>
+          <ul>
+            {reasons.map((r) => (
+              <li key={r}>{reasonKeys[r] ? t(reasonKeys[r]) : r}</li>
+            ))}
+          </ul>
+          <label>
+            <input type="checkbox" checked={understood} onChange={(e) => onUnderstood(e.target.checked)} />
+            {t('silence.understand')}
+          </label>
+        </>
+      )}
+    </section>
+  );
+}

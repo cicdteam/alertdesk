@@ -1,0 +1,610 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Andrei Taranik
+
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, expect, test, vi } from 'vitest';
+import type { Matcher, PresetsResponse, PreviewResponse, Silence } from '../api/types';
+import { initI18n } from '../i18n';
+import { makeAlert } from '../test/alert';
+import { fetchStub, json } from '../test/fetchStub';
+import { validMatchers } from './Matchers';
+import { SilenceDialog } from './SilenceDialog';
+
+const m = (name: string, value: string): Matcher => ({ name, value, is_regex: false, is_equal: true });
+
+const alertMatchers = [
+  m('alertname', 'KubePodCrashLooping'),
+  m('cluster', 'prod-1'),
+  m('namespace', 'shop'),
+  m('pod', 'checkout-1'),
+];
+const appMatchers = [
+  m('alertname', 'KubePodCrashLooping'),
+  m('cluster', 'prod-1'),
+  m('namespace', 'shop'),
+  m('app', 'checkout'),
+];
+
+const presets = (p: Partial<PresetsResponse> = {}): PresetsResponse => ({
+  source: 'am-prod-1',
+  presets: [
+    { kind: 'alert', matchers: alertMatchers },
+    { kind: 'app', matchers: appMatchers },
+  ],
+  default_duration: '1h',
+  max_duration: '168h',
+  ...p,
+});
+
+const preview = (p: Partial<PreviewResponse> = {}): PreviewResponse => ({
+  matched: 1,
+  unanswered_peers: 0,
+  alerts: [{ alertname: 'KubePodCrashLooping', pod: 'checkout-1' }],
+  confirm_reasons: [],
+  ...p,
+});
+
+const existing: Silence = {
+  source: 'am-prod-1',
+  id: '0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40',
+  matchers: appMatchers,
+  starts_at: '2026-12-18T14:00:00Z',
+  ends_at: '2026-12-18T16:00:00Z',
+  created_by: 'alice',
+  comment: 'deploy of checkout',
+  state: 'active',
+};
+
+async function tick(ms: number) {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+}
+
+type Answer = (body: unknown) => Response | Promise<Response>;
+
+let sent: { preview: unknown[]; create: unknown[] };
+
+// show opens the dialog for alert 7 of am-prod-1. Every create answers with
+// the next of creates, the last one again and again.
+async function show(
+  opts: {
+    presets?: PresetsResponse;
+    preview?: Answer;
+    creates?: Answer[];
+    extend?: Silence;
+    preset?: 'alert' | 'app' | 'node';
+  } = {},
+) {
+  sent = { preview: [], create: [] };
+  const creates = opts.creates ?? [() => json(201, { id: 'new' })];
+  fetchStub({
+    'GET /api/v1/alerts/7/silence': () => json(200, opts.presets ?? presets()),
+    'POST /api/v1/silences/preview': async (req) => {
+      const body: unknown = await req.json();
+      sent.preview.push(body);
+      return (opts.preview ?? (() => json(200, preview())))(body);
+    },
+    'POST /api/v1/silences': async (req) => {
+      const body: unknown = await req.json();
+      sent.create.push(body);
+      return (creates[Math.min(sent.create.length, creates.length) - 1] as Answer)(body);
+    },
+  });
+  const onClose = vi.fn();
+  const onDone = vi.fn();
+  render(
+    <MemoryRouter>
+      <SilenceDialog
+        alert={makeAlert({ id: 7, source: 'am-prod-1' })}
+        extend={opts.extend}
+        preset={opts.preset}
+        onClose={onClose}
+        onDone={onDone}
+      />
+    </MemoryRouter>,
+  );
+  await tick(0);
+  return { onClose, onDone };
+}
+
+const submit = () => screen.getByRole('button', { name: /^(Create|Update) silence$/ }) as HTMLButtonElement;
+
+const comment = (text: string) =>
+  fireEvent.change(screen.getByLabelText('Comment (required)'), { target: { value: text } });
+
+// why is the text the disabled create or update button points to, null when
+// it points to nothing.
+const why = () => {
+  const id = submit().getAttribute('aria-describedby');
+  return id ? (document.getElementById(id)?.textContent ?? '') : null;
+};
+
+beforeEach(async () => {
+  await initI18n('en');
+  vi.useFakeTimers({
+    now: new Date('2026-12-18T15:00:00Z'),
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+  });
+});
+
+test('SilenceDialog loads the presets and previews the first one', async () => {
+  await show();
+  expect((screen.getByRole('radio', { name: 'only this alert' }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.queryByRole('radio', { name: 'this alert on the node' })).toBe(null);
+  expect(sent.preview).toEqual([{ source: 'am-prod-1', matchers: alertMatchers }]);
+  expect(screen.getByText('Matches 1 active alert')).toBeTruthy();
+  expect(screen.getByText('alertname=KubePodCrashLooping, pod=checkout-1')).toBeTruthy();
+  expect(screen.queryByText('The silence mutes more than this alert')).toBe(null);
+
+  // Another preset is previewed 400 ms after the change.
+  fireEvent.click(screen.getByRole('radio', { name: 'this alert for the app' }));
+  await tick(399);
+  expect(sent.preview).toHaveLength(1);
+  await tick(1);
+  expect(sent.preview).toEqual([
+    { source: 'am-prod-1', matchers: alertMatchers },
+    { source: 'am-prod-1', matchers: appMatchers },
+  ]);
+});
+
+test('SilenceDialog opens the preset asked for', async () => {
+  await show({ preset: 'app' });
+  expect((screen.getByRole('radio', { name: 'this alert for the app' }) as HTMLInputElement).checked).toBe(true);
+  expect(sent.preview).toEqual([{ source: 'am-prod-1', matchers: appMatchers }]);
+});
+
+test('SilenceDialog says why it cannot create the silence yet', async () => {
+  await show();
+  const field = screen.getByLabelText('Comment (required)') as HTMLTextAreaElement;
+  expect(field.placeholder).toBe('why silence, a ticket link');
+  expect(submit().disabled).toBe(true);
+  expect(why()).toBe('A comment is required');
+
+  comment('   ');
+  expect(why()).toBe('A comment is required');
+  comment('deploy of checkout');
+  expect(submit().disabled).toBe(false);
+  expect(why()).toBe(null);
+  expect(screen.queryByText('A comment is required')).toBe(null);
+});
+
+test('SilenceDialog says when the presets did not load and loads them again', async () => {
+  let fail = true;
+  fetchStub({
+    'GET /api/v1/alerts/7/silence': () => (fail ? json(500, { error: 'internal error' }) : json(200, presets())),
+    'POST /api/v1/silences/preview': () => json(200, preview()),
+  });
+  render(
+    <MemoryRouter>
+      <SilenceDialog alert={makeAlert({ id: 7, source: 'am-prod-1' })} onClose={vi.fn()} />
+    </MemoryRouter>,
+  );
+  await tick(0);
+  expect(screen.getByRole('alert').textContent).toBe('Could not load the data.');
+  expect(why()).toBe('Could not load the data.');
+
+  fail = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await tick(0);
+  expect(why()).toBe('A comment is required');
+  expect(screen.queryByRole('alert')).toBe(null);
+});
+
+test('SilenceDialog says to pick an option before the comment', async () => {
+  await show({ preset: 'node' });
+  expect(why()).toBe('Pick an option');
+  comment('deploy of checkout');
+  expect(why()).toBe('Pick an option');
+});
+
+test('SilenceDialog says to set the end time', async () => {
+  await show();
+  comment('deploy of checkout');
+  fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
+  fireEvent.change(screen.getByLabelText('Until'), { target: { value: '' } });
+  expect(why()).toBe('Set the end time');
+});
+
+test('SilenceDialog picks nothing when the preset asked for is missing', async () => {
+  await show({ preset: 'node' });
+  expect(screen.getByText('This alert has no preset "this alert on the node": pick one or edit the matchers.')).toBeTruthy();
+  expect(screen.getAllByRole('radio').some((r) => (r as HTMLInputElement).checked)).toBe(false);
+  comment('deploy of checkout');
+  await tick(1000);
+  expect(sent.preview).toEqual([]);
+  expect(submit().disabled).toBe(true);
+
+  fireEvent.click(screen.getByRole('radio', { name: 'only this alert' }));
+  await tick(400);
+  expect(sent.preview).toEqual([{ source: 'am-prod-1', matchers: alertMatchers }]);
+  expect(submit().disabled).toBe(false);
+});
+
+test('SilenceDialog warns when the silence mutes more than this alert', async () => {
+  await show({ preview: () => json(200, preview({ matched: 3, unanswered_peers: 2 })) });
+  expect(screen.getByText('Matches 3 active alerts')).toBeTruthy();
+  expect(screen.getByText('The silence mutes more than this alert')).toBeTruthy();
+  expect(screen.getByText('not answered: 2 peers, the count may be low')).toBeTruthy();
+});
+
+test('SilenceDialog asks to confirm a broad silence', async () => {
+  await show({ preview: () => json(200, preview({ confirm_reasons: ['no_cluster'] })) });
+  comment('deploy of checkout');
+  expect(screen.getByText('no cluster matcher on an Alertmanager of several clusters')).toBeTruthy();
+  expect(submit().disabled).toBe(true);
+  expect(why()).toBe('Check "I understand"');
+  fireEvent.click(screen.getByRole('checkbox', { name: 'I understand' }));
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create).toEqual([
+    {
+      source: 'am-prod-1',
+      matchers: alertMatchers,
+      duration: '1h',
+      comment: 'deploy of checkout',
+      confirmed: true,
+    },
+  ]);
+});
+
+test('Silence may_exist is not retried', async () => {
+  const { onClose, onDone } = await show({
+    creates: [() => json(503, { error: 'alertmanager_unavailable', may_exist: true })],
+  });
+  comment('deploy of checkout');
+  fireEvent.click(submit());
+  await tick(0);
+  expect(
+    screen.getByText(
+      'Alertmanager did not confirm. The silence may have been created: check the Silences page before trying again.',
+    ),
+  ).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'Silences' }).getAttribute('href')).toBe('/silences');
+  expect(submit().disabled).toBe(true);
+  // The alert says why, once: the button points at it.
+  expect(why()).toBe(screen.getByRole('alert').textContent);
+  expect(screen.queryByText('The silence may exist')).toBe(null);
+  fireEvent.click(submit());
+  await tick(30_000);
+  expect(sent.create).toHaveLength(1);
+  expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([0, 0]);
+});
+
+// No answer, or one that cannot tell, may have stored the silence too.
+test.each([
+  ['no answer', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ['500', () => json(500, { error: 'internal' })],
+])('Silence after %s is not retried', async (_, answer: Answer) => {
+  const { onClose, onDone } = await show({ creates: [answer] });
+  comment('deploy of checkout');
+  fireEvent.click(submit());
+  await tick(0);
+  expect(screen.getByText('Alertmanager did not confirm.', { exact: false })).toBeTruthy();
+  expect(submit().disabled).toBe(true);
+  fireEvent.click(submit());
+  await tick(30_000);
+  expect(sent.create).toHaveLength(1);
+  expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([0, 0]);
+});
+
+test('SilenceDialog sends one request for a click storm', async () => {
+  let answer: (r: Response) => void = () => undefined;
+  await show({ creates: [() => new Promise<Response>((resolve) => (answer = resolve))] });
+  comment('deploy of checkout');
+  fireEvent.click(submit());
+  fireEvent.click(submit());
+  await tick(0);
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create).toHaveLength(1);
+  answer(json(201, { id: 'new' }));
+  await tick(0);
+});
+
+// esc does what a browser does on Esc: a cancel event, then, unless it was
+// prevented, the dialog closes.
+function esc(d: HTMLDialogElement) {
+  if (fireEvent(d, new Event('cancel', { cancelable: true }))) {
+    d.open = false;
+    fireEvent(d, new Event('close'));
+  }
+}
+
+test('SilenceDialog stays open while a create is in flight', async () => {
+  let answer: (r: Response) => void = () => undefined;
+  const { onClose } = await show({ creates: [() => new Promise<Response>((resolve) => (answer = resolve))] });
+  comment('deploy of checkout');
+  fireEvent.click(submit());
+  await tick(0);
+  const cancel = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+  expect(cancel.disabled).toBe(true);
+  expect(why()).toBe('Sending to Alertmanager');
+  expect(cancel.getAttribute('aria-describedby')).toBe(submit().getAttribute('aria-describedby'));
+  fireEvent.click(cancel);
+  const dialog = screen.getByRole('dialog') as HTMLDialogElement;
+  esc(dialog);
+  // A browser may close it without a cancel it lets the page prevent.
+  dialog.open = false;
+  fireEvent(dialog, new Event('close'));
+  expect(dialog.open).toBe(true);
+  expect(onClose.mock.calls.length).toBe(0);
+
+  answer(json(503, { error: 'alertmanager_unavailable', may_exist: true }));
+  await tick(0);
+  expect(dialog.open).toBe(true);
+  expect(screen.getByText('Alertmanager did not confirm.', { exact: false })).toBeTruthy();
+  expect(sent.create).toHaveLength(1);
+  // Settled: Esc closes it again.
+  esc(dialog);
+  expect(onClose.mock.calls.length).toBe(1);
+});
+
+test('SilenceDialog resends with confirmed only on a click', async () => {
+  const { onClose, onDone } = await show({
+    creates: [
+      () => json(409, { error: 'confirm_required', confirm_reasons: ['matches_many'], unanswered_peers: 1 }),
+      () => json(201, { id: 'new' }),
+    ],
+  });
+  comment('deploy of checkout');
+  fireEvent.click(submit());
+  await tick(0);
+  expect(screen.getByText('matches more than 10 alerts')).toBeTruthy();
+  expect(screen.getByText('not answered: 1 peer, the count may be low')).toBeTruthy();
+  await tick(30_000);
+  expect(sent.create).toHaveLength(1);
+  expect(submit().disabled).toBe(true);
+
+  fireEvent.click(screen.getByRole('checkbox', { name: 'I understand' }));
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create).toHaveLength(2);
+  expect((sent.create[1] as { confirmed: boolean }).confirmed).toBe(true);
+  expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);
+});
+
+test('SilenceDialog offers no duration above the maximum', async () => {
+  await show({ presets: presets({ max_duration: '24h' }) });
+  const options = within(screen.getByLabelText('Duration')).getAllByRole('option');
+  expect(options.map((o) => o.textContent)).toEqual(['1h', '4h', '1d', 'until a time']);
+  expect(screen.getByText('ends 16:00')).toBeTruthy();
+});
+
+// The server's own words stay out of the text, in the title only.
+test('SilenceDialog blocks Submit on a preview validation error', async () => {
+  await show({ preview: () => json(400, { error: 'invalid regex in matcher "x"' }) });
+  comment('deploy of checkout');
+  const refused = screen.getByText('Refused: check the matchers, the time and the comment');
+  expect(refused.title).toBe('invalid regex in matcher "x"');
+  expect(document.body.textContent).not.toContain('invalid regex');
+  expect(submit().disabled).toBe(true);
+  expect(why()).toBe('Fix the matchers');
+});
+
+test('SilenceDialog tells why Alertmanager refused', async () => {
+  await show({
+    creates: [
+      () => json(502, { error: 'alertmanager', detail: 'silence invalid: <b>bad</b> matcher' }),
+      () => json(503, { error: 'alertmanager_unavailable' }),
+    ],
+  });
+  comment('deploy of checkout');
+  fireEvent.click(submit());
+  await tick(0);
+  expect(screen.getByText('Alertmanager refused the request').title).toBe('silence invalid: <b>bad</b> matcher');
+  expect(document.body.textContent).not.toContain('silence invalid');
+  fireEvent.click(submit());
+  await tick(0);
+  expect(screen.getByText('Alertmanager is unavailable')).toBeTruthy();
+  expect(submit().disabled).toBe(false);
+});
+
+// The SPA offers no silence to a user without the right; a session older
+// than the change of the right still may.
+test('SilenceDialog says the user may not silence when the server forbids it', async () => {
+  await show({ creates: [() => json(403, { error: 'silence_forbidden' })] });
+  comment('deploy of checkout');
+  fireEvent.click(submit());
+  await tick(0);
+  expect(screen.getByText('You may not silence alerts. The groups in auth.ldap.silence_groups grant it.')).toBeTruthy();
+  expect(screen.queryByText('Alertmanager did not confirm.', { exact: false })).toBe(null);
+});
+
+test('SilenceDialog says when the silence to extend is gone', async () => {
+  const { onClose } = await show({ extend: existing, creates: [() => json(404, { error: 'not found' })] });
+  const update = screen.getByRole('button', { name: 'Update silence' }) as HTMLButtonElement;
+  fireEvent.click(update);
+  await tick(0);
+  expect(screen.getByText('This silence no longer exists: reload the page.')).toBeTruthy();
+  expect(screen.queryByText('Alertmanager did not confirm.', { exact: false })).toBe(null);
+  expect(onClose.mock.calls.length).toBe(0);
+});
+
+test('SilenceDialog shows each matcher as its name, operator and value apart', async () => {
+  const regex = { ...m('pod', 'a-.*'), is_regex: true, is_equal: false };
+  await show({ presets: presets({ presets: [{ kind: 'alert', matchers: [m('namespace', 'shop'), regex] }] }) });
+  const chips = [...document.querySelectorAll('dialog .chip')];
+  expect(chips.map((c) => [...c.children].map((e) => `${e.className}:${e.textContent}`))).toEqual([
+    ['label-name:namespace', 'label-op:=', 'label-value:shop'],
+    ['label-name:pod', 'label-op:!~', 'label-value:a-.*'],
+  ]);
+});
+
+test('SilenceDialog words an error it has no text for', async () => {
+  await show({ preview: () => json(500, { error: 'internal error' }) });
+  expect(screen.getByText('The request failed.')).toBeTruthy();
+});
+
+test('SilenceDialog edits the matchers', async () => {
+  await show();
+  fireEvent.click(screen.getByText('Edit matchers'));
+  const values = screen.getAllByRole('textbox', { name: 'Value' });
+  fireEvent.change(values[3] as HTMLElement, { target: { value: 'checkout-.*' } });
+  fireEvent.click(screen.getAllByRole('checkbox', { name: 'regex' })[3] as HTMLElement);
+  fireEvent.click(screen.getAllByRole('button', { name: 'Remove matcher' })[2] as HTMLElement);
+  await tick(400);
+  expect(sent.preview.at(-1)).toEqual({
+    source: 'am-prod-1',
+    matchers: [
+      m('alertname', 'KubePodCrashLooping'),
+      m('cluster', 'prod-1'),
+      { ...m('pod', 'checkout-.*'), is_regex: true },
+    ],
+  });
+  // No preset says this any more.
+  expect(screen.getAllByRole('radio').some((r) => (r as HTMLInputElement).checked)).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Add matcher' }));
+  expect(screen.getAllByRole('textbox', { name: 'Name' })).toHaveLength(4);
+});
+
+test('SilenceDialog extends a silence until a given time', async () => {
+  const { onClose, onDone } = await show({ extend: existing });
+  expect(screen.queryAllByRole('radio')).toEqual([]);
+  expect(screen.getByText('checkout', { selector: '.label-value' })).toBeTruthy();
+  expect(sent.preview).toEqual([{ source: 'am-prod-1', matchers: appMatchers }]);
+  expect((screen.getByLabelText('Comment (required)') as HTMLTextAreaElement).value).toBe('deploy of checkout');
+
+  fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
+  fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2026-12-18T18:30' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Update silence' }));
+  await tick(0);
+  expect(sent.create).toEqual([
+    {
+      source: 'am-prod-1',
+      id: existing.id,
+      matchers: appMatchers,
+      ends_at: '2026-12-18T18:30:00.000Z',
+      comment: 'deploy of checkout',
+      confirmed: false,
+    },
+  ]);
+  expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);
+});
+
+// The action the dialog is for stands out like the other primary buttons;
+// Cancel stays plain.
+test('SilenceDialog marks its action as the primary button', async () => {
+  await show();
+  expect(submit().classList.contains('primary')).toBe(true);
+  expect(screen.getByRole('button', { name: 'Cancel' }).classList.contains('primary')).toBe(false);
+});
+
+test('SilenceDialog extends from the current end', async () => {
+  await show({ extend: existing });
+  expect(screen.getByText('ends 17:00')).toBeTruthy();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create).toEqual([
+    {
+      source: 'am-prod-1',
+      id: existing.id,
+      matchers: appMatchers,
+      ends_at: '2026-12-18T17:00:00.000Z',
+      comment: 'deploy of checkout',
+      confirmed: false,
+    },
+  ]);
+});
+
+test('SilenceDialog takes no end before the current one of the silence it extends', async () => {
+  await show({ extend: existing });
+  fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
+  const until = screen.getByLabelText('Until') as HTMLInputElement;
+  expect([until.value, until.min, until.max]).toEqual(['2026-12-18T17:00', '2026-12-18T16:00', '2026-12-25T15:00']);
+  fireEvent.change(until, { target: { value: '2026-12-18T15:30' } });
+  expect(why()).toBe('The end is no earlier than 16:00');
+  expect(submit().disabled).toBe(true);
+});
+
+// The field takes whole minutes: the earliest end it offers is the next one.
+test('SilenceDialog asks for the minute after an end within a minute', async () => {
+  await show({ extend: { ...existing, ends_at: '2026-12-18T16:00:30Z' } });
+  fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
+  const until = screen.getByLabelText('Until') as HTMLInputElement;
+  expect(until.min).toBe('2026-12-18T16:01');
+  fireEvent.change(until, { target: { value: '2026-12-18T16:00' } });
+  expect(why()).toBe('The end is no earlier than 16:01');
+  fireEvent.change(until, { target: { value: '2026-12-18T16:01' } });
+  expect(why()).toBe(null);
+});
+
+test('SilenceDialog says a silence longer than the longest one cannot be extended', async () => {
+  await show({ extend: { ...existing, ends_at: '2027-02-16T14:00:00Z' } });
+  const options = within(screen.getByLabelText('Duration')).getAllByRole('option');
+  expect(options.map((o) => o.textContent)).toEqual(['until a time']);
+  expect(why()).toBe('The silence is already longer than 7d: it cannot be extended');
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create).toEqual([]);
+});
+
+// Under an hour left below the longest silence: no duration fits, and the
+// end field opens at the longest end rather than empty.
+test('SilenceDialog extends a silence near the longest one up to the longest end', async () => {
+  await show({ extend: { ...existing, ends_at: '2026-12-25T14:30:00Z' } });
+  const options = within(screen.getByLabelText('Duration')).getAllByRole('option');
+  expect(options.map((o) => o.textContent)).toEqual(['until a time']);
+  expect((screen.getByLabelText('Until') as HTMLInputElement).value).toBe('2026-12-25T15:00');
+  expect(why()).toBe(null);
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create).toEqual([
+    {
+      source: 'am-prod-1',
+      id: existing.id,
+      matchers: appMatchers,
+      ends_at: '2026-12-25T15:00:00.000Z',
+      comment: 'deploy of checkout',
+      confirmed: false,
+    },
+  ]);
+});
+
+// The dialog stayed open past the end: there is nothing left to keep.
+test('SilenceDialog extends a silence that has ended from now', async () => {
+  await show({ extend: { ...existing, ends_at: '2026-12-18T14:30:00Z' } });
+  expect(screen.getByText('ends 16:00')).toBeTruthy();
+});
+
+test('SilenceDialog previews no empty matcher and says to fix it', async () => {
+  await show();
+  fireEvent.click(screen.getByText('Edit matchers'));
+  fireEvent.click(screen.getByRole('button', { name: 'Add matcher' }));
+  await tick(1000);
+  const bodies = sent.preview as { matchers: Matcher[] }[];
+  expect(bodies.filter((b) => b.matchers.some((x) => x.name === ''))).toEqual([]);
+  expect(why()).toBe('Fix the matchers');
+  expect([...document.querySelectorAll('dialog .chip')].map((c) => c.textContent)).not.toContain('=');
+  expect(document.querySelector('dialog .preview')).toBe(null);
+});
+
+test('SilenceDialog refuses an end past the longest silence before sending', async () => {
+  await show();
+  comment('deploy of checkout');
+  fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
+  fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2027-01-27T15:00' } });
+  expect(why()).toBe('At most 7d');
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create).toEqual([]);
+});
+
+// The rules of internal/silence/rules.go Validate.
+test.each<[string, Matcher[], boolean]>([
+  ['one equality', [m('alertname', 'X')], true],
+  ['none', [], false],
+  ['31', Array.from({ length: 31 }, (_, i) => m(`l${i}`, 'x')), false],
+  ['30', Array.from({ length: 30 }, (_, i) => m(`l${i}`, 'x')), true],
+  ['an empty name', [m('alertname', 'X'), m('', '')], false],
+  ['a name with a dash', [m('alertname', 'X'), m('app-name', 'x')], false],
+  ['1024 bytes', [m('alertname', 'X'), m('pod', 'é'.repeat(512))], true],
+  ['1025 bytes', [m('alertname', 'X'), m('pod', 'é'.repeat(512) + 'x')], false],
+  ['a bad regex', [m('alertname', 'X'), { ...m('pod', 'a(b'), is_regex: true }], false],
+  ['a regex of Go flags', [m('alertname', 'X'), { ...m('pod', '(?i)Checkout-.*'), is_regex: true }], true],
+  ['a named group of Go', [m('alertname', 'X'), { ...m('pod', '(?P<app>[a-z]+)-1'), is_regex: true }], true],
+  ['only a regex', [{ ...m('pod', 'a.*'), is_regex: true }], false],
+  ['only a negation', [{ ...m('pod', 'a'), is_equal: false }], false],
+  ['only an empty value', [m('pod', '')], false],
+])('validMatchers: %s', (_, ms, want) => {
+  expect(validMatchers(ms)).toBe(want);
+});
