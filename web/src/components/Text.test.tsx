@@ -101,8 +101,10 @@ test('RuleText links its URLs, in bold too, and breaks none at a mark', () => {
 test('RuleText copies a command, and offers no button for a single word', async () => {
   const user = userEvent.setup();
   const { container } = render(<RuleText text="Try `ping`, then `kubectl -n shop logs api-1`." />);
+  expect(container.textContent).toContain('api-1 copy.');
   await user.click(screen.getByRole('button', { name: 'copy' }));
   expect(await navigator.clipboard.readText()).toBe('kubectl -n shop logs api-1');
   expect(screen.getByRole('status').textContent).toBe('Copied');
+  expect(container.textContent).toContain('copy Copied.');
   expect(texts(container, 'code')).toEqual(['ping', 'kubectl -n shop logs api-1']);
 });

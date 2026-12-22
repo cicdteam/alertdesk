@@ -30,6 +30,7 @@ export function CopyButton({
       <button type="button" className={className} onClick={share}>
         {t(label)}
       </button>
+      {shared && ' '}
       {shared &&
         (shared.copied ? (
           <span role="status">{t('feed.copied')}</span>
