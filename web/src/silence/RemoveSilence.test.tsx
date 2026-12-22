@@ -39,6 +39,11 @@ const askPods = `Remove the silence ${podsText}?`;
 type Answer = () => Response | Promise<Response>;
 const gone: Answer = () => new Response(null, { status: 204 });
 const refused: Answer = () => json(502, { error: 'alertmanager', detail: 'x' });
+// The page of a proxy in front of alertdesk, which knows nothing of the silence.
+const page =
+  (status: number): Answer =>
+  () =>
+    new Response('<h1>nginx</h1>', { status, headers: { 'Content-Type': 'text/html' } });
 
 let deleted: string[];
 
@@ -140,6 +145,16 @@ test.each<[string, Answer[], string]>([
     [gone, () => Promise.reject(new TypeError('Failed to fetch'))],
     'The silence of the deployment is removed. It is not known whether that of its pods is.\nThe request failed.',
   ],
+  [
+    'the deployment behind a proxy',
+    [page(502)],
+    'It is not known whether the silence of the deployment is removed. That of its pods still mutes.\nThe request failed.',
+  ],
+  [
+    'its pods behind a proxy',
+    [gone, page(503)],
+    'The silence of the deployment is removed. It is not known whether that of its pods is.\nThe request failed.',
+  ],
 ])('RemoveSilence claims nothing about %s without an answer', async (_, answers, want) => {
   show(answers);
   await click('Remove');
@@ -152,6 +167,17 @@ test('RemoveSilence takes a half that is gone already for removed', async () => 
   await click('Remove');
   expect(deleted).toEqual(['a', 'b']);
   expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);
+});
+
+test.each<[string, Silence[], string]>([
+  ['a half', [own, pods], 'Nothing is removed: both silences still mute.\nThe request failed.'],
+  ['a silence', [own], 'The request failed.'],
+])('RemoveSilence does not take %s for gone on the word of a proxy', async (_, silences, want) => {
+  const { onClose } = show([page(404)], silences);
+  await click('Remove');
+  expect(deleted).toEqual(['a']);
+  expect(screen.getByRole('alert').textContent).toBe(want);
+  expect(onClose).not.toHaveBeenCalled();
 });
 
 test('RemoveSilence left half done tells the caller', async () => {

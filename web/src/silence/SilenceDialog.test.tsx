@@ -274,6 +274,9 @@ test('Silence may_exist is not retried', async () => {
 test.each([
   ['no answer', () => Promise.reject(new TypeError('Failed to fetch'))],
   ['500', () => json(500, { error: 'internal' })],
+  // A proxy in front of alertdesk may have passed the request on.
+  ['the 502 page of a proxy', () => new Response('<h1>nginx</h1>', { status: 502 })],
+  ['the 503 page of a proxy', () => new Response('<h1>nginx</h1>', { status: 503 })],
 ])('Silence after %s is not retried', async (_, answer: Answer) => {
   const { onClose, onDone } = await show({ creates: [answer] });
   comment('deploy of checkout');

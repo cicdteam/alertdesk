@@ -21,10 +21,14 @@ const durations = ['1h', '4h', '24h', '168h'];
 // errorText tells why a silence request failed. A 404 is a silence that is
 // gone; silence_forbidden a user without the right to silence. The words of
 // the server (a Go validation message for a 400) and of Alertmanager (a 502)
-// are its title only.
+// are its title only. An error without a code is not of alertdesk but of a
+// proxy in front of it, which knows nothing of the silence.
 export function errorText(e: ApiError, t: TFunction): { text: string; title?: string } {
   if (e.code === 'silence_forbidden') {
     return { text: t('silence.forbidden') };
+  }
+  if (!e.code) {
+    return { text: t('silence.failed') };
   }
   const detail = (e.body as { detail?: unknown } | undefined)?.detail;
   switch (e.status) {
@@ -257,8 +261,11 @@ export function SilenceDialog({
         setSending(false);
         const b = e.body as (Partial<Confirm> & { may_exist?: boolean }) | undefined;
         // A 403 (no right to silence) or a 404 (the silence to extend is
-        // gone): nothing was written.
-        const refused = [400, 401, 403, 404, 409, 502].includes(e.status) || (e.status === 503 && !b?.may_exist);
+        // gone): nothing was written. A 502 or 503 of a proxy tells nothing.
+        const refused =
+          [400, 401, 403, 404, 409].includes(e.status) ||
+          e.code === 'alertmanager' ||
+          (e.code === 'alertmanager_unavailable' && !b?.may_exist);
         if (!refused) {
           // No answer, or one that cannot tell: the silence may exist, and
           // busy stays set.

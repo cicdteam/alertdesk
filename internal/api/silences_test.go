@@ -418,8 +418,9 @@ func TestExpireSilence(t *testing.T) {
 	}
 	st = &silenceClientStub{expireErr: silence.ErrNotFound}
 	w, _ = serveSilence(t, &readerFake{}, st, "DELETE", "/api/v1/silences/prod-2/"+silenceID, "")
-	if w.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", w.Code)
+	// The UI tells it by the code from the 404 of a proxy.
+	if want := `{"error":"not found"}`; w.Code != http.StatusNotFound || strings.TrimSpace(w.Body.String()) != want {
+		t.Errorf("status = %d body %s, want 404 %s", w.Code, w.Body, want)
 	}
 }
 

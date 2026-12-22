@@ -35,10 +35,10 @@ export function RemoveSilence({
   // half when the first is removed.
   const failed = (e: ApiError, half: boolean) => {
     if (!two) {
-      return e.status === 404 ? { text: t('silence.alreadyGone') } : errorText(e, t);
+      return e.code === 'not found' ? { text: t('silence.alreadyGone') } : errorText(e, t);
     }
-    // Without an answer of Alertmanager (a 502 is one) it may be removed.
-    const unknown = e.status === 0 || (e.status >= 500 && e.status !== 502);
+    // Without an answer of Alertmanager it may be removed.
+    const unknown = e.status === 0 || (e.status >= 500 && e.code !== 'alertmanager');
     const why = errorText(e, t);
     return { ...why, text: `${t(`silence.removed.${half ? 'half' : 'none'}${unknown ? 'Unknown' : ''}`)}\n${why.text}` };
   };
@@ -58,7 +58,7 @@ export function RemoveSilence({
           throw e;
         }
         // One of the two that is gone already mutes nothing: on to the other.
-        if (!two || e.status !== 404) {
+        if (!two || e.code !== 'not found') {
           sending.current = false;
           setBusy(false);
           setLeft(rest);
