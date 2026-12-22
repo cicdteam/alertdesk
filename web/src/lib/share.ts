@@ -5,7 +5,8 @@ import type { TFunction } from 'i18next';
 import type { Alert } from '../api/types';
 import { appName, endKnown } from './feed';
 import { feedUrl, ranges, type FeedFilters } from './feedUrl';
-import { formatDuration, formatTime, since } from './format';
+import { formatDuration, formatTime } from './format';
+import { hintParts } from './hint';
 
 // where tells where a fires: its cluster and its app in its namespace, else
 // its node, else its namespace, joined by sep.
@@ -24,15 +25,19 @@ export function endText(a: Alert, t: TFunction, now = new Date()): string {
   return t('feed.lasted', { duration, time: formatTime(end, now) });
 }
 
-// shareAlertText is the line to paste into a chat about a: what fires where,
-// for how long, and url.
+// shareAlertText is the line to paste into a chat about a: how bad it is, what
+// fires where, since when (a duration would be wrong once read later) and
+// why, and url.
 export function shareAlertText(a: Alert, url: string, now: Date, t: TFunction): string {
   const at = where(a, '/');
+  const severity = a.severity || '?';
   if (a.status === 'firing') {
-    return t('share.firing', { alertname: a.alertname, where: at, since: since(a.starts_at, now), url });
+    const why = hintParts(a.hint, a.starts_at, t).join(', ');
+    const time = formatTime(a.starts_at, now);
+    return t('share.firing', { severity, alertname: a.alertname, where: at, time, why: why && `, ${why}`, url });
   }
   const lasted = formatDuration(Date.parse(a.ends_at ?? '') - Date.parse(a.starts_at));
-  return t('share.resolved', { alertname: a.alertname, where: at, duration: lasted, url });
+  return t('share.resolved', { severity, alertname: a.alertname, where: at, duration: lasted, url });
 }
 
 // startedText words the start window of f ("started 14:28 - 14:58"), the

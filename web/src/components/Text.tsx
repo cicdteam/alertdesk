@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { safeHref } from '../lib/links';
 
@@ -19,24 +19,45 @@ export function ExtLink({ href, children }: { href?: string; children: ReactNode
   );
 }
 
-// Linkified shows untrusted text as text, with its http(s) URLs as links. A
+// marks finds **bold** and `code`, all the markup rule authors use that is
+// read here; the rest stays text.
+const marks = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/;
+
+// plain is text without its marks, for a title.
+export function plain(text: string): string {
+  return text.replace(/\*\*([^*\n]+)\*\*|`([^`\n]+)`/g, '$1$2');
+}
+
+// Linkified shows untrusted text as text, its marks as elements and its
+// http(s) URLs as links. A
 // URL ends at whitespace, without the punctuation it ends with: "(see
 // https://example.com/r)." links https://example.com/r.
 export function Linkified({ text }: { text: string }) {
-  // split with a group: odd items are the URLs.
-  const parts = text.split(/(https?:\/\/\S*[^\s.,;:!?)\]])/);
+  // split with a group: odd items are the matches.
   return (
     <span className="text">
-      {parts.map((p, i) =>
-        i % 2 ? (
-          <ExtLink key={i} href={p}>
-            {p}
-          </ExtLink>
+      {text.split(marks).map((p, i) =>
+        i % 2 === 0 ? (
+          <Fragment key={i}>{links(p)}</Fragment>
+        ) : p.startsWith('`') ? (
+          <code key={i}>{p.slice(1, -1)}</code>
         ) : (
-          p
+          <b key={i}>{links(p.slice(2, -2))}</b>
         ),
       )}
     </span>
+  );
+}
+
+function links(text: string): ReactNode[] {
+  return text.split(/(https?:\/\/\S*[^\s.,;:!?)\]*`])/).map((p, i) =>
+    i % 2 ? (
+      <ExtLink key={i} href={p}>
+        {p}
+      </ExtLink>
+    ) : (
+      p
+    ),
   );
 }
 

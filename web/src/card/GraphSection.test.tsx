@@ -324,3 +324,11 @@ test('GraphSection compares a value back within the threshold as it is', async (
     expect([v, op, await line(v, op)]).toEqual([v, op, `${want} at 14:50`]);
   }
 });
+
+// The start of an old firing may be past the retention of the metrics.
+test('GraphSection says that a window has no metrics left instead of an empty plot', async () => {
+  answers(graph([win('14:00', '15:00', [])]));
+  const { container } = await show();
+  expect(screen.getByText('No metrics left for this time')).toBeTruthy();
+  expect(container.querySelector('.legend')).toBe(null);
+});

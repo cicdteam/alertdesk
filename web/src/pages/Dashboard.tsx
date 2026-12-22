@@ -9,11 +9,13 @@ import type { ClusterRow, Dashboard as DashboardData, Row, RuleSource } from '..
 import { SeverityBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { SilenceButton } from '../components/SilenceButton';
-import { appName } from '../lib/feed';
+import { plain } from '../components/Text';
+import { appName, titled } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
 import { usePoll } from '../lib/usePoll';
+import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { SilenceById } from '../silence/SilenceById';
 
@@ -188,7 +190,9 @@ function ClusterTile({
             {t('dashboard.burst', { time: formatTime(c.burst.since, at), count: c.burst.count })}
           </Link>
           <br />
-          {t('dashboard.burstFirst')} <Link to={`/a/${c.burst.first_id}`}>{c.burst.first_title}</Link>
+          {t('dashboard.burstFirst')} <Link to={`/a/${c.burst.first_id}`}>
+            {titled(plain(c.burst.first_title), appName(c.burst.first_app, c.burst.first_namespace), c.burst.first_app)}
+          </Link>
         </div>
       )}
       {sources.map((s) => (
@@ -239,6 +243,7 @@ export function FiringTable({
   for (const r of rows) {
     bySeverity[r.severity] = (bySeverity[r.severity] ?? 0) + 1;
   }
+  const severities = nonZero(bySeverity, order);
   const table = (
     <>
       <div className="scroll">
@@ -340,10 +345,11 @@ export function FiringTable({
         (folds && rows.length > foldedRows ? (
           <details>
             <summary>
-              <h3>{title}</h3>{' '}
-              {nonZero(bySeverity, order).map((b) => (
+              <h3>{title}</h3> {t('dashboard.objects', { count: rows.length })}{' '}
+              {/* Counts of objects, not of alerts as in the tiles: one severity needs none. */}
+              {severities.map((b) => (
                 <Fragment key={b}>
-                  <SeverityBadge severity={b} order={order} count={bySeverity[b]} />{' '}
+                  <SeverityBadge severity={b} order={order} count={severities.length > 1 ? bySeverity[b] : undefined} />{' '}
                 </Fragment>
               ))}
             </summary>
@@ -372,6 +378,12 @@ export function Dashboard() {
   const { t } = useTranslation();
   const { settings } = useSession();
   const { data, error, updatedAt, offline, reload } = usePoll<DashboardData>('/api/v1/dashboard');
+  // How many fire, over the clusters whose counts are not stale.
+  const total = (data?.clusters ?? [])
+    .filter((c) => c.state !== 'no_data')
+    .flatMap((c) => Object.values(c.counts))
+    .reduce((sum, n) => sum + n, 0);
+  useTitle(total ? `(${total}) alertdesk` : undefined);
   if (!data) {
     return error ? <LoadFailed onRetry={reload} /> : null;
   }
@@ -383,6 +395,7 @@ export function Dashboard() {
   const manyClusters = new Set(data.noisy_24h.map((n) => n.cluster)).size > 1;
   return (
     <div className="dashboard">
+      <h1 className="sr-only">{t('nav.dashboard')}</h1>
       <Freshness updatedAt={updatedAt} offline={offline} failed={!!error} onRetry={reload} />
       {data.truncated && <p className="notice banner">{t('dashboard.truncated')}</p>}
       {data.broken_rules > 0 && (

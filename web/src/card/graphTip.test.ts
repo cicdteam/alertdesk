@@ -31,11 +31,11 @@ test('graphTip dates a point of another day', () => {
 });
 
 // The time axis follows the language: 24 hours, the date only off today.
-test('timeTicks labels the time axis in 24 hours with the date off today', () => {
+test('timeTicks labels the time axis in 24 hours, without dates', () => {
   const at = (iso: string) => Date.parse(iso) / 1000;
   expect(timeTicks([at('2026-12-18T14:05:00Z'), at('2026-12-18T22:30:00Z'), at('2026-12-17T23:55:00Z')])).toEqual([
     '14:05',
     '22:30',
-    '17 дек., 23:55',
+    '23:55',
   ]);
 });

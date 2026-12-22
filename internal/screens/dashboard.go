@@ -95,6 +95,8 @@ type Burst struct {
 	Count      int       `json:"count"`
 	FirstID    int64     `json:"first_id"`
 	FirstTitle string    `json:"first_title"` // summary annotation, else alertname
+	FirstApp   string    `json:"first_app"`   // "" when it has none
+	FirstNS    string    `json:"first_namespace"`
 }
 
 // Row is one line of firing alerts: an app of a namespace of a cluster, or
@@ -294,6 +296,7 @@ func burst(alerts []store.Alert) *Burst {
 			first := alerts[i]
 			b = &Burst{
 				Since: first.StartsAt, Until: alerts[j-1].StartsAt, Count: j - i, FirstID: first.ID, FirstTitle: title(first),
+				FirstApp: first.App, FirstNS: first.Labels["namespace"],
 			}
 		}
 		i = j

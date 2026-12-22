@@ -24,6 +24,8 @@ const fixture: Dashboard = {
         count: 4,
         first_id: 42,
         first_title: 'etcd commit p99',
+        first_app: 'etcd',
+        first_namespace: 'kube-system',
       },
     },
     {
@@ -454,7 +456,7 @@ test('Dashboard shows the firing rows in three tables of one panel', async () =>
   expect(tables.length).toBe(3);
   for (const table of tables) {
     const heads = [...table.querySelectorAll('thead th')];
-    expect(heads.map((th) => th.textContent)).toEqual(['Объект', 'Кластер', 'Важность', 'Алерты', 'С', 'Причина', '']);
+    expect(heads.map((th) => th.textContent)).toEqual(['Объект', 'Кластер', 'Важность', 'Алерты', 'Горит с', 'Причина', '']);
     expect(heads.at(-1)?.getAttribute('aria-label')).toBe('Действие');
     expect(heads.every((th) => th.getAttribute('scope') === 'col')).toBe(true);
   }
@@ -490,7 +492,7 @@ test('Dashboard folds a long list of what fires over a day, telling its severiti
   const { container } = await load(() => json(200, { ...fixture, chronic: many(6) }));
   const details = container.querySelector('details');
   expect(details?.open).toBe(false);
-  expect(details?.querySelector('summary')?.textContent?.trim()).toBe('Firing over a day critical 1 warning 5');
+  expect(details?.querySelector('summary')?.textContent?.trim()).toBe('Firing over a day 6 objects critical 1 warning 5');
   expect(details?.querySelectorAll('tbody tr').length).toBe(6);
 });
 

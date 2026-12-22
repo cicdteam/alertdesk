@@ -6,6 +6,7 @@
     "reload": "Reload the page"
   },
   "nav": {
+    "skip": "Skip to the content",
     "dashboard": "Dashboard",
     "alerts": "Alerts",
     "rules": "Rules",
@@ -101,6 +102,8 @@
     "onNodes_other": "on {{count}} nodes",
     "wholeCluster": "cluster",
     "chronic": "Firing over a day",
+    "objects_one": "{{count}} object",
+    "objects_other": "{{count}} objects",
     "resolved": "Resolved in 12\u00a0h:",
     "noisy": "Most often started in 24\u00a0h:",
     "moreRows": "{{count}} more",
@@ -117,7 +120,7 @@
       "cluster": "Cluster",
       "severity": "Severity",
       "alerts": "Alerts",
-      "since": "Since",
+      "since": "Firing since",
       "reason": "Reason",
       "action": "Action"
     },
@@ -126,8 +129,8 @@
     "refresh": "Refresh {{cluster}}"
   },
   "share": {
-    "firing": "{{alertname}} {{where}}, firing {{since}}: {{url}}",
-    "resolved": "{{alertname}} {{where}}, resolved, lasted {{duration}}: {{url}}",
+    "firing": "[{{severity}}] {{alertname}} {{where}}, firing since {{time}}{{why}}: {{url}}",
+    "resolved": "[{{severity}}] {{alertname}} {{where}}, resolved, lasted {{duration}}: {{url}}",
     "feed": "Alerts {{filters}} from {{from}} to {{to}}: {{url}}",
     "feedAll": "Alerts from {{from}} to {{to}}: {{url}}",
     "feedNoWindow": "Alerts {{filters}}: {{url}}",
@@ -305,7 +308,8 @@
     "at": "{{value}} at {{time}}",
     "rising": "rising",
     "falling": "falling",
-    "fireBand": "red - firing time"
+    "fireBand": "red - firing time",
+    "noPoints": "No metrics left for this time"
   },
   "logs": {
     "title": "Logs around the start",
@@ -342,7 +346,7 @@
     "never": "no earlier firings",
     "runbook": "Runbook",
     "grafana": "Grafana",
-    "generator": "Generator",
+    "generator": "Source",
     "kibana": "Kibana",
     "rule": "Rule",
     "labels": "Labels",
@@ -429,7 +433,7 @@
   },
   "silence": {
     "title": "Silence the alert",
-    "extendTitle": "Change the silence",
+    "extendTitle": "Extend the silence",
     "loading": "Loading the presets",
     "loadingAlert": "Loading the alert",
     "alertGone": "This alert is gone.",

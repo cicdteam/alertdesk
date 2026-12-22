@@ -167,7 +167,13 @@ function Chart({ w, owned, threshold, bound, firing }: ChartProps) {
             space: (_u, _i, _min, _max, width) => (width < 500 ? 80 : 50),
             values: (_: uPlot, splits: number[]) => timeTicks(splits),
           },
-          axis,
+          {
+            ...axis,
+            values: (_: uPlot, splits: number[]) => splits.map(num),
+            // As wide as its longest label, about 7 px a character.
+            size: (_: uPlot, values: string[] | null) =>
+              Math.max(50, 20 + 7 * Math.max(0, ...(values ?? []).map((v) => v.length))),
+          },
         ],
         series,
         hooks: { draw: [shade], setCursor: [showTip] },
@@ -284,27 +290,33 @@ export function GraphSection({
               <span>{t('graph.cut', { count: w.total, shown: w.series.length })}</span>
             )}
           </figcaption>
-          <Chart w={w} owned={owned} threshold={g?.threshold} bound={bound} firing={r?.firing} />
-          <ul className="legend">
-            {w.series.map((s, i) => (
-              <li key={i}>
-                <span className="swatch" style={{ borderColor: `var(--chart-${i + 1})` }} />
-                {labelText(s)}
-              </li>
-            ))}
-            {bound && (
-              <li>
-                <span className="swatch threshold" />
-                {bound}
-              </li>
-            )}
-            {r?.firing && (
-              <li>
-                <span className="swatch fire" />
-                {t('graph.fireBand')}
-              </li>
-            )}
-          </ul>
+          {w.series.some((s) => s.points.length > 0) ? (
+            <>
+              <Chart w={w} owned={owned} threshold={g?.threshold} bound={bound} firing={r?.firing} />
+              <ul className="legend">
+                {w.series.map((s, i) => (
+                  <li key={i}>
+                    <span className="swatch" style={{ borderColor: `var(--chart-${i + 1})` }} />
+                    {labelText(s)}
+                  </li>
+                ))}
+                {bound && (
+                  <li>
+                    <span className="swatch threshold" />
+                    {bound}
+                  </li>
+                )}
+                {r?.firing && (
+                  <li>
+                    <span className="swatch fire" />
+                    {t('graph.fireBand')}
+                  </li>
+                )}
+              </ul>
+            </>
+          ) : (
+            <p className="muted">{t('graph.noPoints')}</p>
+          )}
         </figure>
       ))}
       {(g || r?.rule) && (

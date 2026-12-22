@@ -176,7 +176,7 @@ test('Card renders hostile text as text', async () => {
   expect(external.map((a) => a.getAttribute('href'))).toEqual(['https://wiki.example.com/r']);
   // A link that is there but not http(s) stays as text.
   expect(screen.getByText('Runbook').closest('a')).toBe(null);
-  expect(screen.getByText('Generator').closest('a')).toBe(null);
+  expect(screen.getByText('Source').closest('a')).toBe(null);
 });
 
 // facts are the rows of the findings panel, label and text.
@@ -196,11 +196,12 @@ test('Card leads with the path, the summary and where the alert fires, each part
     // The same app name in another namespace is another app.
     ['shop/checkout', '/alerts?cluster=prod-1&app=checkout&label.namespace=shop'],
   ]);
-  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Pod is crash looping');
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('shop/checkout: Pod is crash looping');
+  expect(document.title).toBe('checkout: KubePodCrashLooping, prod-1');
   expect(screen.getByText('12m')).toBeTruthy();
   expect(screen.getByText('started 14:48')).toBeTruthy();
   expect(container.querySelector('.meta')?.textContent).toBe(
-    'alert KubePodCrashLooping | cluster prod-1 / app shop/checkout | pod checkout-1 | owner team-checkout',
+    'alert KubePodCrashLooping | cluster prod-1 | pod checkout-1 | owner team-checkout',
   );
 });
 
@@ -219,7 +220,7 @@ test('Card names the exported pod of an alert over the pod that reported it', as
       json(200, alert({ labels: { alertname: 'KubePodCrashLooping', pod: 'vmagent-0', exported_pod: 'checkout-2' } })),
   });
   expect(container.querySelector('.meta')?.textContent).toBe(
-    'alert KubePodCrashLooping | cluster prod-1 / app checkout | pod checkout-2',
+    'alert KubePodCrashLooping | cluster prod-1 | pod checkout-2',
   );
 });
 
@@ -271,9 +272,9 @@ test.each([
 
 test('Card titles an alert without a summary by its alertname, and names it once', async () => {
   const container = await open('/a/7', { alert: () => json(200, alert({ annotations: {}, silenced_by: ['s1'] })) });
-  expect(screen.getByRole('heading', { level: 1 }).textContent?.trim()).toBe('KubePodCrashLooping');
+  expect(screen.getByRole('heading', { level: 1 }).textContent?.trim()).toBe('shop/checkout: KubePodCrashLooping');
   expect(container.querySelector('.meta')?.textContent).toBe(
-    'cluster prod-1 / app shop/checkout | pod checkout-1 | owner team-checkout',
+    'cluster prod-1 | pod checkout-1 | owner team-checkout',
   );
   const named = [...container.querySelectorAll('.top h1, .top .meta')].filter((e) =>
     e.textContent?.includes('KubePodCrashLooping'),
@@ -587,7 +588,7 @@ test('Card sets its sections apart as panels and the parts of the snapshot under
     snapshot: snapshot('ok', { status: 'ok', data: [{ pod: 'checkout-1', container: 'app', text: 'boot' }] }),
   });
   const level = (n: number) => screen.getAllByRole('heading', { level: n }).map((h) => h.textContent);
-  expect(level(1)).toEqual(['Pod is crash looping']);
+  expect(level(1)).toEqual(['shop/checkout: Pod is crash looping']);
   expect(level(2)).toEqual([
     'Вывод',
     'График',
@@ -859,7 +860,7 @@ test('Card shows the share text when the clipboard is missing', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Chat text' }));
   await tick(0);
   expect((screen.getByLabelText('Text to share') as HTMLInputElement).value).toBe(
-    `KubePodCrashLooping prod-1/shop/checkout, firing 12m: ${window.location.origin}/a/7`,
+    `[critical] KubePodCrashLooping prod-1/shop/checkout, firing since 14:48, OOMKilled x4: ${window.location.origin}/a/7`,
   );
 });
 

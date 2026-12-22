@@ -15,10 +15,13 @@ beforeEach(async () => {
   await initI18n('en');
 });
 
-test('shareAlertText of a firing alert says how long it fires', () => {
-  const a = makeAlert({ id: 123, cluster: 'prod-1', app: 'checkout-api', starts_at: '2026-12-18T14:48:00Z' });
+test('shareAlertText of a firing alert says how bad it is, since when it fires and why', () => {
+  const a = makeAlert({ id: 123, cluster: 'prod-1', app: 'checkout-api',
+    starts_at: '2026-12-18T14:48:00Z',
+    hint: { restarts: 3, reasons: { OOMKilled: 1 }, exit_code: 137, limit: '32Mi' },
+  });
   expect(shareAlertText(a, 'https://alertdesk.example.com/a/123', now, t())).toBe(
-    'KubePodCrashLooping prod-1/checkout-api, firing 12m: https://alertdesk.example.com/a/123',
+    '[warning] KubePodCrashLooping prod-1/checkout-api, firing since 14:48, OOMKilled x3, exit 137, limit 32Mi: https://alertdesk.example.com/a/123',
   );
 });
 
@@ -33,20 +36,20 @@ test('shareAlertText of a resolved alert says how long it lasted', () => {
     ends_at: '2026-12-18T13:06:00Z',
   });
   expect(shareAlertText(a, 'https://alertdesk.example.com/a/7', now, t())).toBe(
-    'NodeNetworkDown prod-1/worker-1, resolved, lasted 6m: https://alertdesk.example.com/a/7',
+    '[warning] NodeNetworkDown prod-1/worker-1, resolved, lasted 6m: https://alertdesk.example.com/a/7',
   );
 });
 
 // The same app name in another namespace is another app.
 test('shareAlertText names the app in its namespace', () => {
   const a = makeAlert({ id: 1, app: 'checkout', labels: { namespace: 'shop' }, starts_at: '2026-12-18T14:00:00Z' });
-  expect(shareAlertText(a, 'u', now, t())).toBe('KubePodCrashLooping prod-1/shop/checkout, firing 1h: u');
+  expect(shareAlertText(a, 'u', now, t())).toBe('[warning] KubePodCrashLooping prod-1/shop/checkout, firing since 14:00: u');
 });
 
 test('shareAlertText falls back to the namespace, then to the cluster alone', () => {
   const a = makeAlert({ id: 1, app: '', labels: { namespace: 'shop' }, starts_at: '2026-12-18T14:00:00Z' });
-  expect(shareAlertText(a, 'u', now, t())).toBe('KubePodCrashLooping prod-1/shop, firing 1h: u');
-  expect(shareAlertText({ ...a, labels: {} }, 'u', now, t())).toBe('KubePodCrashLooping prod-1, firing 1h: u');
+  expect(shareAlertText(a, 'u', now, t())).toBe('[warning] KubePodCrashLooping prod-1/shop, firing since 14:00: u');
+  expect(shareAlertText({ ...a, labels: {} }, 'u', now, t())).toBe('[warning] KubePodCrashLooping prod-1, firing since 14:00: u');
 });
 
 test('shareFeedText turns the relative range into the window as seen', () => {

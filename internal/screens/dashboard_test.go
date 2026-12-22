@@ -389,6 +389,16 @@ func TestDashboardRowsByNamespace(t *testing.T) {
 	}
 }
 
+func TestBurstNamesTheAppOfItsFirstAlert(t *testing.T) {
+	first := fire(1, "prod-1", "payments", "HighErrorRate", "critical", now.Add(-20*time.Minute))
+	first.Labels = map[string]string{"namespace": "shop"}
+	d := build([]store.Alert{first, fire(2, "prod-1", "web", "TargetDown", "warning", now.Add(-10*time.Minute))}, healthy("prod-1"))
+	b := d.Clusters[0].Burst
+	if b == nil || b.FirstApp != "payments" || b.FirstNS != "shop" {
+		t.Errorf("Burst = %+v, want FirstApp payments of namespace shop", b)
+	}
+}
+
 func TestBurst(t *testing.T) {
 	at := func(hhmm string) time.Time {
 		v, err := time.Parse("15:04", hhmm)

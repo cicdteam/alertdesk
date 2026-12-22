@@ -19,7 +19,8 @@ export function graphTip(
 }
 
 // timeTicks labels the time axis at splits (Unix seconds) like the rest of
-// the page: 24 hours in the active language, with the date off today.
+// the page: 24 hours in the active language. The dates are in the title of its
+// window: with them the labels would run into each other.
 export function timeTicks(splits: number[]): string[] {
-  return splits.map((s) => formatTime(new Date(s * 1000).toISOString()));
+  return splits.map((s) => formatTime(new Date(s * 1000).toISOString(), new Date(s * 1000)));
 }

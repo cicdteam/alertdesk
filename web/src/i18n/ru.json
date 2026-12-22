@@ -6,6 +6,7 @@
     "reload": "Обновить страницу"
   },
   "nav": {
+    "skip": "К содержимому",
     "dashboard": "Дашборд",
     "alerts": "Алерты",
     "rules": "Правила",
@@ -111,6 +112,10 @@
     "onNodes_other": "на {{count}} нодах",
     "wholeCluster": "кластер",
     "chronic": "Горят дольше суток",
+    "objects_one": "{{count}} объект",
+    "objects_few": "{{count}} объекта",
+    "objects_many": "{{count}} объектов",
+    "objects_other": "{{count}} объекта",
     "resolved": "Закрылись за 12\u00a0ч:",
     "noisy": "Чаще всего начинались за 24\u00a0ч:",
     "moreRows": "ещё {{count}}",
@@ -129,7 +134,7 @@
       "cluster": "Кластер",
       "severity": "Важность",
       "alerts": "Алерты",
-      "since": "С",
+      "since": "Горит с",
       "reason": "Причина",
       "action": "Действие"
     },
@@ -138,8 +143,8 @@
     "refresh": "Обновить {{cluster}}"
   },
   "share": {
-    "firing": "{{alertname}} {{where}}, firing {{since}}: {{url}}",
-    "resolved": "{{alertname}} {{where}}, закрыт, длился {{duration}}: {{url}}",
+    "firing": "[{{severity}}] {{alertname}} {{where}}, firing с {{time}}{{why}}: {{url}}",
+    "resolved": "[{{severity}}] {{alertname}} {{where}}, закрыт, длился {{duration}}: {{url}}",
     "feed": "Алерты {{filters}} с {{from}} по {{to}}: {{url}}",
     "feedAll": "Алерты с {{from}} по {{to}}: {{url}}",
     "feedNoWindow": "Алерты {{filters}}: {{url}}",
@@ -247,7 +252,7 @@
     "node": "нода {{node}}",
     "nodeVia": "нода {{node}} (из {{via}})",
     "podGone": "исходного пода уже нет",
-    "reporter": "репортер {{pod}}, {{ready}}, рестартов {{restarts}}",
+    "reporter": "экспортёр {{pod}}, {{ready}}, рестартов {{restarts}}",
     "ready": "готов",
     "notReady": "не готов",
     "none": "нет",
@@ -286,7 +291,7 @@
       "time": "Время",
       "type": "Тип",
       "object": "Объект",
-      "count": "Сколько",
+      "count": "Раз",
       "message": "Сообщение",
       "phase": "Фаза",
       "node": "Нода",
@@ -327,7 +332,8 @@
     "at": "{{value}} на {{time}}",
     "rising": "растёт",
     "falling": "падает",
-    "fireBand": "красным - время горения"
+    "fireBand": "красным - время горения",
+    "noPoints": "Метрик за это время уже нет"
   },
   "logs": {
     "title": "Логи вокруг начала",
@@ -369,7 +375,7 @@
     "never": "раньше не срабатывал",
     "runbook": "Runbook",
     "grafana": "Grafana",
-    "generator": "Генератор",
+    "generator": "Источник",
     "kibana": "Kibana",
     "rule": "Правило",
     "labels": "Лейблы",
@@ -467,7 +473,7 @@
   },
   "silence": {
     "title": "Заглушить алерт",
-    "extendTitle": "Изменить заглушение",
+    "extendTitle": "Продлить заглушение",
     "loading": "Загружаем пресеты",
     "loadingAlert": "Загружаем алерт",
     "alertGone": "Этого алерта больше нет.",
@@ -556,7 +562,7 @@
     "active_many": "{{count}} активных",
     "active_other": "{{count}} активных",
     "health": "здоровье {{health}}",
-    "for": "держится {{duration}}",
+    "for": "ждёт {{duration}}",
     "noSeverity": "нет severity",
     "noRunbook": "нет runbook",
     "evaluated": "вычислено {{time}}",

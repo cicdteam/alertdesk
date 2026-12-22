@@ -10,6 +10,7 @@ import { Freshness, LoadFailed } from '../components/Freshness';
 import { Clamp, Linkified } from '../components/Text';
 import { formatDuration, formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
+import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { Chips } from '../silence/Matchers';
 import { RemoveSilence } from '../silence/RemoveSilence';
@@ -65,6 +66,7 @@ function failure(e: SilencesResponse['errors'][number], t: TFunction): string {
 // switch a rule off apart.
 export function Silences() {
   const { t } = useTranslation();
+  useTitle(`${t('nav.silences')} - alertdesk`);
   const [params, setParams] = useSearchParams();
   const source = params.get('source') ?? '';
   const { data, error, updatedAt, offline, reload } = usePoll<SilencesResponse>(

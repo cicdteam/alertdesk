@@ -174,6 +174,8 @@ export type Burst = {
   count: number;
   first_id: number;
   first_title: string;
+  first_app?: string;
+  first_namespace?: string; // of the app
 };
 
 export type Row = {

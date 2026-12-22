@@ -5,7 +5,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { initI18n } from '../i18n';
-import { Clamp, ExtLink, Linkified } from './Text';
+import { Clamp, ExtLink, Linkified, plain } from './Text';
 
 beforeEach(async () => {
   await initI18n('en');
@@ -55,4 +55,16 @@ test('Clamp offers more and less when the text overflows', async () => {
 test('Clamp has no button when the text fits', () => {
   render(<Clamp lines={2}>short</Clamp>);
   expect(screen.queryByRole('button')).toBe(null);
+});
+
+test('Linkified shows **bold** and `code` as elements, and no other markup', () => {
+  const text = 'Pod **shop/api-1**: run `kubectl logs **x**`, 2 ** 3, <b>no</b> `https://x.example.com`';
+  const { container } = render(<Linkified text={text} />);
+  expect([...container.querySelectorAll('b')].map((b) => b.textContent)).toEqual(['shop/api-1']);
+  expect([...container.querySelectorAll('code')].map((c) => c.textContent)).toEqual([
+    'kubectl logs **x**',
+    'https://x.example.com',
+  ]);
+  expect(container.textContent).toContain('2 ** 3, <b>no</b>');
+  expect(plain(text)).toBe('Pod shop/api-1: run kubectl logs **x**, 2 ** 3, <b>no</b> https://x.example.com');
 });

@@ -7,11 +7,12 @@ import { Link } from 'react-router';
 import type { Alert, ClusterRow, Silence } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { CopyLink, ShareButton } from '../components/ShareButton';
-import { LabelPair, Linkified } from '../components/Text';
-import { appName, flapping, subject } from '../lib/feed';
+import { LabelPair, Linkified, plain } from '../components/Text';
+import { appName, flapping, subject, titled } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
 import { endText, shareAlertText } from '../lib/share';
+import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { RemoveSilence } from '../silence/RemoveSilence';
 import { SilenceDialog } from '../silence/SilenceDialog';
@@ -41,9 +42,8 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
   const owner = a.labels.team || a.labels.owner;
   // What fires where, each part named: " | " between groups, " / " inside.
   const where: [string, string][] = [['cluster', a.cluster]];
-  if (app) {
-    where.push(['app', app]);
-  } else if (ns) {
+  // The title names the app.
+  if (!app && ns) {
     where.push(['namespace', ns]);
   }
   // Without a summary the alertname is the title already.
@@ -55,6 +55,7 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
   if (owner) {
     meta.push([['owner', owner]]);
   }
+  useTitle(`${titled(a.alertname, a.app || a.node)}, ${a.cluster}`);
   const url = `${location.origin}/a/${a.id}`;
   return (
     <section className="top">
@@ -85,7 +86,7 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
         <span className="mono muted">{t('card.started', { time: formatTime(a.starts_at, now) })}</span>
         {flapping(a) > 0 && <span className="badge notice">{t('feed.flap', { n: flapping(a) })}</span>}
       </div>
-      <h1>{a.annotations.summary || a.alertname}</h1>
+      <h1>{titled(plain(a.annotations.summary || a.alertname), app || a.node, a.app || a.node)}</h1>
       <p className="meta">
         {meta.map((group, i) => (
           <Fragment key={i}>

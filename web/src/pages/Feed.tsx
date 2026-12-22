@@ -17,6 +17,7 @@ import { hintParts, hintTitle } from '../lib/hint';
 import { endText } from '../lib/share';
 import { useClusterStates } from '../lib/useClusterStates';
 import { usePoll } from '../lib/usePoll';
+import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { SilenceDialog } from '../silence/SilenceDialog';
 
@@ -186,7 +187,9 @@ function GroupView({
           </button>
           <SeverityBadge severity={g.worst} order={order} />
           {/* Only an app group goes without a title: neither app nor node. */}
-          <b>{link ? <Link to={link}>{g.title}</Link> : t('feed.noApp')}</b>
+          <h2>
+            <b>{link ? <Link to={link}>{g.title}</Link> : t('feed.noApp')}</b>
+          </h2>
           {mode === 'app' && first && (
             <>
               <span className="muted">{first.cluster}</span>
@@ -419,6 +422,7 @@ export function Feed() {
   const { search } = useLocation();
   const navigate = useNavigate();
   const f = useMemo(() => parseFeed(new URLSearchParams(search)), [search]);
+  useTitle(`${t('nav.alerts')} - alertdesk`);
   const states = useClusterStates();
   const [paused, setPaused] = useState(false);
   // The groups the user opened or closed, by key: they stay so across
@@ -429,6 +433,7 @@ export function Feed() {
   const set = (patch: FeedFilters) => void navigate(feedUrl({ ...f, ...patch }), { replace: true });
   return (
     <div className="feed">
+      <h1 className="sr-only">{t('nav.alerts')}</h1>
       <FilterBar
         f={f}
         set={set}

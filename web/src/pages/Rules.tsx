@@ -9,6 +9,7 @@ import { Clamp } from '../components/Text';
 import { feedUrl } from '../lib/feedUrl';
 import { formatDuration, formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
+import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 
 const states = ['firing', 'pending', 'inactive'];
@@ -68,6 +69,7 @@ function RuleRow({ r, now }: { r: RuleView; now: Date }) {
 // the failing ones, where the dashboard's banner leads).
 export function Rules() {
   const { t } = useTranslation();
+  useTitle(`${t('nav.rules')} - alertdesk`);
   const [params, setParams] = useSearchParams();
   const cluster = params.get('cluster') ?? '';
   const q = params.get('q') ?? '';

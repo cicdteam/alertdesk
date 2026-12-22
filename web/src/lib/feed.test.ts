@@ -4,7 +4,7 @@
 import { expect, test } from 'vitest';
 import type { Alert } from '../api/types';
 import { makeAlert } from '../test/alert';
-import { endKnown, groupAlerts, keepUnchanged, own, subject } from './feed';
+import { endKnown, groupAlerts, keepUnchanged, own, subject, titled } from './feed';
 
 const now = new Date('2026-12-18T15:00:00Z');
 const order = ['critical', 'warning', 'info'];
@@ -255,4 +255,10 @@ test('own is the pod and the container of the alert, not of the reporter', () =>
     container: 'app',
   });
   expect(own(ksm, reporters)).toEqual({ pod: undefined, container: undefined });
+});
+
+test('titled puts the app before a title that does not name it', () => {
+  expect(titled('Pod is crash looping', 'shop/api', 'api')).toBe('shop/api: Pod is crash looping');
+  expect(titled('Pod shop/api-1 is crash looping', 'shop/api', 'api')).toBe('Pod shop/api-1 is crash looping');
+  expect(titled('TargetDown', '')).toBe('TargetDown');
 });
