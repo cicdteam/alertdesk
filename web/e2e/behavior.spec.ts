@@ -98,13 +98,15 @@ async function preset(page: Page, button: Locator, name: string): Promise<void> 
   await expect(dialog).toHaveCount(0);
 }
 
-test('feed: every grouping offers a silence on each row, none on a group of several alerts', async ({ page }) => {
+test('feed: every grouping offers a silence on each firing row, none on a group of several alerts', async ({ page }) => {
   await page.goto(`/alerts?${runFilter()}`);
   await shown(page);
   const main = page.locator('main');
-  // rowSilences waits until every row has its Silence button.
+  // rowSilences waits until every firing row, and no resolved one, has its
+  // Silence button.
   const rowSilences = async () => {
-    const rows = await main.locator('.groups tbody tr').count();
+    const firing = main.locator('.groups tbody tr').filter({ has: page.locator('.status').getByText('firing', { exact: true }) });
+    const rows = await firing.count();
     expect(rows).toBeGreaterThan(0);
     await expect(main.locator('.groups tbody').getByRole('button', rowSilence)).toHaveCount(rows);
   };

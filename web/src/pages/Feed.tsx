@@ -28,8 +28,8 @@ type Silencing = { alert: Alert; preset: 'alert' | 'app' | 'deployment' | 'node'
 const shownRows = 5;
 
 // AlertRow is one alert: its start, severity, a link to its card, what it
-// is about, the reason, its status and, with the right, a Silence of it
-// alone. Memoized: a poll answer keeps the objects of unchanged alerts, so
+// is about, the reason, its status and, while it fires and with the right, a
+// Silence of it alone. Memoized: a poll answer keeps the objects of unchanged alerts, so
 // their rows do not render again. Grouped by alert or not grouped, no header
 // names the cluster and the app, so the object names them.
 const AlertRow = memo(function AlertRow({
@@ -89,7 +89,7 @@ const AlertRow = memo(function AlertRow({
       </td>
       <td className="act">
         {/* Without pod, node and app the label ends at the alertname. */}
-        {can_silence && (
+        {can_silence && a.status === 'firing' && (
           <SilenceButton
             label={t('feed.silenceRow', { alertname: a.alertname, where: where || app }).trim()}
             onClick={() => onSilence({ alert: a, preset: 'alert' })}

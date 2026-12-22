@@ -784,7 +784,8 @@ button.icon:hover {
     margin-left: auto;
   }
 
-  .firing td:empty {
+  .firing td:empty,
+  .groups td:empty {
     display: none;
   }
 }
@@ -980,9 +981,13 @@ button[aria-pressed='true'] {
   width: 100%;
 }
 
-.groups .status,
 .groups .act {
   white-space: nowrap;
+}
+
+/* Boxes of their own: the status wraps between them. */
+.groups .status > * {
+  display: inline-block;
 }
 
 .groups .status > * + * {
@@ -990,8 +995,8 @@ button[aria-pressed='true'] {
 }
 
 /* Above 900 px each feed group and each firing list of the dashboard is a
-   table of fixed shares: the columns line up from table to table, and the
-   reason takes what is left. Times, statuses and objects wrap and long
+   table of fixed shares, a severity and an icon of fixed widths: the columns
+   line up from table to table, and the reason takes what is left. Times, statuses and objects wrap and long
    names break, so nothing runs into the next column. */
 @media (width > 900px) {
   .firing,
@@ -1004,7 +1009,7 @@ button[aria-pressed='true'] {
   }
 
   .groups thead th:nth-child(2) {
-    width: 9%;
+    width: 88px;
   }
 
   .groups thead th:nth-child(3) {
@@ -1032,7 +1037,7 @@ button[aria-pressed='true'] {
   }
 
   .firing thead th:nth-child(3) {
-    width: 8%;
+    width: 72px;
   }
 
   .firing thead th:nth-child(4) {
@@ -1047,14 +1052,8 @@ button[aria-pressed='true'] {
     width: 48px;
   }
 
-  .groups .status,
   .firing .since {
     white-space: normal;
-  }
-
-  /* Boxes of their own: the status may wrap between them. */
-  .groups .status > * {
-    display: inline-block;
   }
 
   .groups tbody th,
