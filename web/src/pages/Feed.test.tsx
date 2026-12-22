@@ -428,15 +428,16 @@ test('Feed loads more resolved rows with the cursor', async () => {
   expect(head('web')).toBeTruthy();
 });
 
-test('Feed tells how long a resolved row lasted, closed by a poll or a webhook, and when one that lost its source was last seen', async () => {
+test('Feed tells how long a resolved row lasted, or when it was last seen if its source was lost or silent since', async () => {
   await load('/alerts', () =>
     json(
       200,
       page([
-        resolved(1, '13:00', '14:05', { resolved_by: 'poll', last_seen_at: '2026-12-18T14:05:00Z' }),
-        resolved(3, '11:00', '11:30', { resolved_by: 'source_removed', last_seen_at: '2026-12-18T11:30:00Z' }),
+        resolved(1, '13:00', '14:05', { resolved_by: 'poll', updated_at: '2026-12-18T14:11:00Z' }),
+        resolved(3, '11:00', '11:30', { resolved_by: 'source_removed', updated_at: '2026-12-18T11:31:00Z' }),
         resolved(2, '12:00', '12:06', { app: 'shop' }),
-        resolved(4, '10:00', '10:20', { resolved_by: 'superseded', last_seen_at: '2026-12-18T10:20:00Z' }),
+        resolved(4, '10:00', '10:20', { resolved_by: 'superseded', updated_at: '2026-12-18T10:21:00Z' }),
+        resolved(5, '09:00', '09:10', { resolved_by: 'poll', updated_at: '2026-12-18T12:10:00Z' }),
       ]),
     ),
   );
@@ -449,6 +450,9 @@ test('Feed tells how long a resolved row lasted, closed by a poll or a webhook, 
   expect(row(2)?.textContent).toContain('lasted 6m, until 12:06');
   // Ended unseen between two polls, a new start in its place: as good as a poll.
   expect(row(4)?.textContent).toContain('lasted 20m, until 10:20');
+  // Closed three hours after it was last seen: it may have burned all along.
+  expect(row(5)?.textContent).toContain('last seen 09:10');
+  expect(row(5)?.textContent).not.toContain('lasted');
 });
 
 test('Feed offers a retry when the first load fails', async () => {

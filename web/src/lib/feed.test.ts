@@ -4,7 +4,7 @@
 import { expect, test } from 'vitest';
 import type { Alert } from '../api/types';
 import { makeAlert } from '../test/alert';
-import { groupAlerts, keepUnchanged, own, subject } from './feed';
+import { endKnown, groupAlerts, keepUnchanged, own, subject } from './feed';
 
 const now = new Date('2026-12-18T15:00:00Z');
 const order = ['critical', 'warning', 'info'];
@@ -161,6 +161,20 @@ test('groupAlerts tells no usual duration of a flapping alert from fewer than 3 
     resolved(6, 300, 5, { fingerprint: 'same', source: 'am-2' }),
   ];
   expect(groupAlerts(rows, 'app', order)[0]?.flap).toEqual({ count: 4, usualMs: 0 });
+});
+
+// An Alertmanager that was silent for hours has its alerts closed that late:
+// all that is known is when they were last seen.
+test('endKnown tells when an alert ended from when it was last seen', () => {
+  // Ended 30 min ago by ends_at, closed so many minutes later.
+  const known = (resolved_by: Alert['resolved_by'], later: number) =>
+    endKnown(resolved(1, 60, 30, { resolved_by, updated_at: ago(30 - later) }));
+  for (const by of ['poll', 'rules', 'superseded'] as const) {
+    expect([by, known(by, 6), known(by, 20)]).toEqual([by, true, false]);
+  }
+  // Alertmanager says itself when it ended, however late that arrives.
+  expect(known('am', 20)).toBe(true);
+  expect(known('source_removed', 0)).toBe(false);
 });
 
 // 31 deployments that broke once each are no flapping.

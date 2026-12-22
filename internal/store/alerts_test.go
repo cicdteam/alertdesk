@@ -1888,14 +1888,17 @@ func TestEarlierStats(t *testing.T) {
 		return got
 	}
 	add("2m", 3*time.Hour, 2*time.Minute, "web")
-	sqlExec(t, s, "UPDATE alerts SET resolved_by='poll' WHERE id=$1", add("6m", 2*time.Hour, 6*time.Minute, "web"))
-	sqlExec(t, s, "UPDATE alerts SET resolved_by='superseded' WHERE id=$1", add("10m", time.Hour, 10*time.Minute, "web"))
+	const closed = "UPDATE alerts SET resolved_by=$2, updated_at=ends_at + $3 * interval '1 minute' WHERE id=$1"
+	sqlExec(t, s, closed, add("6m", 2*time.Hour, 6*time.Minute, "web"), "poll", 6)
+	sqlExec(t, s, closed, add("10m", time.Hour, 10*time.Minute, "web"), "superseded", 1)
 	add("other-app", time.Hour, time.Minute, "db")
 	add("later", -time.Hour, time.Minute, "web")
 	// When it ended is unknown: it counts, but tells nothing about the usual duration.
-	sqlExec(t, s, "UPDATE alerts SET resolved_by='source_removed' WHERE id=$1", add("9h", 10*time.Hour, 9*time.Hour, "web"))
-	if diff := cmp.Diff(store.EarlierStats{Count: 4, Resolved: 3, MedianSeconds: 360}, stats()); diff != "" {
-		t.Errorf("EarlierStats(2, 6, 10 min, source removed) mismatch (-want +got):\n%s", diff)
+	sqlExec(t, s, closed, add("9h", 10*time.Hour, 9*time.Hour, "web"), "source_removed", 1)
+	// So is it of one closed long after it was last seen, though that did end.
+	sqlExec(t, s, closed, add("8h", 11*time.Hour, 8*time.Hour, "web"), "poll", 180)
+	if diff := cmp.Diff(store.EarlierStats{Count: 5, Resolved: 4, MedianSeconds: 360}, stats()); diff != "" {
+		t.Errorf("EarlierStats(2, 6, 10 min, source removed, closed late) mismatch (-want +got):\n%s", diff)
 	}
 
 	// More than the 5 listed: the sums still cover every row.
@@ -1903,9 +1906,9 @@ func TestEarlierStats(t *testing.T) {
 		add(fmt.Sprintf("1m-%d", i), time.Duration(4+i)*time.Hour, time.Minute, "web")
 	}
 	upsert(t, s, firing("firing", t0.Add(-30*time.Minute)), web)
-	// Resolved durations 1, 1, 1, 2, 6, 10 min: the median is 1.5 min.
-	if diff := cmp.Diff(store.EarlierStats{Count: 8, Resolved: 6, MedianSeconds: 90}, stats()); diff != "" {
-		t.Errorf("EarlierStats(8 rows) mismatch (-want +got):\n%s", diff)
+	// Known durations 1, 1, 1, 2, 6, 10 min: the median is 1.5 min.
+	if diff := cmp.Diff(store.EarlierStats{Count: 9, Resolved: 7, MedianSeconds: 90}, stats()); diff != "" {
+		t.Errorf("EarlierStats(9 rows) mismatch (-want +got):\n%s", diff)
 	}
 	last, err := s.Earlier(ctx, self, 5)
 	if err != nil {

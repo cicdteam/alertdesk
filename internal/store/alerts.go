@@ -984,7 +984,7 @@ func (s *Store) Earlier(ctx context.Context, a Alert, limit int) ([]Alert, error
 type EarlierStats struct {
 	Count         int
 	Resolved      int   // known to have ended: not those whose source was removed
-	MedianSeconds int64 // how long the Resolved ones lasted, 0 when none
+	MedianSeconds int64 // how long the Resolved ones lasted whose end is known, 0 when none
 }
 
 // EarlierStats sums up the alerts that started before a, matched as by Earlier.
@@ -992,9 +992,12 @@ func (s *Store) EarlierStats(ctx context.Context, a Alert) (EarlierStats, error)
 	where, args := earlierWhere(a)
 	var st EarlierStats
 	var median float64
-	const ended = `FILTER (WHERE a.status='resolved' AND a.resolved_by IS DISTINCT FROM 'source_removed')`
-	err := s.pool.QueryRow(ctx, `SELECT count(*), count(*) `+ended+`,
-		COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM a.ends_at - a.starts_at)::float8) `+ended+`, 0)
+	const ended = `a.status='resolved' AND a.resolved_by IS DISTINCT FROM 'source_removed'`
+	// Of an alert closed long after it was last seen ends_at is no end: its
+	// source was silent. The UI reads it so too (endKnown in web/src/lib/feed.ts).
+	const known = ended + ` AND (a.resolved_by='am' OR a.updated_at - a.ends_at <= interval '15 minutes')`
+	err := s.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE `+ended+`),
+		COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM a.ends_at - a.starts_at)::float8) FILTER (WHERE `+known+`), 0)
 		FROM alerts a WHERE `+where, args...).Scan(&st.Count, &st.Resolved, &median)
 	if err != nil {
 		return EarlierStats{}, fmt.Errorf("summing up earlier alerts: %w", err)

@@ -31,10 +31,18 @@ export function flapping(a: Pick<Alert, 'starts_24h'>): number {
   return a.starts_24h >= 3 ? a.starts_24h : 0;
 }
 
-// endKnown is false for a resolved alert whose source left the config:
-// ends_at only says when it was last seen.
-export function endKnown(a: Pick<Alert, 'resolved_by'>): boolean {
-  return a.resolved_by !== 'source_removed';
+// lateMs is how long after it was last seen an alert may be closed and still
+// have ended about then. The store reads it the same way (EarlierStats).
+// ponytail: a fixed limit, well over the default poll_grace; with a grace
+// above it a polled alert is only "last seen", which holds too.
+const lateMs = 15 * 60_000;
+
+// endKnown is false for a resolved alert whose ends_at only says when it was
+// last seen: its source left the config, or was silent until long after that,
+// while the alert may have gone on.
+export function endKnown(a: Pick<Alert, 'resolved_by' | 'ends_at' | 'updated_at'>): boolean {
+  const late = Date.parse(a.updated_at) - Date.parse(a.ends_at ?? a.updated_at) > lateMs;
+  return a.resolved_by !== 'source_removed' && (a.resolved_by === 'am' || !late);
 }
 
 // appName is app in its namespace, "namespace/app": the same app name in
