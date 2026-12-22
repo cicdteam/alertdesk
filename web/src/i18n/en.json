@@ -59,7 +59,6 @@
     "waiting": "waiting: {{reason}}",
     "deployBefore": "deploy {{min}}\u00a0min before",
     "deployAfter": "deploy {{min}}\u00a0min after",
-    "noDeploy": "no deploy in 1\u00a0h",
     "endpoints": "endpoints {{ready}}/{{total}} ready",
     "node": "node: {{conditions}}"
   },
@@ -100,6 +99,10 @@
     "chronic": "Firing over a day",
     "resolved": "Resolved in 12\u00a0h:",
     "noisy": "Most often started in 24\u00a0h:",
+    "moreRows": "{{count}} more",
+    "unread": "rules cannot be read",
+    "unreadSince": "rules cannot be read since {{time}}",
+    "unreadFailed": "rules cannot be read, failed at {{time}}",
     "brokenRules_one": "{{count}} rule with an error",
     "brokenRules_other": "{{count}} rules with errors",
     "brokenSource": "Rules of cluster {{source}} cannot be read",

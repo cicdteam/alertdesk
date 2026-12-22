@@ -307,7 +307,8 @@ func title(a store.Alert) string {
 // others by (cluster, alertname).
 type rowKey struct{ cluster, namespace, app, alertname string }
 
-// rows groups alerts into rows, worst severity then oldest first.
+// rows groups alerts into rows, worst severity then newest first: what just
+// broke is on top, not below what has fired since the morning.
 func rows(cfg *config.Config, alerts []store.Alert) []Row {
 	groups := map[rowKey][]store.Alert{}
 	for _, a := range alerts {
@@ -325,7 +326,7 @@ func rows(cfg *config.Config, alerts []store.Alert) []Row {
 	}
 	slices.SortFunc(out, func(x, y Row) int {
 		return cmp.Or(cmp.Compare(cfg.SeverityRank(x.Severity), cfg.SeverityRank(y.Severity)),
-			x.Since.Compare(y.Since), cmp.Compare(x.AlertID, y.AlertID))
+			y.Since.Compare(x.Since), cmp.Compare(y.AlertID, x.AlertID))
 	})
 	return out
 }

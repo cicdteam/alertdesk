@@ -59,7 +59,9 @@ export function hintTitle(h: Summary | undefined, t: TFunction): string | undefi
 }
 
 // hintParts phrases the snapshot hint of an alert that started at startsAt,
-// one fact per part; the UI joins them with " | ".
+// one fact per part; the UI joins them with " | ". It tells what explains the
+// alert: the memory limit only of a container killed (137 is SIGKILL, mostly
+// the OOM killer), a deploy only when there was one (the card says when not).
 export function hintParts(h: Summary | undefined, startsAt: string, t: TFunction): string[] {
   if (!h) {
     return [];
@@ -70,8 +72,9 @@ export function hintParts(h: Summary | undefined, startsAt: string, t: TFunction
   const parts: string[] = [];
   const pods = h.pods ?? 0;
   const crash = crashParts(h, t);
+  const killed = h.exit_code === 137 || 'OOMKilled' in (h.reasons ?? {});
   if (crash.length) {
-    parts.push([...crash, ...(h.limit ? [t('hint.limit', { limit: h.limit })] : [])].join(', '));
+    parts.push([...crash, ...(h.limit && killed ? [t('hint.limit', { limit: h.limit })] : [])].join(', '));
   } else if (h.waiting) {
     parts.push(t('hint.waiting', { reason: h.waiting.reason }));
   } else if (h.more_pods) {
@@ -86,8 +89,6 @@ export function hintParts(h: Summary | undefined, startsAt: string, t: TFunction
     parts.push(
       t(d.before ? 'hint.deployBefore' : 'hint.deployAfter', { min: d.min }) + (d.change ? ` (${d.change})` : ''),
     );
-  } else if (pods > 0) {
-    parts.push(t('hint.noDeploy'));
   }
 
   if (h.endpoints && h.endpoints.ready < h.endpoints.total) {

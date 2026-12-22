@@ -293,12 +293,12 @@ func TestDashboardRows(t *testing.T) {
 			Severity: "critical", Since: now.Add(-40 * time.Minute), AlertID: 1, Hint: hint, Count: 3,
 		},
 		{
-			Cluster: "prod-1", App: "shop", Alertnames: []screens.NameCount{{Name: "LatencyHigh", Count: 1}},
-			Severity: "warning", Since: now.Add(-3 * time.Hour), AlertID: 4, Count: 1,
-		},
-		{
 			Cluster: "prod-2", App: "shop", Alertnames: []screens.NameCount{{Name: "QueueStuck", Count: 2}, {Name: "LatencyHigh", Count: 1}},
 			Severity: "warning", Since: now.Add(-2 * time.Hour), AlertID: 5, Count: 3,
+		},
+		{
+			Cluster: "prod-1", App: "shop", Alertnames: []screens.NameCount{{Name: "LatencyHigh", Count: 1}},
+			Severity: "warning", Since: now.Add(-3 * time.Hour), AlertID: 4, Count: 1,
 		},
 	}
 	if diff := cmp.Diff(wantApps, d.Apps); diff != "" {
@@ -363,12 +363,12 @@ func TestDashboardRowsByNamespace(t *testing.T) {
 	errRate := func(n int) []screens.NameCount { return []screens.NameCount{{Name: "HighErrorRate", Count: n}} }
 	wantApps := []screens.Row{
 		{
-			Cluster: "prod-1", Namespace: "shop", App: "payments", Alertnames: errRate(2),
-			Severity: "critical", Since: now.Add(-time.Hour), AlertID: 1, Count: 2,
-		},
-		{
 			Cluster: "prod-1", Namespace: "shop2", App: "payments", Alertnames: errRate(1),
 			Severity: "critical", Since: now.Add(-30 * time.Minute), AlertID: 2, Count: 1,
+		},
+		{
+			Cluster: "prod-1", Namespace: "shop", App: "payments", Alertnames: errRate(2),
+			Severity: "critical", Since: now.Add(-time.Hour), AlertID: 1, Count: 2,
 		},
 	}
 	if diff := cmp.Diff(wantApps, d.Apps); diff != "" {
@@ -376,12 +376,12 @@ func TestDashboardRowsByNamespace(t *testing.T) {
 	}
 	wantChronic := []screens.Row{
 		{
-			Cluster: "prod-1", Namespace: "shop2", App: "payments", Alertnames: errRate(1),
-			Severity: "critical", Since: now.Add(-26 * time.Hour), AlertID: 5, Count: 1,
-		},
-		{
 			Cluster: "prod-1", Namespace: "shop", App: "payments", Alertnames: errRate(1),
 			Severity: "critical", Since: now.Add(-25 * time.Hour), AlertID: 4, Count: 1,
+		},
+		{
+			Cluster: "prod-1", Namespace: "shop2", App: "payments", Alertnames: errRate(1),
+			Severity: "critical", Since: now.Add(-26 * time.Hour), AlertID: 5, Count: 1,
 		},
 	}
 	if diff := cmp.Diff(wantChronic, d.Chronic); diff != "" {

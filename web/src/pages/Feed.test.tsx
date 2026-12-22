@@ -825,7 +825,7 @@ test('Feed lists the rows of a group in a table', async () => {
     'warning',
     'KubePodCrashLooping',
     'api-1',
-    'OOMKilled x3 | деплоя за 1\u00a0ч не было | снимок ok',
+    'OOMKilled x3 | снимок ok',
     'firing',
     'Заглушить',
   ]);

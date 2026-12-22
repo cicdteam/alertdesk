@@ -23,17 +23,24 @@ function nonZero(counts: Record<string, number>, order: string[]): string[] {
 
 // SourceLink names a rule source that cannot be read by its cluster and
 // address, says since when or else when it last failed, and leads to the
-// rules of the cluster.
-function SourceLink({ s, at }: { s: RuleSource; at: Date }) {
+// rules of the cluster. In the tile of its cluster (inTile) the name goes
+// without saying and the address is in the title: it would stretch the tile
+// and with it the whole row.
+function SourceLink({ s, at, inTile }: { s: RuleSource; at: Date; inTile?: boolean }) {
   const { t } = useTranslation();
   const source = s.url ? `${s.cluster} (${s.url})` : s.cluster;
-  let text = t('dashboard.brokenSource', { source });
+  const key = inTile ? 'dashboard.unread' : 'dashboard.brokenSource';
+  let text = t(key, { source });
   if (s.last_ok_at) {
-    text = t('dashboard.brokenSourceSince', { source, time: formatTime(s.last_ok_at, at) });
+    text = t(`${key}Since`, { source, time: formatTime(s.last_ok_at, at) });
   } else if (s.last_error_at) {
-    text = t('dashboard.brokenSourceFailed', { source, time: formatTime(s.last_error_at, at) });
+    text = t(`${key}Failed`, { source, time: formatTime(s.last_error_at, at) });
   }
-  return <Link to={`/rules?${new URLSearchParams({ cluster: s.cluster })}`}>{text}</Link>;
+  return (
+    <Link to={`/rules?${new URLSearchParams({ cluster: s.cluster })}`} title={inTile ? s.url : undefined}>
+      {text}
+    </Link>
+  );
 }
 
 // RefreshButton has the server poll the Alertmanagers of cluster at once and
@@ -175,14 +182,21 @@ function ClusterTile({
       )}
       {sources.map((s) => (
         <div key={s.origin}>
-          <SourceLink s={s} at={at} />
+          <SourceLink s={s} at={at} inTile />
         </div>
       ))}
     </li>
   );
 }
 
-// FiringTable lists firing rows under title, unless there are none. A row
+// shownRows is how many rows a firing table shows before one asks for more,
+// foldedRows how many a folding table may hold and still start open.
+const shownRows = 15;
+const foldedRows = 5;
+
+// FiringTable lists firing rows under title, unless there are none: the
+// first shownRows, the rest behind a button. With folds, a table of more than
+// foldedRows starts closed, its title telling its rows by severity. A row
 // links its object (app or node) and each of its alertnames to their alerts
 // in the feed, and offers Silence by the preset of its object when it holds
 // one alertname (with more the preset would silence only one of them) to a
@@ -193,110 +207,153 @@ export function FiringTable({
   rows,
   order,
   now,
+  folds,
   onSilenced,
 }: {
   title: string;
   rows: Row[];
   order: string[];
   now: string;
+  folds?: boolean;
   onSilenced?: () => void;
 }) {
   const { t } = useTranslation();
   const { can_silence } = useSession().me;
   const [silencing, setSilencing] = useState<{ id: number; preset: 'app' | 'node' }>();
+  const [all, setAll] = useState(false);
   const at = new Date(now);
+  const more = rows.length - shownRows;
+  const bySeverity: Record<string, number> = {};
+  for (const r of rows) {
+    bySeverity[r.severity] = (bySeverity[r.severity] ?? 0) + 1;
+  }
+  const table = (
+    <>
+      <div className="scroll">
+      {/* The roles keep the table to screen readers when the phone
+          layout changes its display (WebKit drops it otherwise). */}
+      <table className="t firing" role="table">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">
+              {t('dashboard.col.object')}
+            </th>
+            <th scope="col" role="columnheader">
+              {t('dashboard.col.cluster')}
+            </th>
+            <th scope="col" role="columnheader">
+              {t('dashboard.col.severity')}
+            </th>
+            <th scope="col" role="columnheader">
+              {t('dashboard.col.alerts')}
+            </th>
+            <th scope="col" role="columnheader">
+              {t('dashboard.col.since')}
+            </th>
+            <th scope="col" role="columnheader">
+              {t('dashboard.col.reason')}
+            </th>
+            <th scope="col" role="columnheader" aria-label={t('dashboard.col.action')} />
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {(all ? rows : rows.slice(0, shownRows)).map((r) => {
+            const object = appName(r.app, r.namespace) || r.node;
+            const by = r.app
+              ? { app: r.app, ...(r.namespace && { labels: { namespace: r.namespace } }) }
+              : r.node
+                ? { node: r.node }
+                : {};
+            // The app preset matches the namespace too: an app without one has none.
+            const preset = r.app ? (r.namespace ? 'app' : undefined) : r.node ? 'node' : undefined;
+            const [only] = r.alertnames.length === 1 ? r.alertnames : [];
+            return (
+              <tr key={r.alert_id} role="row">
+                <th scope="row" role="rowheader">
+                  {object ? (
+                    <Link to={feedUrl({ cluster: r.cluster, ...by, status: 'firing' })}>{object}</Link>
+                  ) : (r.nodes ?? 0) > 1 ? (
+                    t('dashboard.onNodes', { count: r.nodes })
+                  ) : (
+                    t('dashboard.wholeCluster')
+                  )}
+                </th>
+                <td role="cell">{r.cluster}</td>
+                <td className="severity" role="cell">
+                  <SeverityBadge severity={r.severity} order={order} />
+                </td>
+                <td className="names" role="cell">
+                  {r.alertnames.map((n, i) => (
+                    <Fragment key={n.name}>
+                      {i > 0 && ', '}
+                      <Link to={feedUrl({ cluster: r.cluster, ...by, alertname: n.name, status: 'firing' })}>
+                        {n.name}
+                      </Link>
+                      {n.count > 1 && ` x${n.count}`}
+                    </Fragment>
+                  ))}
+                </td>
+                <td className="since mono" role="cell">{`${formatTime(r.since, at)} (${since(r.since, at)})`}</td>
+                <td className="hint muted" role="cell" title={hintTitle(r.hint, t)}>
+                  {hintParts(r.hint, r.since, t).join(' | ')}
+                </td>
+                <td className="act" role="cell">
+                  {can_silence && only && preset && (
+                    <button
+                      type="button"
+                      className="icon"
+                      aria-label={t('dashboard.silenceRow', { alertname: only.name, object })}
+                      title={t('dashboard.silenceRow', { alertname: only.name, object })}
+                      onClick={() => setSilencing({ id: r.alert_id, preset })}
+                    >
+                      {/* A crossed-out bell. */}
+                      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
+                        <path
+                          d="M3 11.5h10c-1-1-1.5-2-1.5-4.5a3.5 3.5 0 0 0-7 0c0 2.5-.5 3.5-1.5 4.5zM6.5 13.5h3M2 2l12 12"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                      </svg>
+                    </button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      </div>
+      {more > 0 && (
+        <button type="button" className="more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? t('text.less') : t('dashboard.moreRows', { count: more })}
+        </button>
+      )}
+    </>
+  );
   return (
     <>
-      {rows.length > 0 && (
-        <>
-          <h3>{title}</h3>
-          <div className="scroll">
-            {/* The roles keep the table to screen readers when the phone
-                layout changes its display (WebKit drops it otherwise). */}
-            <table className="t firing" role="table">
-              <thead role="rowgroup">
-                <tr role="row">
-                  <th scope="col" role="columnheader">
-                    {t('dashboard.col.object')}
-                  </th>
-                  <th scope="col" role="columnheader">
-                    {t('dashboard.col.cluster')}
-                  </th>
-                  <th scope="col" role="columnheader">
-                    {t('dashboard.col.severity')}
-                  </th>
-                  <th scope="col" role="columnheader">
-                    {t('dashboard.col.alerts')}
-                  </th>
-                  <th scope="col" role="columnheader">
-                    {t('dashboard.col.since')}
-                  </th>
-                  <th scope="col" role="columnheader">
-                    {t('dashboard.col.reason')}
-                  </th>
-                  <th scope="col" role="columnheader" aria-label={t('dashboard.col.action')} />
-                </tr>
-              </thead>
-              <tbody role="rowgroup">
-                {rows.map((r) => {
-                  const object = appName(r.app, r.namespace) || r.node;
-                  const by = r.app
-                    ? { app: r.app, ...(r.namespace && { labels: { namespace: r.namespace } }) }
-                    : r.node
-                      ? { node: r.node }
-                      : {};
-                  // The app preset matches the namespace too: an app without one has none.
-                  const preset = r.app ? (r.namespace ? 'app' : undefined) : r.node ? 'node' : undefined;
-                  const [only] = r.alertnames.length === 1 ? r.alertnames : [];
-                  return (
-                    <tr key={r.alert_id} role="row">
-                      <th scope="row" role="rowheader">
-                        {object ? (
-                          <Link to={feedUrl({ cluster: r.cluster, ...by, status: 'firing' })}>{object}</Link>
-                        ) : (r.nodes ?? 0) > 1 ? (
-                          t('dashboard.onNodes', { count: r.nodes })
-                        ) : (
-                          t('dashboard.wholeCluster')
-                        )}
-                      </th>
-                      <td role="cell">{r.cluster}</td>
-                      <td className="severity" role="cell">
-                        <SeverityBadge severity={r.severity} order={order} />
-                      </td>
-                      <td className="names" role="cell">
-                        {r.alertnames.map((n, i) => (
-                          <Fragment key={n.name}>
-                            {i > 0 && ', '}
-                            <Link to={feedUrl({ cluster: r.cluster, ...by, alertname: n.name, status: 'firing' })}>
-                              {n.name}
-                            </Link>
-                            {n.count > 1 && ` x${n.count}`}
-                          </Fragment>
-                        ))}
-                      </td>
-                      <td className="since mono" role="cell">{`${formatTime(r.since, at)} (${since(r.since, at)})`}</td>
-                      <td className="hint muted" role="cell" title={hintTitle(r.hint, t)}>
-                        {hintParts(r.hint, r.since, t).join(' | ')}
-                      </td>
-                      <td className="act" role="cell">
-                        {can_silence && only && preset && (
-                          <button
-                            type="button"
-                            aria-label={t('dashboard.silenceRow', { alertname: only.name, object })}
-                            onClick={() => setSilencing({ id: r.alert_id, preset })}
-                          >
-                            {t('feed.silence')}
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </>
-      )}
+      {rows.length > 0 &&
+        (folds && rows.length > foldedRows ? (
+          <details>
+            <summary>
+              <h3>{title}</h3>{' '}
+              {nonZero(bySeverity, order).map((b) => (
+                <Fragment key={b}>
+                  <SeverityBadge severity={b} order={order} count={bySeverity[b]} />{' '}
+                </Fragment>
+              ))}
+            </summary>
+            {table}
+          </details>
+        ) : (
+          <>
+            <h3>{title}</h3>
+            {table}
+          </>
+        ))}
       {silencing && (
         <SilenceById
           id={silencing.id}
@@ -368,6 +425,7 @@ export function Dashboard() {
           rows={data.chronic}
           order={order}
           now={data.now}
+          folds
           onSilenced={reload}
         />
         {data.apps.length + data.infra.length + data.chronic.length === 0 && (
