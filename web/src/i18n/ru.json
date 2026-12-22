@@ -336,7 +336,7 @@
     "rising": "растёт",
     "falling": "падает",
     "fireBand": "красным - время горения",
-    "noPoints": "Метрик за это время уже нет"
+    "noPoints": "Данных за это время нет"
   },
   "logs": {
     "title": "Логи вокруг начала",
@@ -563,7 +563,11 @@
     "active_few": "{{count}} активных",
     "active_many": "{{count}} активных",
     "active_other": "{{count}} активных",
-    "health": "здоровье {{health}}",
+    "health": {
+      "ok": "вычисляется",
+      "err": "ошибка вычисления",
+      "unknown": "ещё не вычислялось"
+    },
     "for": "ждёт {{duration}}",
     "noSeverity": "нет severity",
     "noRunbook": "нет runbook",

@@ -9,7 +9,7 @@ import 'uplot/dist/uPlot.min.css';
 import type { Graph, GraphResponse, Series, WindowData } from '../api/types';
 import { formatDuration, formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
-import { graphTip, timeTicks } from './graphTip';
+import { axisWidth, graphTip, timeTicks } from './graphTip';
 import { Section } from './Section';
 
 type Labels = Record<string, string>;
@@ -163,16 +163,12 @@ function Chart({ w, owned, threshold, bound, firing }: ChartProps) {
         axes: [
           {
             ...axis,
-            // A narrow plot, a phone's, gets fewer time labels: a dated one is wide.
-            space: (_u, _i, _min, _max, width) => (width < 500 ? 80 : 50),
             values: (_: uPlot, splits: number[]) => timeTicks(splits),
           },
           {
             ...axis,
             values: (_: uPlot, splits: number[]) => splits.map(num),
-            // As wide as its longest label, about 7 px a character.
-            size: (_: uPlot, values: string[] | null) =>
-              Math.max(50, 20 + 7 * Math.max(0, ...(values ?? []).map((v) => v.length))),
+            size: (_: uPlot, labels: string[] | null) => axisWidth(labels),
           },
         ],
         series,

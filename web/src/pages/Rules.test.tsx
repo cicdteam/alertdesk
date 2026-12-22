@@ -247,8 +247,10 @@ test('Rules puts only the failing rules first and mutes an unknown health', asyn
   ];
   await open('/rules', () => json(200, { rules: mixed, sources: [] }));
   expect(names()).toEqual(['Alpha', 'Zeta', 'Beta', 'Gamma']);
-  expect(screen.getByText('health err').className).toBe('badge sev-critical');
-  expect(screen.getByText('health unknown').className).toBe('badge status-muted');
+  // One that answers with an error is no better than one that fails.
+  expect(screen.getAllByText('fails to evaluate').map((b) => b.className)).toEqual(Array(2).fill('badge sev-critical'));
+  expect(screen.getByText('not evaluated yet').className).toBe('badge status-muted');
+  expect(screen.getByText('evaluates').className).toBe('badge state-ok');
   // An unknown health is a problem all the same.
   fireEvent.click(screen.getByLabelText(problemsOnly));
   await tick(0);
@@ -263,4 +265,9 @@ test('Rules offers a retry when the first load fails', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   await tick(0);
   expect(names()).toEqual(['HighErrorRate', 'AppDown', 'KubePodCrashLooping', 'PodNotReady']);
+});
+
+test('Rules names the tab after the page', async () => {
+  await open('/rules');
+  expect(document.title).toBe(`${screen.getByRole('heading', { level: 1 }).textContent} - alertdesk`);
 });

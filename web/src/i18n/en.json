@@ -312,7 +312,7 @@
     "rising": "rising",
     "falling": "falling",
     "fireBand": "red - firing time",
-    "noPoints": "No metrics left for this time"
+    "noPoints": "No data for this time"
   },
   "logs": {
     "title": "Logs around the start",
@@ -517,7 +517,11 @@
     },
     "active_one": "{{count}} active",
     "active_other": "{{count}} active",
-    "health": "health {{health}}",
+    "health": {
+      "ok": "evaluates",
+      "err": "fails to evaluate",
+      "unknown": "not evaluated yet"
+    },
     "for": "for {{duration}}",
     "noSeverity": "no severity",
     "noRunbook": "no runbook",

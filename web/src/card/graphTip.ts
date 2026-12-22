@@ -24,3 +24,9 @@ export function graphTip(
 export function timeTicks(splits: number[]): string[] {
   return splits.map((s) => formatTime(new Date(s * 1000).toISOString(), new Date(s * 1000)));
 }
+
+// axisWidth is the width in px of a value axis with labels: its ticks, then
+// about 7 px a character of the longest.
+export function axisWidth(labels: string[] | null): number {
+  return Math.max(50, 20 + 7 * Math.max(0, ...(labels ?? []).map((l) => l.length)));
+}
