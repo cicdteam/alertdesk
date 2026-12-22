@@ -3,17 +3,20 @@
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import i18n from 'i18next';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { Silence, SilencesResponse } from '../api/types';
 import { App } from '../App';
 import { initI18n } from '../i18n';
 import { cannotSilence, fetchStub, json, pending, signedIn, type Routes } from '../test/fetchStub';
 
+const eq = (name: string, value: string) => ({ name, value, is_regex: false, is_equal: true });
+
 const silence = (p: Partial<Silence> & Pick<Silence, 'id'>): Silence => ({
   source: 'am-prod-1',
+  cluster: 'prod-1',
   matchers: [
-    { name: 'alertname', value: 'KubePodCrashLooping', is_regex: false, is_equal: true },
+    eq('alertname', 'KubePodCrashLooping'),
     { name: 'pod', value: 'checkout-.*', is_regex: true, is_equal: true },
     { name: 'namespace', value: 'kube-system', is_regex: false, is_equal: false },
     { name: 'node', value: 'worker-.*', is_regex: true, is_equal: false },
@@ -30,13 +33,52 @@ const active = silence({ id: '0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40' });
 const ruleOff = silence({
   id: '5d1c7e2a-3b4f-4a6e-8d9c-0f1e2a3b4c5d',
   source: 'am-prod-2',
-  matchers: [{ name: 'alertname', value: 'CPUThrottlingHigh', is_regex: false, is_equal: true }],
+  cluster: 'prod-2',
+  matchers: [eq('alertname', 'CPUThrottlingHigh')],
   starts_at: '2026-01-10T09:00:00Z',
   ends_at: '2049-01-10T09:00:00Z',
   created_by: 'bob',
   comment: 'too noisy',
   rule_disabled: true,
 });
+
+// The two silences of a deployment.
+const podsID = '7e2b9a10-1111-4222-8333-444455556666';
+const own = silence({
+  id: active.id,
+  matchers: [eq('namespace', 'shop'), eq('deployment', 'checkout')],
+  pair_id: podsID,
+});
+const pods = silence({
+  id: podsID,
+  matchers: [eq('namespace', 'shop'), { ...eq('pod', 'checkout-[a-z0-9]+'), is_regex: true }],
+  pair_id: active.id,
+});
+
+const sources = {
+  'GET /api/v1/sources': () =>
+    json(200, [
+      { source: 'am-prod-1', clusters: ['prod-1'] },
+      { source: 'am-prod-2', clusters: ['prod-2'] },
+      { source: 'am-dev', clusters: ['dev-1', 'dev-2'] },
+    ]),
+};
+
+// rows is the text of each cell of each row of the tables: [table][row][cell].
+const rows = () =>
+  screen
+    .getAllByRole('table')
+    .map((table) =>
+      Array.from(table.querySelectorAll('tbody tr'), (tr) => Array.from(tr.children, (c) => c.textContent)),
+    );
+
+const clusterButtons = () => within(screen.getByRole('group', { name: 'Cluster' })).getAllByRole('button');
+
+function Search() {
+  return <output data-testid="search">{useLocation().search}</output>;
+}
+
+const search = () => screen.getByTestId('search').textContent;
 
 async function tick(ms: number) {
   await act(() => vi.advanceTimersByTimeAsync(ms));
@@ -67,6 +109,7 @@ async function open(
   render(
     <MemoryRouter initialEntries={[path]}>
       <App />
+      <Search />
     </MemoryRouter>,
   );
   await tick(0);
@@ -80,34 +123,79 @@ beforeEach(async () => {
   });
 });
 
-test('Silences puts the rules switched off apart', async () => {
+test('Silences puts the rules switched off apart, in a table of the same columns', async () => {
   await open('/silences', { silences: [active, ruleOff], errors: [] });
-  const activeList = screen.getByRole('heading', { name: 'Active' }).nextElementSibling as HTMLElement;
-  expect(within(activeList).getByText('by alice')).toBeTruthy();
-  expect(within(activeList).queryByText('by bob')).toBe(null);
-  expect(
-    within(activeList)
-      .getAllByRole('listitem')
-      .filter((li) => li.classList.contains('chip'))
-      .map((li) => li.textContent),
-  ).toEqual(['alertname=KubePodCrashLooping', 'pod=~checkout-.*', 'namespace!=kube-system', 'node!~worker-.*']);
-  expect(within(activeList).getByText('ends 17:30 (in 2h 30m)')).toBeTruthy();
+  const [first, off] = screen.getAllByRole('table') as [HTMLElement, HTMLElement];
+  for (const table of [first, off]) {
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent || h.ariaLabel)).toEqual([
+      'Cluster',
+      'What is silenced',
+      'Comment',
+      'Author',
+      'Ends',
+      'Action',
+    ]);
+  }
+  const row = within(first).getByRole('rowheader', { name: /^KubePodCrashLooping, pod=~checkout/ });
+  expect(row.textContent).toContain('Conditions: 4');
+  const [cells] = rows()[0] ?? [];
   // The comment is text.
-  expect(within(activeList).getByText('deploy <b>x</b>')).toBeTruthy();
-  expect(document.querySelector('main b')).toBe(null);
+  expect(cells?.[0]).toBe('prod-1');
+  expect(cells?.slice(2)).toEqual(['deploy <b>x</b>', 'alice 14:00', '2h 30m leftuntil 17:30', 'Remove']);
+  expect(document.querySelector('main td b b')).toBe(null);
 
-  const off = screen.getByText('Rules switched off (longer than 30 days): 1').closest('details') as HTMLDetailsElement;
-  expect(off.open).toBe(false);
-  expect(within(off).getByText('by bob')).toBeTruthy();
-  expect(within(off).getByText('CPUThrottlingHigh', { selector: '.label-value' })).toBeTruthy();
+  expect(off.getAttribute('aria-labelledby')).toBe(
+    screen.getByRole('heading', { name: 'Longer than 30\u00a0days: the rules are in effect switched off' }).id,
+  );
+  expect(within(off).getByRole('rowheader', { name: /^CPUThrottlingHigh/ })).toBeTruthy();
+  expect(off.closest('details')).toBe(null);
+  expect(screen.getByText('2 silences')).toBeTruthy();
 
   await tick(15_000);
   expect(calls.list).toEqual(['', '']);
 });
 
-test('Silences marks a silence that has not started', async () => {
-  await open('/silences', { silences: [{ ...active, state: 'pending' }], errors: [] });
-  expect(screen.getByText('pending')).toBeTruthy();
+test('Silences lists the conditions of a silence on demand', async () => {
+  await open('/silences', { silences: [active], errors: [] });
+  const details = screen.getByText('Conditions: 4').closest('details') as HTMLDetailsElement;
+  expect(details.open).toBe(false);
+  expect(within(details).getAllByRole('listitem', { hidden: true }).map((li) => li.textContent)).toEqual([
+    'alertname=KubePodCrashLooping',
+    'pod=~checkout-.*',
+    'namespace!=kube-system',
+    'node!~worker-.*',
+  ]);
+});
+
+test('Silences says when a silence that has not started will', async () => {
+  await open('/silences', {
+    silences: [
+      { ...active, state: 'pending', starts_at: '2026-12-18T16:00:00Z' },
+      { ...ruleOff, rule_disabled: undefined, state: 'pending', starts_at: '2026-12-19T03:00:00Z', ends_at: '2026-12-19T05:00:00Z' },
+    ],
+    errors: [],
+  });
+  expect(rows()[0]?.map((r) => r[4])).toEqual([
+    'starts at 16:00until 17:30',
+    'starts Dec 19, 03:00until Dec 19, 05:00',
+  ]);
+  // Under the author stands since when it mutes: a start to come is no such time.
+  expect(rows()[0]?.map((r) => r[3])).toEqual(['alice', 'bob']);
+});
+
+test('Silences tells a silence of years in years', async () => {
+  const ends = ['2026-12-28T17:00:00Z', '2028-06-20T00:00:00Z', '2049-01-10T09:00:00Z'];
+  await open('/silences', { silences: ends.map((ends_at, i) => ({ ...active, id: String(i), ends_at })), errors: [] });
+  expect(rows()[0]?.map((r) => r[4])).toEqual([
+    '10d 2h leftuntil Dec 28, 17:00',
+    '1.5\u00a0years leftuntil Jun 20, 2028, 00:00',
+    '22\u00a0years leftuntil Jan 10, 2049, 09:00',
+  ]);
+});
+
+test.each(['', '-', ' ... '])('Silences says that a comment of %j is none', async (comment) => {
+  await open('/silences', { silences: [{ ...active, comment }], errors: [] });
+  expect(rows()[0]?.[0]?.[2]).toBe('not given');
 });
 
 test('Silences tells which sources did not answer', async () => {
@@ -145,39 +233,100 @@ test('Silences is Заглушено in Russian', async () => {
   expect(i18n.t('silence.mayExist')).toContain('«Заглушено»');
 });
 
-test('Silences filters by source', async () => {
-  await open('/silences', { silences: [active, ruleOff], errors: [] });
-  fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'am-prod-2' } });
+test('Silences counts the silences of each cluster, silenced or not, and filters here', async () => {
+  await open('/silences', { silences: [own, pods, ruleOff], errors: [] }, sources);
+  expect(clusterButtons().map((b) => b.textContent)).toEqual([
+    'All clusters 2',
+    'dev-1 0',
+    'dev-2 0',
+    'prod-1 1',
+    'prod-2 1',
+  ]);
+  const pressed = () => clusterButtons().filter((b) => b.ariaPressed === 'true').map((b) => b.textContent);
+  expect(pressed()).toEqual(['All clusters 2']);
+
+  const button = screen.getByRole('button', { name: 'prod-2 1' });
+  button.focus();
+  fireEvent.click(button);
   await tick(0);
-  expect(calls.list).toEqual(['', '?source=am-prod-2']);
+  expect(search()).toBe('?cluster=prod-2');
+  expect(pressed()).toEqual(['prod-2 1']);
+  expect(document.activeElement).toBe(button);
+  expect(rows().map((t) => t.map((r) => r[0]))).toEqual([['prod-2']]);
+  expect(screen.getByText('1 silence')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'dev-1 0' }));
+  await tick(0);
+  expect(screen.queryByRole('table')).toBe(null);
+  expect(screen.getByText('No active silences')).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'All clusters 2' }));
+  await tick(0);
+  expect(search()).toBe('');
+  expect(rows()).toHaveLength(2);
+  expect(calls.list).toEqual(['']);
 });
 
-test('Silences offers every configured source, silenced or not', async () => {
-  const sources = { 'GET /api/v1/sources': () => json(200, [{ source: 'e2e' }, { source: 'dev' }]) };
-  const options = () =>
-    Array.from((screen.getByLabelText('Source') as HTMLSelectElement).options, (o) => o.textContent);
-  await open('/silences', { silences: [{ ...active, source: 'e2e' }], errors: [] }, sources);
-  expect(options()).toEqual(['all', 'dev', 'e2e']);
-  cleanup();
-  await open('/silences', { silences: [], errors: [] }, sources);
-  expect(options()).toEqual(['all', 'dev', 'e2e']);
+test('Silences opens on the cluster of its address, a cluster not known too', async () => {
+  await open('/silences?cluster=gone', { silences: [active], errors: [] }, sources);
+  expect(screen.getByRole('button', { name: 'gone 0' }).ariaPressed).toBe('true');
+  expect(screen.queryByRole('table')).toBe(null);
 });
 
-test('Silences keeps the source filter while another source loads', async () => {
-  const answer: SilencesResponse = { silences: [active, ruleOff], errors: [] };
-  await open('/silences', (req) => (new URL(req.url).search ? pending() : json(200, answer)));
-  const select = screen.getByLabelText('Source');
-  select.focus();
-  fireEvent.change(select, { target: { value: 'am-prod-2' } });
+// A link of before the clusters: more than it asked for, never less.
+test('Silences shows every silence for an address with ?source=', async () => {
+  await open('/silences?source=am-prod-2', { silences: [active, ruleOff], errors: [] }, sources);
+  expect(rows()).toHaveLength(2);
+  expect(calls.list).toEqual(['']);
+});
+
+// It mutes in every cluster of its source, so it is one of the silences of each.
+test('Silences shows a silence of a whole source in each of its clusters', async () => {
+  const whole = { ...active, source: 'am-dev', cluster: undefined };
+  await open('/silences', { silences: [whole], errors: [] }, sources);
+  expect(clusterButtons().map((b) => b.textContent)).toEqual([
+    'All clusters 1',
+    'dev-1 1',
+    'dev-2 1',
+    'prod-1 0',
+    'prod-2 0',
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: 'dev-2 1' }));
   await tick(0);
-  expect(calls.list).toEqual(['', '?source=am-prod-2']);
-  expect(document.activeElement).toBe(select);
+  expect(rows()[0]?.[0]?.[0]).toBe('am-dev source');
+});
+
+// Until the clusters of its source are known it may be of any.
+test('Silences keeps a silence of a whole source while its clusters are not known', async () => {
+  await open('/silences?cluster=dev-1', { silences: [{ ...active, source: 'am-dev', cluster: undefined }], errors: [] });
+  expect(rows()[0]).toHaveLength(1);
+});
+
+test('Silences does not count what a source that failed may have', async () => {
+  await open(
+    '/silences',
+    { silences: [active, { ...ruleOff, source: 'am-prod-1' }], errors: [{ source: 'am-prod-2', error: 'internal error' }] },
+    sources,
+  );
+  expect(clusterButtons().map((b) => b.textContent)).toEqual([
+    'All clusters 2+?',
+    'dev-1 0',
+    'dev-2 0',
+    'prod-1 1',
+    'prod-2 1+?',
+  ]);
+  expect(screen.queryByText('2 silences')).toBe(null);
+});
+
+test('Silences keeps its heading and the clusters while the silences load', async () => {
+  await open('/silences', pending, sources);
   expect(screen.getByRole('heading', { name: 'Silences' })).toBeTruthy();
+  expect(clusterButtons().map((b) => b.textContent)).toEqual(['All clusters', 'dev-1', 'dev-2', 'prod-1', 'prod-2']);
 });
 
 test('Silences removes a silence only after the confirmation', async () => {
   await open('/silences', { silences: [active], errors: [] });
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Remove: / }));
   const dialog = screen.getByRole('dialog');
   expect(
     within(dialog).getByText(
@@ -189,7 +338,7 @@ test('Silences removes a silence only after the confirmation', async () => {
   await tick(0);
   expect(calls.deleted).toEqual([]);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Remove: / }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
   await tick(0);
   expect(calls.deleted).toEqual(['/api/v1/silences/am-prod-1/0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40']);
@@ -197,9 +346,19 @@ test('Silences removes a silence only after the confirmation', async () => {
   expect(calls.list).toHaveLength(2); // asked again at once
 });
 
+// Rows look alike: the button says which silence it removes, where and whose.
+test('Silences names on the remove button what it removes', async () => {
+  await open('/silences', { silences: [own, pods, ruleOff], errors: [] });
+  expect(screen.getAllByRole('button', { name: /^Remove/ }).map((b) => b.ariaLabel)).toEqual([
+    'Remove: Deployment shop/checkout and its pods (prod-1, alice)',
+    'Remove: CPUThrottlingHigh (prod-2, bob)',
+  ]);
+});
+
 test('Silences lists the silences without actions to a user without the right', async () => {
   await open('/silences', { silences: [active], errors: [] }, cannotSilence);
-  expect(screen.getByText('by alice')).toBeTruthy();
+  expect(rows()[0]?.[0]).toHaveLength(5);
+  expect(screen.queryByRole('columnheader', { name: 'Action' })).toBe(null);
   expect(screen.queryAllByRole('button', { name: /^(Remove|Extend|Edit)/ })).toEqual([]);
 });
 
@@ -207,7 +366,7 @@ test('Silences says when the silence to remove is already gone', async () => {
   await open('/silences', { silences: [active], errors: [] }, {
     'DELETE /api/v1/silences/am-prod-1/0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40': () => json(404, { error: 'not found' }),
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Remove: / }));
   const dialog = screen.getByRole('dialog');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
   await tick(0);
@@ -219,7 +378,7 @@ test('Silences says Alertmanager refused a remove, its own words in the title', 
     'DELETE /api/v1/silences/am-prod-1/0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40': () =>
       json(502, { error: 'alertmanager', detail: 'silence not found in peer' }),
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Remove: / }));
   const dialog = screen.getByRole('dialog');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
   await tick(0);
@@ -229,7 +388,7 @@ test('Silences says Alertmanager refused a remove, its own words in the title', 
 
 test('Silences sends one remove for a click storm', async () => {
   await open('/silences', { silences: [active], errors: [] });
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  fireEvent.click(screen.getByRole('button', { name: /^Remove: / }));
   const confirm = within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' });
   // Both clicks land before a render could disable the button.
   act(() => {
@@ -240,33 +399,68 @@ test('Silences sends one remove for a click storm', async () => {
   expect(calls.deleted).toHaveLength(1);
 });
 
-// Either row stands for the pair.
-test.each([0, 1])('Silences removes both silences of a deployment from row %i', async (row) => {
-  const eq = (name: string, value: string) => ({ name, value, is_regex: false, is_equal: true });
-  const id = '5d1c7e2a-3b4f-4a6e-8d9c-0f1e2a3b4c5d';
-  const own = { ...active, matchers: [eq('namespace', 'shop'), eq('deployment', 'checkout')], pair_id: id };
-  const pods = {
-    ...active,
-    id,
-    matchers: [eq('namespace', 'shop'), { ...eq('pod', 'checkout-[a-z0-9]+'), is_regex: true }],
-    pair_id: active.id,
-  };
+// The silence of the pods ends first here: the list has it first.
+test.each([
+  ['the deployment first', [own, pods]],
+  ['its pods first', [pods, own]],
+])('Silences shows and removes both silences of a deployment as one, %s', async (_, silences) => {
   const removed: string[] = [];
   const remove = (req: Request) => {
     removed.push(new URL(req.url).pathname.replace(/.*\//, ''));
     return new Response(null, { status: 204 });
   };
-  await open('/silences', { silences: [own, pods], errors: [] }, {
-    [`DELETE /api/v1/silences/am-prod-1/${active.id}`]: remove,
-    [`DELETE /api/v1/silences/am-prod-1/${id}`]: remove,
+  await open('/silences', { silences, errors: [] }, {
+    [`DELETE /api/v1/silences/am-prod-1/${own.id}`]: remove,
+    [`DELETE /api/v1/silences/am-prod-1/${pods.id}`]: remove,
   });
-  fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[row] as HTMLElement);
+  expect(rows()[0]).toHaveLength(1);
+  expect(screen.getByText('1 silence')).toBeTruthy();
+  const details = screen.getByText('Conditions: 4').closest('details') as HTMLElement;
+  expect(Array.from(details.children, (c) => c.textContent)).toEqual([
+    'Conditions: 4',
+    'The silence of the deployment:',
+    'namespace=shopdeployment=checkout',
+    'The silence of its pods:',
+    'namespace=shoppod=~checkout-[a-z0-9]+',
+  ]);
+
+  fireEvent.click(screen.getByRole('button', { name: /^Remove: / }));
   const dialog = screen.getByRole('dialog');
   expect(dialog.textContent).toContain('namespace=shop, deployment=checkout');
   expect(dialog.textContent).toContain('namespace=shop, pod=~checkout-[a-z0-9]+');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
   await tick(0);
-  expect(removed).toEqual([active.id, id]);
+  expect(removed).toEqual([own.id, pods.id]);
   expect(screen.queryByRole('dialog')).toBe(null);
   expect(calls.list).toHaveLength(2);
+});
+
+test('Silences shows a silence whose other half is missing alone', async () => {
+  await open('/silences', { silences: [pods], errors: [] });
+  expect(screen.getByRole('rowheader', { name: /^Namespace shop, pod=~checkout-/ })).toBeTruthy();
+  expect(screen.getByText('Conditions: 2')).toBeTruthy();
+});
+
+// Made one after the other the two end within a second of each other; extended
+// by half, they do not.
+test('Silences tells both ends of a deployment when they differ', async () => {
+  const later = (s: Silence, ends_at: string) => ({ ...s, ends_at });
+  await open('/silences', { silences: [own, later(pods, '2026-12-18T17:30:01Z')], errors: [] });
+  expect(rows()[0]?.[0]?.[4]).toBe('2h 30m leftuntil 17:30');
+  cleanup();
+  await open('/silences', { silences: [own, later(pods, '2026-12-18T19:00:00Z')], errors: [] });
+  expect(rows()[0]?.[0]?.[4]).toBe('2h 30m leftuntil 17:30pods until 19:00');
+  cleanup();
+  await open('/silences', { silences: [pods, later(own, '2026-12-18T19:00:00Z')], errors: [] });
+  expect(rows()[0]?.[0]?.[4]).toBe('2h 30m leftuntil 17:30deployment until 19:00');
+});
+
+// While one of the two still ends within 30 days, its alerts are not off.
+test('Silences puts a deployment with the rules switched off when both of its silences are', async () => {
+  await open('/silences', { silences: [own, { ...pods, ends_at: '2049-01-10T09:00:00Z', rule_disabled: true }], errors: [] });
+  expect(screen.queryByRole('heading', { level: 2 })).toBe(null);
+  cleanup();
+  const off = { ends_at: '2049-01-10T09:00:00Z', rule_disabled: true };
+  await open('/silences', { silences: [{ ...own, ...off }, { ...pods, ...off }], errors: [] });
+  expect(screen.getByRole('heading', { level: 2 })).toBeTruthy();
 });

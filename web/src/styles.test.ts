@@ -46,6 +46,8 @@ const text = [
   ['--fg', '--bg'],
   ['--fg', '--panel'],
   ['--fg', '--surface'],
+  // The cluster of a silence.
+  ['--fg', '--border'],
   ['--muted', '--bg'],
   ['--muted', '--panel'],
   ['--muted', '--surface'],
@@ -169,6 +171,22 @@ describe('styles.css on the page', () => {
       expect([...new Set([...widths].map((m) => m[1]))].sort(), table).toHaveLength(6);
     }
     expect(block).not.toMatch(/\.flat/);
+  });
+
+  // So do the two tables of the silences page, whatever their rows hold.
+  test('the tables of the silences page share their column widths', () => {
+    expect(shown('<table class="t silence-table"></table>').tableLayout).toBe('fixed');
+    // All but the comment, which takes what is left.
+    const widths = css.matchAll(/\.silence-table thead th:nth-child\((\d)\) \{\s*width: \d+(?:%|px);/g);
+    expect([...new Set([...widths].map((m) => m[1]))]).toEqual(['1', '2', '4', '5', '6']);
+  });
+
+  // The chosen cluster of the silences page is filled as the primary button.
+  test('the chosen cluster stands out', () => {
+    const buttons = '<div class="clusters"><button aria-pressed="true">a <span class="muted">1</span></button></div>';
+    expect(css).toMatch(/\.clusters button\[aria-pressed='true'\] \{[^}]*background: var\(--primary-bg\);/);
+    expect(shown(buttons, 'button').color).toBe('rgb(255, 255, 255)');
+    expect(shown(buttons, '.muted').color).toBe('rgb(255, 255, 255)');
   });
 
   // A zoomed page can be 900.5 px wide: a block for wider screens starts
@@ -320,16 +338,21 @@ describe('styles.css on the page', () => {
   // Up to 900 px each feed row is a card, as the dashboard's firing rows: no
   // cell out of sight to the right, no blank height under the row.
   test('a screen up to 900 px shows the rows of the tables as cards', () => {
-    for (const table of ['.firing', '.groups table']) {
+    for (const table of ['.firing', '.groups table', '.silence-table']) {
       expect(narrow(table, 900), table).toMatch(/display: block;/);
     }
+    // The name of a field stands before it, as the headers are gone.
+    expect(narrow('.silence-table tr', 900)).toMatch(/display: grid;/);
+    expect(narrow('.silence-table [data-label]::before', 900)).toMatch(/content: attr\(data-label\);/);
     expect(narrow('.groups tbody', 900)).toMatch(/display: block;/);
     expect(narrow('.groups tbody tr', 900)).toMatch(/display: flex;[\s\S]*flex-wrap: wrap;/);
     expect(narrow('.groups tbody td', 900)).toMatch(/display: block;/);
     expect(narrow('.groups .hint', 900)).toMatch(/flex-basis: 100%;[\s\S]*min-width: 0;/);
     expect(narrow('.groups table')).toBe('');
-    // The headers of the firing tables show from 901 px.
-    expect(css).toMatch(/@media not all and \(max-width: 900px\) \{\s*\.firing thead \{\s*all: revert;/);
+    // The headers of the firing tables and of the silences show from 901 px.
+    expect(css).toMatch(
+      /@media not all and \(max-width: 900px\) \{\s*\.firing thead,\s*\.silence-table thead \{\s*all: revert;/,
+    );
   });
 });
 

@@ -513,14 +513,42 @@
     }
   },
   "silences": {
-    "source": "Source",
-    "active": "Active",
+    "count_one": "{{count}} silence",
+    "count_other": "{{count}} silences",
+    "allClusters": "All clusters",
+    "source": "source",
+    "what": "What is silenced",
+    "author": "Author",
+    "end": "Ends",
     "none": "No active silences",
-    "ruleOff": "Rules switched off (longer than 30\u00a0days): {{n}}",
-    "by": "by {{who}}",
-    "pending": "pending",
-    "starts": "from {{time}}",
-    "ends": "ends {{time}} (in {{left}})"
+    "ruleOff": "Longer than 30 days: the rules are in effect switched off",
+    "conditions": "Conditions: {{n}}",
+    "ofDeployment": "The silence of the deployment:",
+    "ofPods": "The silence of its pods:",
+    "noComment": "not given",
+    "left": "{{time}} left",
+    "startsToday": "starts at {{time}}",
+    "starts": "starts {{time}}",
+    "until": "until {{time}}",
+    "deploymentUntil": "deployment until {{time}}",
+    "podsUntil": "pods until {{time}}",
+    "remove": "Remove: {{what}} ({{where}}, {{who}})",
+    "whole": {
+      "pod": "Pod",
+      "deployment": "Deployment",
+      "node": "Node",
+      "app": "App",
+      "namespace": "Namespace"
+    },
+    "andPods": "and its pods",
+    "at": {
+      "pod": "for pod {{name}}",
+      "deployment": "for deployment {{name}}",
+      "workload": "for {{kind}} {{name}}",
+      "node": "on node {{name}}",
+      "app": "for {{name}}",
+      "namespace": "in {{name}}"
+    }
   },
   "rules": {
     "stateLabel": "State",

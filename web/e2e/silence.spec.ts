@@ -5,6 +5,9 @@ import type { APIRequestContext, Page } from '@playwright/test';
 
 import { AM, API, expect, runAlert, runApps, runID, test } from './stack';
 
+// rowOf is the row of the silences page with comment.
+const rowOf = (page: Page, comment: string) => page.locator('main tbody tr').filter({ hasText: comment });
+
 test('a silence is created from the card and removed on the silences page', async ({ page, request }) => {
   const crash = await runAlert(request, 'KubePodCrashLooping', `${runApps()[0]}-1`);
   const comment = `e2e ${runID()}`;
@@ -29,8 +32,11 @@ test('a silence is created from the card and removed on the silences page', asyn
   await expect(page.locator('main').getByText(/silenced by/)).toBeVisible();
 
   await page.goto('/silences');
-  const row = page.locator('li.silence').filter({ hasText: comment });
+  const row = rowOf(page, comment);
   await row.getByRole('button', { name: 'Remove' }).click();
+  // In the middle of the window, as every dialog.
+  const box = await page.getByRole('dialog').boundingBox();
+  expect((box?.x ?? 0) + (box?.width ?? 0) / 2).toBeCloseTo((page.viewportSize()?.width ?? 0) / 2, 0);
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Remove' })).toBeFocused();
@@ -123,7 +129,7 @@ test('extend keeps the end', async ({ page, request }) => {
   expect(Date.parse(updated[0]?.endsAt ?? '') - Date.parse(created.endsAt)).toBe(3_600_000);
 
   await page.goto('/silences');
-  const row = page.locator('li.silence').filter({ hasText: comment });
+  const row = rowOf(page, comment);
   await row.getByRole('button', { name: 'Remove' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   await expect(row).toHaveCount(0);
@@ -145,16 +151,17 @@ test('one confirmation removes both silences of a deployment', async ({ page, re
   }
 
   await page.goto('/silences');
-  const rows = page.locator('li.silence').filter({ hasText: comment });
-  await expect(rows).toHaveCount(2);
-  await rows.last().getByRole('button', { name: 'Remove' }).click();
+  const row = rowOf(page, comment);
+  await expect(row).toHaveCount(1);
+  await expect(row.getByRole('rowheader')).toContainText(`Deployment shop/${name} and its pods`);
+  await row.getByRole('button', { name: 'Remove' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText(`Remove both silences of the deployment ${name}`)).toBeVisible();
   await expect(dialog.getByText(`namespace=shop, deployment=${name}`)).toBeVisible();
   await expect(dialog.getByText(`namespace=shop, pod=~${pods}`)).toBeVisible();
   await dialog.getByRole('button', { name: 'Remove' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(rows).toHaveCount(0);
+  await expect(row).toHaveCount(0);
 
   const silences = (await (await request.get(`${AM}/api/v2/silences`)).json()) as {
     comment: string;

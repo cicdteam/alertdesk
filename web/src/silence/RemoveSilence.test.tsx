@@ -48,7 +48,7 @@ const page =
 let deleted: string[];
 
 // show asks to remove the pair; each DELETE gets the next of answers.
-function show(answers: Answer[], silences = halves(pods, [own, pods])) {
+function show(answers: Answer[], silences: Silence[] = halves(pods, [own, pods])) {
   deleted = [];
   const remove = (id: string) => () => {
     deleted.push(id);

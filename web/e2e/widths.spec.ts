@@ -101,6 +101,44 @@ test('columns line up from table to table', async ({ page }) => {
   }
 });
 
+// Made-up silences: the seed has none over 30 days, so no second table.
+test('the two tables of the silences line up, their conditions open', async ({ page }) => {
+  const day = 86_400_000;
+  const item = (id: number, days: number, value: string) => ({
+    source: 'e2e',
+    cluster: 'e2e',
+    id: `00000000-0000-4000-8000-00000000000${id}`,
+    matchers: ['alertname', 'namespace', 'pod', 'job'].map((name) => ({
+      name,
+      value: `${name}-${value}`,
+      is_regex: false,
+      is_equal: true,
+    })),
+    starts_at: new Date(Date.now() - day).toISOString(),
+    ends_at: new Date(Date.now() + days * day).toISOString(),
+    created_by: 'very.long.login.of.a.person@example.com',
+    comment: value,
+    state: 'active',
+    rule_disabled: days > 30,
+  });
+  const silences = [item(1, 1, 'short'), item(2, 2, 'x'.repeat(300)), item(3, 400, 'long-'.repeat(40))];
+  await page.route(
+    (url) => url.pathname === '/api/v1/silences',
+    (route) => route.fulfill({ json: { silences, errors: [] } }),
+  );
+  for (const width of [375, 901, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/silences');
+    const conditions = page.locator('main summary');
+    await expect(conditions).toHaveCount(3);
+    for (const c of await conditions.all()) await c.click();
+    const tables = page.locator('main table');
+    if (width > 900) await lineUp(tables, 2, `silences at ${width}`);
+    else expect(await overflowing(tables.locator('tbody :is(th, td)')), `silences at ${width}`).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `at ${width}`).toBeLessThanOrEqual(width);
+  }
+});
+
 // The lists of the card, its history and what else started nearby, opened:
 // the last of the three E2EResolved has the other two as its history, and
 // the rest of the seed started around it.

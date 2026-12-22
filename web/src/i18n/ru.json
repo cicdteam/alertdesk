@@ -557,14 +557,44 @@
     }
   },
   "silences": {
-    "source": "Источник",
-    "active": "Активные",
+    "count_one": "{{count}} заглушение",
+    "count_few": "{{count}} заглушения",
+    "count_many": "{{count}} заглушений",
+    "count_other": "{{count}} заглушения",
+    "allClusters": "Все кластеры",
+    "source": "источник",
+    "what": "Что заглушено",
+    "author": "Автор",
+    "end": "Закончится",
     "none": "Активных заглушений нет",
-    "ruleOff": "Правила выключены (дольше 30\u00a0дней): {{n}}",
-    "by": "автор {{who}}",
-    "pending": "ещё не начался",
-    "starts": "с {{time}}",
-    "ends": "до {{time}} (осталось {{left}})"
+    "ruleOff": "Дольше 30 дней: правила по сути выключены",
+    "conditions": "Условия: {{n}}",
+    "ofDeployment": "Заглушение деплоймента:",
+    "ofPods": "Заглушение его подов:",
+    "noComment": "не указан",
+    "left": "ещё {{time}}",
+    "startsToday": "начнётся в {{time}}",
+    "starts": "начнётся {{time}}",
+    "until": "до {{time}}",
+    "deploymentUntil": "деплоймент до {{time}}",
+    "podsUntil": "поды до {{time}}",
+    "remove": "Снять: {{what}} ({{where}}, {{who}})",
+    "whole": {
+      "pod": "Под",
+      "deployment": "Деплоймент",
+      "node": "Нода",
+      "app": "Приложение",
+      "namespace": "Namespace"
+    },
+    "andPods": "и его поды",
+    "at": {
+      "pod": "у пода {{name}}",
+      "deployment": "у деплоймента {{name}}",
+      "workload": "у {{kind}} {{name}}",
+      "node": "на ноде {{name}}",
+      "app": "у {{name}}",
+      "namespace": "в {{name}}"
+    }
   },
   "rules": {
     "stateLabel": "Состояние",

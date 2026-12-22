@@ -17,9 +17,11 @@ export type Me = {
 
 // GET /api/v1/settings; unstored_alertnames are the alertnames ingest drops
 // (ignored ones and the heartbeat), reporter_containers ("container" or
-// "namespace/container") the exporters, whose alerts are not about their pod.
+// "namespace/container") the exporters, whose alerts are not about their pod,
+// app_labels the labels that name an app, the first that is set.
 export type Settings = {
   severity_order: string[];
+  app_labels?: string[];
   unstored_alertnames?: string[];
   reporter_containers?: string[];
 };
@@ -100,6 +102,7 @@ export type NoisyRow = {
 // GET /api/v1/sources (an array of these)
 export type SourceStatus = {
   source: string;
+  clusters?: string[]; // of its alerts
   last_webhook_at?: string;
   last_poll_ok_at?: string;
   last_poll_error_at?: string;
@@ -557,6 +560,7 @@ export type Matcher = {
 // switch the rule off.
 export type Silence = {
   source: string;
+  cluster?: string; // absent: it is not limited to one of the clusters of source
   id: string;
   matchers: Matcher[];
   starts_at: string;
