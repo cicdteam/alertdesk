@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -96,7 +97,16 @@ func (a *silenceAPI) presets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unknown source")
 		return
 	}
-	ps := silence.Presets(al.Labels, src, a.cfg.AppLabels)
+	var hint struct {
+		Deployment string `json:"deployment"`
+	}
+	if al.Hint != nil {
+		if err := json.Unmarshal(al.Hint, &hint); err != nil {
+			internalError(w, r, fmt.Errorf("reading the summary of alert %d: %w", id, err))
+			return
+		}
+	}
+	ps := silence.Presets(al.Labels, src, a.cfg.AppLabels, hint.Deployment)
 	if ps == nil {
 		ps = []silence.Preset{}
 	}

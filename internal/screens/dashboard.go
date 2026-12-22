@@ -78,13 +78,14 @@ type BrokenRuleSource struct {
 
 // ClusterRow is the honest state of one cluster.
 type ClusterRow struct {
-	Name     string         `json:"name"`
-	State    string         `json:"state"` // ok | firing | no_data | no_heartbeat
-	Since    time.Time      `json:"since,omitzero"`
-	Reason   string         `json:"reason,omitempty"`
-	Counts   map[string]int `json:"counts"` // bucket -> firing, never null
-	Silenced int            `json:"silenced"`
-	Burst    *Burst         `json:"burst,omitempty"`
+	Name      string         `json:"name"`
+	State     string         `json:"state"` // ok | firing | no_data | no_heartbeat
+	Since     time.Time      `json:"since,omitzero"`
+	Reason    string         `json:"reason,omitempty"`
+	Counts    map[string]int `json:"counts"` // bucket -> firing, never null
+	Silenced  int            `json:"silenced"`
+	Inhibited int            `json:"inhibited"`
+	Burst     *Burst         `json:"burst,omitempty"`
 }
 
 // Burst is the latest run of alerts that started close together.
@@ -134,12 +135,14 @@ func Build(in Input) Dashboard {
 	}
 
 	counts := map[string]map[string]int{} // cluster -> bucket -> firing
-	silenced := map[string]int{}
+	silenced, inhibited := map[string]int{}, map[string]int{}
 	for _, c := range in.Counts {
 		switch {
 		case c.Silenced:
 			silenced[c.Cluster] += c.N
-		case !c.Inhibited:
+		case c.Inhibited:
+			inhibited[c.Cluster] += c.N
+		default:
 			if counts[c.Cluster] == nil {
 				counts[c.Cluster] = map[string]int{}
 			}
@@ -163,7 +166,7 @@ func Build(in Input) Dashboard {
 		statuses[st.Source] = st
 	}
 	for _, name := range clusterNames(cfg) {
-		c := ClusterRow{Name: name, Counts: counts[name], Silenced: silenced[name]}
+		c := ClusterRow{Name: name, Counts: counts[name], Silenced: silenced[name], Inhibited: inhibited[name]}
 		if !in.Truncated {
 			c.Burst = burst(fresh[name])
 		}

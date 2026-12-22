@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"net/url"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -145,5 +146,46 @@ func TestNow(t *testing.T) {
 	}
 	if d := time.Since(got).Abs(); d > 5*time.Second {
 		t.Errorf("Now() = %v, differs from local time by %v", got, d)
+	}
+}
+
+// Snapshots taken before 0011 get their deployment from their document.
+func TestMigrateNamesDeployments(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	conn, err := pgx.ConnectConfig(ctx, s.ConnConfig())
+	if err != nil {
+		t.Fatalf("ConnectConfig() = %v", err)
+	}
+	defer conn.Close(ctx)
+	owner := func(kind, name string) string {
+		return `{"owner": {"data": {"workload": {"kind": "` + kind + `", "name": "` + name + `"}}}}`
+	}
+	tests := []struct{ key, data, summary, want string }{
+		{"deployment", owner("Deployment", "api"), `{"pods": 1}`, `{"pods": 1, "deployment": "api"}`},
+		{"other kind", owner("StatefulSet", "db"), `{"pods": 1}`, `{"pods": 1}`},
+		{"no owner", `{}`, `{"pods": 1}`, `{"pods": 1}`},
+	}
+	for _, tt := range tests {
+		if _, err := conn.Exec(ctx, `INSERT INTO snapshots (cluster, target_key, status, data, summary)
+			VALUES ('c', $1, 'ok', $2::text::jsonb, $3::text::jsonb)`, tt.key, tt.data, tt.summary); err != nil {
+			t.Fatalf("inserting %s: %v", tt.key, err)
+		}
+	}
+	q, err := os.ReadFile("migrations/0011_summary_deployment.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, string(q)); err != nil {
+		t.Fatalf("0011 = %v", err)
+	}
+	for _, tt := range tests {
+		var ok bool
+		if err := conn.QueryRow(ctx, `SELECT summary = $2::text::jsonb FROM snapshots WHERE target_key = $1`, tt.key, tt.want).Scan(&ok); err != nil {
+			t.Fatalf("reading %s: %v", tt.key, err)
+		}
+		if !ok {
+			t.Errorf("%s: summary differs from %s", tt.key, tt.want)
+		}
 	}
 }

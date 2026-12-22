@@ -159,12 +159,20 @@ function ClusterTile({
           {sinceAt(c.since) + (c.reason ? `: ${c.reason}` : '')}
         </div>
       )}
-      {!noData && c.silenced > 0 && (
+      {!noData && (c.silenced > 0 || c.inhibited > 0) && (
         <div>
           {/* The feed shows them among the others, so no data-count. */}
-          <Link className="muted" to={feedUrl({ cluster: c.name, status: 'firing', silenced: true })}>
-            {t('dashboard.silenced', { count: c.silenced })}
-          </Link>
+          {c.silenced > 0 && (
+            <Link className="muted" to={feedUrl({ cluster: c.name, status: 'firing', silenced: true })}>
+              {t('dashboard.silenced', { count: c.silenced })}
+            </Link>
+          )}
+          {c.silenced > 0 && c.inhibited > 0 && ', '}
+          {c.inhibited > 0 && (
+            <Link className="muted" to={feedUrl({ cluster: c.name, status: 'firing', inhibited: true })}>
+              {t('dashboard.inhibited', { count: c.inhibited })}
+            </Link>
+          )}
         </div>
       )}
       {c.burst && (
@@ -198,9 +206,10 @@ const foldedRows = 5;
 // first shownRows, the rest behind a button. With folds, a table of more than
 // foldedRows starts closed, its title telling its rows by severity. A row
 // links its object (app or node) and each of its alertnames to their alerts
-// in the feed, and offers Silence by the preset of its object when it holds
-// one alertname (with more the preset would silence only one of them) to a
-// user with the right. The dialog stays open when its row goes away;
+// in the feed, and offers Silence to a user with the right: of the whole
+// deployment when the snapshot found one, else by the preset of its object
+// when it holds one alertname (with more the preset would silence only one
+// of them). The dialog stays open when its row goes away;
 // onSilenced is called once it created a silence.
 export function FiringTable({
   title,
@@ -219,7 +228,7 @@ export function FiringTable({
 }) {
   const { t } = useTranslation();
   const { can_silence } = useSession().me;
-  const [silencing, setSilencing] = useState<{ id: number; preset: 'app' | 'node' }>();
+  const [silencing, setSilencing] = useState<{ id: number; preset: 'app' | 'deployment' | 'node' }>();
   const [all, setAll] = useState(false);
   const at = new Date(now);
   const more = rows.length - shownRows;
@@ -265,8 +274,12 @@ export function FiringTable({
                 ? { node: r.node }
                 : {};
             // The app preset matches the namespace too: an app without one has none.
-            const preset = r.app ? (r.namespace ? 'app' : undefined) : r.node ? 'node' : undefined;
+            const deployment = r.namespace && r.hint?.deployment;
+            const preset = r.app ? (r.namespace ? ('app' as const) : undefined) : r.node ? ('node' as const) : undefined;
             const [only] = r.alertnames.length === 1 ? r.alertnames : [];
+            const silence = deployment
+              ? { preset: 'deployment' as const, label: t('dashboard.silenceDeployment', { name: deployment }) }
+              : only && preset && { preset, label: t('dashboard.silenceRow', { alertname: only.name, object }) };
             return (
               <tr key={r.alert_id} role="row">
                 <th scope="row" role="rowheader">
@@ -298,13 +311,13 @@ export function FiringTable({
                   {hintParts(r.hint, r.since, t).join(' | ')}
                 </td>
                 <td className="act" role="cell">
-                  {can_silence && only && preset && (
+                  {can_silence && silence && (
                     <button
                       type="button"
                       className="icon"
-                      aria-label={t('dashboard.silenceRow', { alertname: only.name, object })}
-                      title={t('dashboard.silenceRow', { alertname: only.name, object })}
-                      onClick={() => setSilencing({ id: r.alert_id, preset })}
+                      aria-label={silence.label}
+                      title={silence.label}
+                      onClick={() => setSilencing({ id: r.alert_id, preset: silence.preset })}
                     >
                       {/* A crossed-out bell. */}
                       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">

@@ -28,9 +28,19 @@ var matcherName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 // Preset is a suggested matcher set built from an alert's labels.
 type Preset struct {
-	Kind     string    `json:"kind"` // "alert" | "app" | "node"
+	Kind     string    `json:"kind"` // "alert" | "app" | "deployment" | "node"
 	Matchers []Matcher `json:"matchers"`
+	// PodMatchers, of "deployment" only, are a second silence for the alerts
+	// of its pods: they name the pod and not the deployment, and matchers of
+	// one silence all have to match.
+	PodMatchers []Matcher `json:"pod_matchers,omitempty"`
 }
+
+// podSuffix matches what Kubernetes appends to a deployment's name for its
+// pods: "-<hash>-<5>", of a long name cut to "-<part of the hash><5>". Its
+// names have no vowels and no 0, 1 or 3, so "-worker-..." does not match.
+// ponytail: a name over 57 characters is cut itself and its pods do not match.
+const podSuffix = `-[bcdfghjklmnpqrstvwxz2456789]{5,15}(-[bcdfghjklmnpqrstvwxz2456789]{5})?`
 
 // Validate checks the matchers of a silence request.
 func Validate(ms []Matcher) error {
@@ -74,8 +84,9 @@ func ValidateRequest(ms []Matcher, comment string, d, maxDuration time.Duration)
 	return nil
 }
 
-// Presets returns the matcher sets offered for an alert with the given labels.
-func Presets(labels map[string]string, src config.Source, appLabels []string) []Preset {
+// Presets returns the matcher sets offered for an alert with the given labels
+// whose snapshot found deployment, "" for none.
+func Presets(labels map[string]string, src config.Source, appLabels []string, deployment string) []Preset {
 	var out []Preset
 
 	// A subset of the labels still matches the alert, a little more broadly.
@@ -122,6 +133,14 @@ func Presets(labels map[string]string, src config.Source, appLabels []string) []
 	}
 	// An empty appLabel makes build skip the preset.
 	build("app", []string{"alertname"}, []string{"namespace", appLabel})
+	if deployment != "" && labels["namespace"] != "" {
+		scope := equalities(labels, append(slices.Clone(cluster), "namespace"))
+		out = append(out, Preset{
+			Kind:        "deployment",
+			Matchers:    append(slices.Clone(scope), Matcher{Name: "deployment", Value: deployment, IsEqual: true}),
+			PodMatchers: append(scope, Matcher{Name: "pod", Value: regexp.QuoteMeta(deployment) + podSuffix, IsRegex: true, IsEqual: true}),
+		})
+	}
 	build("node", []string{"alertname"}, []string{"node"})
 	return out
 }

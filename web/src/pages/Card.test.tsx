@@ -71,7 +71,7 @@ const noEarlier = {
 
 const dashboard = (state: 'firing' | 'no_data'): Dashboard => ({
   now,
-  clusters: [{ name: 'prod-1', state, counts: {}, silenced: 0 }],
+  clusters: [{ name: 'prod-1', state, counts: {}, silenced: 0, inhibited: 0 }],
   apps: [],
   infra: [],
   chronic: [],

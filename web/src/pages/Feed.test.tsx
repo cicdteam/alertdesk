@@ -15,8 +15,8 @@ const now = '2026-12-18T15:00:00Z';
 const dashboard: Dashboard = {
   now,
   clusters: [
-    { name: 'prod-1', state: 'firing', counts: { warning: 1 }, silenced: 0 },
-    { name: 'prod-2', state: 'no_data', since: '2026-12-18T02:14:00Z', reason: 'x509', counts: {}, silenced: 0 },
+    { name: 'prod-1', state: 'firing', counts: { warning: 1 }, silenced: 0, inhibited: 0 },
+    { name: 'prod-2', state: 'no_data', since: '2026-12-18T02:14:00Z', reason: 'x509', counts: {}, silenced: 0, inhibited: 0 },
   ],
   apps: [],
   infra: [],

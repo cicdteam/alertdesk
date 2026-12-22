@@ -72,7 +72,7 @@ async function show(
     preview?: Answer;
     creates?: Answer[];
     extend?: Silence;
-    preset?: 'alert' | 'app' | 'node';
+    preset?: 'alert' | 'app' | 'deployment' | 'node';
   } = {},
 ) {
   sent = { preview: [], create: [] };
@@ -607,4 +607,85 @@ test.each<[string, Matcher[], boolean]>([
   ['only an empty value', [m('pod', '')], false],
 ])('validMatchers: %s', (_, ms, want) => {
   expect(validMatchers(ms)).toBe(want);
+});
+
+const deployMatchers = [m('cluster', 'prod-1'), m('namespace', 'shop'), m('deployment', 'checkout')];
+const podMatchers = [
+  m('cluster', 'prod-1'),
+  m('namespace', 'shop'),
+  { ...m('pod', 'checkout-[a-z0-9]+'), is_regex: true },
+];
+const ofDeployment = {
+  preset: 'deployment' as const,
+  presets: presets({
+    presets: [
+      { kind: 'alert', matchers: alertMatchers },
+      { kind: 'deployment', matchers: deployMatchers, pod_matchers: podMatchers },
+    ],
+  }),
+  // One alert of the deployment, two of its pods.
+  preview: (body: unknown) =>
+    json(
+      200,
+      preview({
+        matched: (body as { matchers: Matcher[] }).matchers[2]?.name === 'pod' ? 2 : 1,
+        confirm_reasons: ['no_alertname'],
+      }),
+    ),
+};
+const matchersOf = (bodies: unknown[]) => bodies.map((b) => (b as { matchers: Matcher[] }).matchers);
+const agree = () => fireEvent.click(screen.getByRole('checkbox', { name: /^I understand/ }));
+
+test('Silence of a deployment creates one for it and one for its pods, previewed together', async () => {
+  const { onClose, onDone } = await show(ofDeployment);
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: 'the whole deployment checkout with its pods' }).checked).toBe(
+    true,
+  );
+  expect(matchersOf(sent.preview)).toEqual([deployMatchers, podMatchers]);
+  expect(screen.getByText('Matches 3 active alerts')).toBeTruthy();
+  expect(screen.queryByText('Edit matchers')).toBe(null);
+  comment('known');
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(matchersOf(sent.create)).toEqual([deployMatchers, podMatchers]);
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onDone).toHaveBeenCalledTimes(1);
+});
+
+test('Silence of a deployment whose pods fail says so and sends only the rest again', async () => {
+  const { onClose, onDone } = await show({
+    ...ofDeployment,
+    creates: [
+      () => json(201, { id: 'a' }),
+      () => json(502, { error: 'alertmanager', detail: 'x' }),
+      () => json(201, { id: 'b' }),
+    ],
+  });
+  comment('known');
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(onClose).not.toHaveBeenCalled();
+  expect(screen.getByText('The deployment is silenced, its pods are not yet.')).toBeTruthy();
+  expect(screen.queryAllByRole('radio')).toEqual([]);
+  fireEvent.click(submit());
+  await tick(0);
+  expect(matchersOf(sent.create)).toEqual([deployMatchers, podMatchers, podMatchers]);
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onDone).toHaveBeenCalledTimes(1);
+});
+
+test('Silence of a deployment left half done still tells the caller', async () => {
+  const { onClose, onDone } = await show({
+    ...ofDeployment,
+    creates: [() => json(201, { id: 'a' }), () => json(502, { error: 'alertmanager' })],
+  });
+  comment('known');
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onDone).toHaveBeenCalledTimes(1);
 });
