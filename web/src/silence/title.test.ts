@@ -59,7 +59,7 @@ test.each([
   ['Alert of a workload', ms('alertname=Down', 'namespace=shop', 'statefulset=db'), 'Down у StatefulSet shop/db'],
   ['Alert of a node', ms('alertname=KubeNodeNotReady', 'node=worker-7'), 'KubeNodeNotReady на ноде worker-7'],
   ['Alert in a namespace', ms('alertname=CdnMetricMissing', 'namespace=cdn', 'severity=warning'), 'CdnMetricMissing в cdn'],
-  ['Alert everywhere', ms('alertname=InternetUnreachable', 'job=node-problem-detector'), 'InternetUnreachable'],
+  ['Alert everywhere', ms('alertname=TargetDown', 'job=node-exporter'), 'TargetDown'],
   ['22 labels', all, 'KubePodCrashLooping у пода shop/checkout-7d9f8b6c5-abcde'],
   // Without the alert the object is all that is silenced.
   ['Namespace', ms('namespace=shop'), 'Namespace shop'],
@@ -77,7 +77,7 @@ test.each([
   ['Pods of a deployment alone', ms('namespace=shop', pod), `Namespace shop, ${pod}`],
   ['Regex on alertname', ms('alertname=~Kube.*', 'namespace=shop'), 'Namespace shop, alertname=~Kube.*'],
   ['Negated alertname', ms('alertname!=Watchdog', 'node=worker-7'), 'Нода worker-7, alertname!=Watchdog'],
-  ['Regex alone', ms('alertname=~Kube.*'), 'alertname=~Kube.*'],
+  ['Regex and no name', ms('cluster=prod-1', 'alertname=~Kube.*'), 'cluster=prod-1, alertname=~Kube.*'],
   ['Negated namespace', ms('alertname=OOM', 'namespace!=kube-system'), 'OOM, namespace!=kube-system'],
   ['Regex on the app', ms('alertname=OOM', 'namespace=shop', 'app!~api|web'), 'OOM в shop, app!~api|web'],
   ['Regex on an exported label', ms('alertname=A', 'exported_pod=~api-.*'), 'A, exported_pod=~api-.*'],

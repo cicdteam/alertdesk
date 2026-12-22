@@ -47,5 +47,5 @@ export function silenceTitle([matchers = [], pods]: Matcher[][], settings: Setti
     const whole = t(`silences.whole.${kind}`, { defaultValue: kindName });
     return { before: `${whole} `, name: object, after: (pods ? ` ${t('silences.andPods')}` : '') + rest };
   }
-  return { before: '', name: raw || matchers.map(matcherText).join(', '), after: '' };
+  return { before: '', name: matchers.map(matcherText).join(', '), after: '' };
 }
