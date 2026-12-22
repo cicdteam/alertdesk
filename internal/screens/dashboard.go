@@ -60,7 +60,7 @@ type Input struct {
 type Dashboard struct {
 	Now         time.Time        `json:"now"`
 	Clusters    []ClusterRow     `json:"clusters"`     // config order
-	Apps        []Row            `json:"apps"`         // fresh firing with app, worst severity then oldest
+	Apps        []Row            `json:"apps"`         // fresh firing with app, worst severity then newest
 	Infra       []Row            `json:"infra"`        // fresh firing without app
 	Chronic     []Row            `json:"chronic"`      // firing longer than 24 h, any kind
 	Resolved12h map[string]int   `json:"resolved_12h"` // bucket -> count
