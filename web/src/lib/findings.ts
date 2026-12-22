@@ -126,7 +126,7 @@ export function findings(a: Alert, ctx: Context | undefined, t: TFunction, snap:
     add(
       'deploy',
       d
-        ? t(d.before ? 'findings.before' : 'findings.after', { min: d.min }) + (d.change ? ` (${d.change})` : '')
+        ? t(d.before ? 'findings.before' : 'findings.after', { time: d.time }) + (d.change ? ` (${d.change})` : '')
         : // A job rolls nothing out, and the rollouts of a workload may be unread.
           h.rollout_at
           ? t('findings.noDeploy')

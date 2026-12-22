@@ -29,10 +29,11 @@ beforeEach(async () => {
 });
 
 test('hintParts tells restarts and a deploy', () => {
-  expect(parts(crash)).toEqual(['OOMKilled x4, exit 137, limit 512Mi', 'deploy 7\u00a0min before (1.42 -> 1.43)']);
+  expect(parts(crash)).toEqual(['OOMKilled x4, exit 137, limit 512Mi', 'deploy 7m before (1.42 -> 1.43)']);
 });
 
-test('hintParts in Russian', () => {
+test('hintParts in Russian', async () => {
+  await initI18n('ru');
   expect(parts(crash, 'ru')).toEqual([
     'OOMKilled x4, код выхода 137, лимит 512Mi',
     'деплой за 7\u00a0мин до начала (1.42 -> 1.43)',
@@ -57,7 +58,7 @@ test('hintParts tells a wait instead of no restarts', () => {
 test('hintParts lists several reasons by count, then name', () => {
   expect(parts({ pods: 1, restarts: 3, reasons: { Error: 1, OOMKilled: 2 }, rollout_at: at(-30) })).toEqual([
     'restarts 3: OOMKilled, Error',
-    'deploy 30\u00a0min before',
+    'deploy 30m before',
   ]);
   expect(parts({ restarts: 2, reasons: { Error: 1, Completed: 1 } })).toEqual(['restarts 2: Completed, Error']);
   expect(parts({ restarts: 2 })).toEqual(['restarts 2']);
@@ -77,10 +78,13 @@ test('hintParts with no target says only that', () => {
 
 test('hintParts counts a deploy within 1 h before or any time after', () => {
   expect(parts({ pods: 1, rollout_at: at(-120) })).toEqual(['no restarts']);
-  expect(parts({ pods: 1, rollout_at: at(-60) })).toEqual(['no restarts', 'deploy 60\u00a0min before']);
-  expect(parts({ pods: 1, rollout_at: at(3) })).toEqual(['no restarts', 'deploy 3\u00a0min after']);
+  expect(parts({ pods: 1, rollout_at: at(-60) })).toEqual(['no restarts', 'deploy 1h before']);
+  expect(parts({ pods: 1, rollout_at: at(3) })).toEqual(['no restarts', 'deploy 3m after']);
+  // An alert may burn for months: not "deploy 10392 min after".
+  expect(parts({ pods: 1, rollout_at: at(10_392) })).toEqual(['no restarts', 'deploy 7d 5h after']);
+  expect(parts({ pods: 1, rollout_at: at(0) })).toEqual(['no restarts', 'deploy 1m before']);
   expect(parts({ rollout_at: at(3), images: ['app', 'registry.example.com:5000/app:1.43'] })).toEqual([
-    'deploy 3\u00a0min after (app -> 1.43)',
+    'deploy 3m after (app -> 1.43)',
   ]);
 });
 
