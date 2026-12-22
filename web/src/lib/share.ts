@@ -3,7 +3,7 @@
 
 import type { TFunction } from 'i18next';
 import type { Alert } from '../api/types';
-import { appName } from './feed';
+import { appName, endKnown } from './feed';
 import { feedUrl, ranges, type FeedFilters } from './feedUrl';
 import { formatDuration, formatTime, since } from './format';
 
@@ -11,6 +11,17 @@ import { formatDuration, formatTime, since } from './format';
 // its node, else its namespace, joined by sep.
 export function where(a: Alert, sep: string): string {
   return [a.cluster, appName(a.app, a.labels.namespace) || a.node || a.labels.namespace].filter(Boolean).join(sep);
+}
+
+// endText words the end of the resolved alert a: how long it lasted and until
+// when, or when it was last seen for one whose end is not known.
+export function endText(a: Alert, t: TFunction, now = new Date()): string {
+  const end = a.ends_at ?? a.last_seen_at;
+  if (!endKnown(a)) {
+    return t('feed.lastSeen', { time: formatTime(end, now) });
+  }
+  const duration = formatDuration(Date.parse(end) - Date.parse(a.starts_at));
+  return t('feed.lasted', { duration, time: formatTime(end, now) });
 }
 
 // shareAlertText is the line to paste into a chat about a: what fires where,

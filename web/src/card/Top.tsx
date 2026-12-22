@@ -8,10 +8,10 @@ import type { Alert, ClusterRow, Silence } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { CopyLink, ShareButton } from '../components/ShareButton';
 import { LabelPair, Linkified } from '../components/Text';
-import { appName, subject } from '../lib/feed';
+import { appName, flapping, subject } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
-import { formatDuration, formatTime } from '../lib/format';
-import { shareAlertText } from '../lib/share';
+import { formatTime, since } from '../lib/format';
+import { endText, shareAlertText } from '../lib/share';
 import { useSession } from '../session';
 import { RemoveSilence } from '../silence/RemoveSilence';
 import { SilenceDialog } from '../silence/SilenceDialog';
@@ -27,17 +27,15 @@ export type TopProps = {
 
 type Dialog = { kind: 'new' } | { kind: 'extend' | 'remove'; s: Silence };
 
-// The labels of kube-state-metrics that name a workload, in the order the
-// subtitle takes the first; card.meta words each by its kind.
 // Top is the head of the card: the path to it in the feed, its status, how
-// long it fires, its summary, where it fires with each part named, its
+// long it fires or fired and whether it flaps, its summary, where it fires with each part named, its
 // silences and what to do with it: silence actions only with the right.
 export function Top({ alert: a, now, clusterState, order, silences, onSilencesChanged }: TopProps) {
   const { t } = useTranslation();
-  const { can_silence } = useSession().me;
+  const { me, settings } = useSession();
+  const { can_silence } = me;
   const [dialog, setDialog] = useState<Dialog>();
   const close = () => setDialog(undefined);
-  const lasted = (a.ends_at ? Date.parse(a.ends_at) : now.getTime()) - Date.parse(a.starts_at);
   const ns = a.labels.namespace;
   const app = appName(a.app, ns);
   const owner = a.labels.team || a.labels.owner;
@@ -50,7 +48,7 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
   }
   // Without a summary the alertname is the title already.
   const meta = a.annotations.summary ? [[['alert', a.alertname]], where] : [where];
-  const about = subject(a);
+  const about = subject(a, settings.reporter_containers);
   if (about) {
     meta.push([about]);
   }
@@ -82,9 +80,10 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
         <StatusBadge alert={a} clusterState={clusterState} />
         <SeverityBadge severity={a.severity} order={order} />
         <span className="mono">
-          {a.status === 'firing' ? formatDuration(lasted) : t('feed.lasted', { duration: formatDuration(lasted) })}
+          {a.status === 'firing' ? since(a.starts_at, now) : endText(a, t, now)}
         </span>
         <span className="mono muted">{t('card.started', { time: formatTime(a.starts_at, now) })}</span>
+        {flapping(a) > 0 && <span className="badge notice">{t('feed.flap', { n: flapping(a) })}</span>}
       </div>
       <h1>{a.annotations.summary || a.alertname}</h1>
       <p className="meta">

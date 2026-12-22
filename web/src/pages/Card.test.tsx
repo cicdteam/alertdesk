@@ -4,7 +4,17 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, test, vi } from 'vitest';
-import type { Alert, Brief, Context, Dashboard, LogView, Part, PodsView, Silence } from '../api/types';
+import type {
+  Alert,
+  Brief,
+  Context,
+  Dashboard,
+  LogView,
+  Part,
+  PodsView,
+  Silence,
+  SnapshotResponse,
+} from '../api/types';
 import { App } from '../App';
 import { initI18n } from '../i18n';
 import { makeAlert } from '../test/alert';
@@ -23,7 +33,8 @@ const alert = (p: Partial<Alert> = {}) =>
     starts_at: '2026-12-18T14:48:00Z',
     labels: { alertname: 'KubePodCrashLooping', namespace: 'shop', pod: 'checkout-1', team: 'team-checkout' },
     annotations: { summary: 'Pod is crash looping' },
-    hint: { pods: 2, restarts: 4, reasons: { OOMKilled: 4 } },
+    hint: { pods: 2, restarts: 4, reasons: { OOMKilled: 4 }, rollout_at: '2026-12-11T10:00:00Z' },
+    snapshot_id: 3,
     ...p,
   });
 
@@ -52,8 +63,8 @@ const context = (p: Partial<Context> = {}): Context => ({
   other_clusters: [{ cluster: 'prod-2', count: 5 }],
   earlier: {
     count: 3,
+    resolved: 3,
     median_seconds: 360,
-    self_resolved: 2,
     started_to: '2026-12-18T14:47:59.999999Z',
     last: [brief(5, '09:00', 'KubePodCrashLooping', { status: 'resolved', ends_at: '2026-12-18T09:06:00Z' })],
   },
@@ -63,8 +74,8 @@ const context = (p: Partial<Context> = {}): Context => ({
 
 const noEarlier = {
   count: 0,
+  resolved: 0,
   median_seconds: 0,
-  self_resolved: 0,
   started_to: '2026-12-18T14:47:59.999999Z',
   last: [],
 };
@@ -306,13 +317,13 @@ test('Card tells the value of an alert without a target', async () => {
         },
       }),
   });
-  expect(facts(container)[0]).toEqual(['Value', 'now 0 < 1, falling']);
+  expect(facts(container)[0]).toEqual(['Value', '0 < 1 at 14:59, falling']);
 });
 
 // snapshot is a snapshot answer of status with logs and pods as its parts,
 // taken by pod.
 const snapshot =
-  (status: 'ok' | 'failed', logs: Part<LogView[]>, pod = 'checkout-1', pods: Part<PodsView> = { status: 'skipped' }) =>
+  (status: 'ok' | 'failed' | 'no_target', logs: Part<LogView[]>, pod = 'checkout-1', pods: Part<PodsView> = { status: 'skipped' }) =>
   () =>
     json(200, {
       status,
@@ -420,6 +431,122 @@ test("Card counts the crashes of the alert's pod from its snapshot", async () =>
     ['Crashes', 'OOMKilled x3, exit 137'],
     ['Limit', '32Mi'],
   ]);
+});
+
+// The restarts went on since the snapshot: its findings say of when they are.
+test('Card tells of when the findings of the snapshot are', async () => {
+  const container = await open('/a/7', { snapshot: snapshot('ok', { status: 'skipped' }) });
+  expect(container.querySelector('.findings h2 + p')?.textContent).toBe(
+    'from the snapshot taken at 14:49 (11m ago)',
+  );
+});
+
+// It is fetched once: how long ago would freeze on an open page.
+test('Card dates the findings of a resolved alert without how long ago', async () => {
+  const container = await open('/a/7', {
+    alert: () => json(200, alert({ status: 'resolved', ends_at: '2026-12-18T14:54:00Z', resolved_by: 'am' })),
+    snapshot: snapshot('ok', { status: 'skipped' }),
+  });
+  expect(container.querySelector('.findings h2 + p')?.textContent).toBe('from the snapshot taken at 14:49');
+});
+
+// The restarts come with the alert, their date with the snapshot. A resolved
+// alert is fetched once: taken again, its snapshot would date the old ones.
+test('Card asks for the alert again once its snapshot was taken again', async () => {
+  let again = false;
+  const container = await open('/a/7', {
+    alert: () =>
+      json(
+        200,
+        alert({
+          status: 'resolved',
+          ends_at: '2026-12-18T14:54:00Z',
+          resolved_by: 'am',
+          snapshot_id: again ? 4 : 3,
+          hint: { pods: 1, restarts: again ? 9 : 4 },
+        }),
+      ),
+    snapshot: async () => {
+      const s = (await snapshot(again ? 'ok' : 'failed', { status: 'skipped' })().json()) as SnapshotResponse;
+      return json(200, again && s.snapshot ? { ...s, snapshot: { ...s.snapshot, id: 4, taken_at: '2026-12-18T14:59:00Z' } } : s);
+    },
+    routes: {
+      'POST /api/v1/alerts/7/snapshot': () => {
+        again = true;
+        return json(202, { status: 'pending', queue_position: 0 });
+      },
+    },
+  });
+  const of = () => [facts(container)[0]?.[1], container.querySelector('.findings h2 + p')?.textContent];
+  expect(of()).toEqual(['restarts 4', 'from the snapshot taken at 14:49']);
+  expect(calls.alert).toBe(1);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry snapshot' }));
+  await tick(0);
+  await tick(0);
+  expect(of()).toEqual(['restarts 9', 'from the snapshot taken at 14:59']);
+  expect(calls.alert).toBe(2);
+});
+
+test('Card dates no findings that are not of the snapshot', async () => {
+  const container = await open('/a/7', {
+    alert: () => json(200, alert({ hint: { no_target: 'not found' } })),
+    snapshot: snapshot('no_target', { status: 'skipped' }),
+  });
+  expect(facts(container).map(([label]) => label)).toEqual(['Earlier', 'Silenced']);
+  expect(container.querySelector('.findings')?.textContent).not.toContain('snapshot');
+});
+
+// Its source left the config: ends_at is when it was last seen.
+test('Card does not say how long an alert lasted whose end is not known', async () => {
+  const container = await open('/a/7', {
+    alert: () =>
+      json(200, alert({ status: 'resolved', ends_at: '2026-12-18T14:54:00Z', resolved_by: 'source_removed' })),
+  });
+  expect(screen.getByText('last seen 14:54')).toBeTruthy();
+  expect(facts(container).map(([label]) => label)).not.toContain('Fired');
+  expect(container.textContent).not.toContain('lasted');
+});
+
+test('Card marks a flapping alert', async () => {
+  const container = await open('/a/7', { alert: () => json(200, alert({ starts_24h: 4 })) });
+  expect(container.querySelector('.top .badge.notice')?.textContent).toBe('flapping: 4 in 24\u00a0h');
+  cleanup();
+  await open('/a/7', { alert: () => json(200, alert({ starts_24h: 2 })) });
+  expect(document.querySelector('.top .badge.notice')).toBe(null);
+});
+
+// The container label of a reporter's alert is of the reporter (its settings
+// list it), and so is the pod.
+test('Card takes the exporter of a metric for no pod of the alert', async () => {
+  const labels = {
+    alertname: 'KubeDeploymentReplicasMismatch',
+    namespace: 'shop',
+    container: 'kube-state-metrics',
+    pod: 'kube-state-metrics-0',
+    deployment: 'checkout',
+  };
+  const container = await open('/a/7', {
+    alert: () => json(200, alert({ labels })),
+    snapshot: snapshot('ok', { status: 'ok', data: [{ pod: 'checkout-1', container: 'app', text: 'boot' }] }),
+    routes: {
+      'GET /api/v1/settings': () =>
+        json(200, { severity_order: ['critical', 'warning', 'info'], reporter_containers: ['kube-state-metrics'] }),
+    },
+  });
+  expect(container.querySelector('.meta')?.textContent).toContain('| Deployment checkout');
+  expect(container.querySelector('.findings figcaption span')?.textContent).toBe('last 1 log line of checkout-1/app');
+  expect(screen.queryByText(/^Shared snapshot|^Snapshot shared/)).toBe(null);
+});
+
+// A pod that waits for its image has no log: a neighbor's tells nothing of it.
+test('Card leads with no log of a neighbor when the pod waits to start', async () => {
+  const container = await open('/a/7', {
+    alert: () => json(200, alert({ hint: { pods: 2, waiting: { reason: 'ImagePullBackOff' } } })),
+    snapshot: snapshot('ok', { status: 'ok', data: [{ pod: 'checkout-2', container: 'app', text: 'all is well' }] }),
+  });
+  expect(container.querySelector('#snapshot-logs')).toBeTruthy();
+  expect(container.querySelector('.findings figure')).toBe(null);
 });
 
 // Facts the card does not have leave no trace: no log box, no row without text.
@@ -648,9 +775,15 @@ test('Card says nothing else started nearby but links the other clusters that ha
 
 test('Card sums up the earlier firings', async () => {
   await open('/a/7');
-  expect(screen.getByText('3 times over the retention, usually 6m, 2 resolved by themselves', { exact: false })).toBeTruthy();
+  expect(screen.getByText('3 times over the retention, usually 6m, 3 resolved', { exact: false })).toBeTruthy();
   const earlier = screen.getByRole('heading', { name: 'History of this alert in app shop/checkout' }).parentElement;
   expect([...(earlier?.querySelectorAll('ul a') ?? [])].map((a) => a.getAttribute('href'))).toEqual(['/a/5']);
+});
+
+// In the middle of an upgrade a new page asks an old server.
+test('Card leaves out of the history how many resolved when the server does not tell', async () => {
+  await open('/a/7', { context: context({ earlier: { ...context().earlier, resolved: undefined } }) });
+  expect(screen.getByText(/^3 times over/).textContent).toBe('3 times over the retention, all 3');
 });
 
 // R1: "all N" leads to the N earlier firings, matched as the history matches
@@ -716,7 +849,7 @@ test('Card fetches a resolved alert once', async () => {
   await open('/a/7', {
     alert: () => json(200, alert({ status: 'resolved', ends_at: '2026-12-18T14:54:00Z', resolved_by: 'am' })),
   });
-  expect(screen.getByText('lasted 6m')).toBeTruthy();
+  expect(screen.getByText('lasted 6m, until 14:54')).toBeTruthy();
   await tick(15_000);
   expect(calls).toEqual({ alert: 1, context: 1 });
 });
@@ -855,6 +988,18 @@ test('Card tells how long a resolved alert fired and why it has no snapshot', as
   const rows = facts(container);
   expect(rows).toContainEqual(['Горел', '10\u00a0мин (14:48 - 14:58)']);
   expect(rows).toContainEqual(['Снимок', 'не снят, алерт пришёл уже закрытым']);
+});
+
+// "Snapshots are off for its target" is one reason of several.
+test.each([
+  [{ no_target: 'no Kubernetes access configured' }, 'not taken: no Kubernetes access configured'],
+  [{ no_target: 'invalid label pod' }, 'not taken: label pod is empty or invalid'],
+  [{ no_target: 'policy' }, 'not taken: snapshots are off by a policy'],
+  [{ no_target: 'no words for it' }, "not taken, snapshots are off for this alert's target"],
+  [undefined, "not taken, snapshots are off for this alert's target"],
+])('Card tells why the snapshot of an alert was skipped: %o', async (hint, want) => {
+  const container = await open('/a/7', { alert: () => json(200, alert({ snapshot_status: 'skipped', hint })) });
+  expect(facts(container)).toContainEqual(['Snapshot', want]);
 });
 
 test('Card has no fired or snapshot rows for a firing alert with its snapshot', async () => {

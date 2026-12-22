@@ -174,8 +174,8 @@
     "silence": "Silence",
     "silenceRow": "Silence {{alertname}} {{where}}",
     "silenceGroup": "Silence {{title}}",
-    "lasted": "lasted {{duration}}",
-    "resolvedBetween": "resolved between {{from}} (last confirmation) and {{to}}",
+    "lasted": "lasted {{duration}}, until {{time}}",
+    "lastSeen": "last seen {{time}}",
     "loadMore": "Load more resolved",
     "more": "{{n}} more",
     "new_one": "{{count}} new",
@@ -214,7 +214,7 @@
     "retry": "Retry snapshot",
     "retryFailed": "Could not queue the snapshot",
     "taken": "Taken at {{time}}",
-    "takenBefore": "taken before the alert started (at an earlier firing)",
+    "takenBefore": "taken before this alert started, for an earlier one",
     "notTakenWhy": "Not taken: {{reason}}.",
     "target": "Target: {{target}}",
     "byLabel": "by label {{name}}",
@@ -283,7 +283,8 @@
     "image": "image <v>{{images}}</v>",
     "previous": "(previous run)",
     "current": "(current)",
-    "cut": "older lines cut"
+    "cut": "older lines cut",
+    "emptyLog": "the log is empty"
   },
   "graph": {
     "title": "Graph",
@@ -301,7 +302,7 @@
     "query": "Query",
     "sent": "Sent to the TSDB:",
     "expr": "Rule expression:",
-    "now": "now {{value}}",
+    "at": "{{value}} at {{time}}",
     "rising": "rising",
     "falling": "falling",
     "fireBand": "red - firing time"
@@ -357,8 +358,8 @@
     "earlierTitleNode": "History of this alert on node {{node}}",
     "times_one": "{{count}} time over the retention",
     "times_other": "{{count}} times over the retention",
-    "selfResolved_one": "{{count}} resolved by itself",
-    "selfResolved_other": "{{count}} resolved by themselves",
+    "resolved_one": "{{count}} resolved",
+    "resolved_other": "{{count}} resolved",
     "silencedBy": "silenced by {{who}} until {{time}}",
     "otherClusters": "in other clusters:",
     "started": "started {{time}}",
@@ -397,7 +398,8 @@
     "snapshot": {
       "received_resolved": "not taken, the alert was already resolved when it arrived",
       "suppressed": "not taken, the alert was inhibited when it arrived",
-      "skipped": "not taken, snapshots are off for this alert's target"
+      "skipped": "not taken, snapshots are off for this alert's target",
+      "why": "not taken: {{reason}}"
     },
     "no": "no",
     "waiting": "{{reason}}, image {{image}}",
@@ -412,10 +414,12 @@
     "tail_one": "last {{count}} log line of {{log}}",
     "tail_other": "last {{count}} log lines of {{log}}",
     "previous": "previous run",
-    "otherPod": "another pod"
+    "otherPod": "another pod",
+    "asOf": "from the snapshot taken at {{time}}",
+    "asOfAgo": "from the snapshot taken at {{time}} ({{ago}} ago)"
   },
   "resolve": {
-    "notYet": "Not received yet: alertdesk polls Alertmanager every minute",
+    "notYet": "alertdesk has not received this alert yet. The page keeps checking and opens it once it arrives.",
     "expired": "Deleted by the retention period",
     "bad": "Bad link"
   },

@@ -16,8 +16,13 @@ export type Me = {
 };
 
 // GET /api/v1/settings; unstored_alertnames are the alertnames ingest drops
-// (ignored ones and the heartbeat).
-export type Settings = { severity_order: string[]; unstored_alertnames?: string[] };
+// (ignored ones and the heartbeat), reporter_containers ("container" or
+// "namespace/container") the exporters, whose alerts are not about their pod.
+export type Settings = {
+  severity_order: string[];
+  unstored_alertnames?: string[];
+  reporter_containers?: string[];
+};
 
 // internal/snapshot/summary.go: the snapshot hint of an alert or a row.
 export type Summary = {
@@ -72,6 +77,7 @@ export type Alert = {
   deployment?: string; // whose silence mutes the alert, in the feed only
   received_at: string;
   updated_at: string;
+  starts_24h: number; // how many times it started in the last 24 h
 };
 
 // GET /api/v1/alerts
@@ -220,8 +226,8 @@ export type Brief = {
 
 export type Earlier = {
   count: number;
-  median_seconds: number;
-  self_resolved: number;
+  resolved?: number; // of count, those known to have ended; not told by older servers
+  median_seconds: number; // how long the resolved ones lasted
   started_to: string; // the alert's start less a microsecond
   last: Brief[];
 };

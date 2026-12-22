@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams, useSearchParams } from 'react-router';
 import type { Alert, Context, SilencesResponse } from '../api/types';
@@ -14,6 +14,7 @@ import { SnapshotSection, type SnapshotLine } from '../card/SnapshotSection';
 import { Top } from '../card/Top';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { allKey } from '../i18n';
+import { own } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { useClusterStates } from '../lib/useClusterStates';
 import { usePoll } from '../lib/usePoll';
@@ -53,6 +54,15 @@ function CardBody({ id }: { id: string }) {
   const [valueLine, setValueLine] = useState<string>();
   const [kibana, setKibana] = useState<string>();
   const [snapshot, setSnapshot] = useState<SnapshotLine>();
+  // The summary of a snapshot comes with the alert: once another snapshot
+  // lands, the findings would date the summary of the one before by it.
+  const { reload } = alert;
+  const summaryOf = a?.snapshot_id;
+  useEffect(() => {
+    if (snapshot?.id !== undefined && snapshot.id !== summaryOf) {
+      reload();
+    }
+  }, [snapshot?.id, summaryOf, reload]);
   if (!a) {
     // Go answers 400 for an id that is not a number: no such alert either.
     if (alert.error?.status === 404 || alert.error?.status === 400) {
@@ -63,6 +73,7 @@ function CardBody({ id }: { id: string }) {
   const order = settings.severity_order;
   const now = alert.updatedAt ?? new Date();
   const state = states[a.cluster];
+  const about = own(a.labels, settings.reporter_containers);
   const silences = sil.data?.silences.filter((s) => a.silenced_by.includes(s.id)) ?? [];
   return (
     <div className="card">
@@ -97,15 +108,22 @@ function CardBody({ id }: { id: string }) {
       />
       <Findings
         alert={a}
+        now={now}
         context={ctx.data}
         valueLine={valueLine}
-        logs={snapshot?.logs}
-        pods={snapshot?.pods}
+        own={about}
+        snapshot={snapshot}
         kibana={kibana}
       />
       {!ctx.data && ctx.error && <LoadFailed onRetry={ctx.reload} />}
       <GraphSection id={a.id} labels={a.labels} onValueLine={setValueLine} />
-      <SnapshotSection id={a.id} labels={a.labels} startsAt={a.starts_at} onSnapshot={setSnapshot} />
+      <SnapshotSection
+        id={a.id}
+        labels={a.labels}
+        pod={about.pod}
+        startsAt={a.starts_at}
+        onSnapshot={setSnapshot}
+      />
       <LogsSection id={a.id} onLink={setKibana} />
       {ctx.data && (
         <>

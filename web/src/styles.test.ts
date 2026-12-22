@@ -187,6 +187,13 @@ describe('styles.css on the page', () => {
     expect(shown('<span class="sr-only">x</span>').position).toBe('absolute');
   });
 
+  // The browser keeps such a box at its end, also when a late font or a
+  // narrower window wraps its lines anew; a scroll from a script stays short.
+  test('a log shows its end first', () => {
+    const log = shown('<pre class="log">a\nb</pre>');
+    expect([log.display, log.flexDirection, log.overflow]).toEqual(['flex', 'column-reverse', 'auto']);
+  });
+
   // The header's light link color is for its dark background alone.
   test('a nav on a page keeps the link color', () => {
     expect(shown('<nav><a href="/alerts">Alerts</a></nav>', 'a').color).toBe(

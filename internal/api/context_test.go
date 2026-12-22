@@ -114,7 +114,7 @@ func TestContextHandler(t *testing.T) {
 		nearby:           []store.Alert{near, {ID: 7, Cluster: "prod-1", StartsAt: starts}},
 		startedByCluster: map[string]int{"prod-1": 4, "prod-2": 2, "prod-3": 5},
 		earlier:          []store.Alert{{ID: 2, Alertname: "HighErrorRate", Status: store.StatusResolved, StartsAt: starts.Add(-24 * time.Hour), EndsAt: starts.Add(-24*time.Hour + 4*time.Minute), ResolvedBy: "am"}},
-		earlierStats:     store.EarlierStats{Count: 1200, MedianSeconds: 240, SelfResolved: 900},
+		earlierStats:     store.EarlierStats{Count: 1200, Resolved: 900, MedianSeconds: 240},
 		starts:           []time.Time{starts, starts.Add(-24 * time.Hour), starts.Add(-48 * time.Hour), starts.Add(-72 * time.Hour)},
 	}
 
@@ -130,7 +130,7 @@ func TestContextHandler(t *testing.T) {
 		OtherClusters:  []screens.ClusterCount{{Cluster: "prod-3", Count: 5}, {Cluster: "prod-2", Count: 2}},
 		DailyAt:        starts,
 		Earlier: screens.Earlier{
-			Count: 1200, MedianSeconds: 240, SelfResolved: 900, Last: screens.Briefs(r.earlier),
+			Count: 1200, Resolved: 900, MedianSeconds: 240, Last: screens.Briefs(r.earlier),
 			StartedTo: starts.Add(-time.Microsecond),
 		},
 		Links: screens.Links{Runbook: "https://wiki.example.com/r", Grafana: grafanaLink(cond.Add(-30*time.Minute), contextNow.Add(15*time.Minute))},

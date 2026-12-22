@@ -988,10 +988,7 @@ button[aria-pressed='true'] {
 /* Boxes of their own: the status wraps between them. */
 .groups .status > * {
   display: inline-block;
-}
-
-.groups .status > * + * {
-  margin-left: 0.375rem;
+  margin-right: 0.375rem;
 }
 
 /* Above 900 px each feed group and each firing list of the dashboard is a
@@ -1360,7 +1357,11 @@ pre,
   font-size: 12px;
 }
 
+/* Reversed, the box opens at its end, where the reason a log stopped usually
+   is, and stays there when a late font wraps its lines anew. */
 .log {
+  display: flex;
+  flex-direction: column-reverse;
   max-height: 20rem;
   overflow: auto;
   white-space: pre-wrap;

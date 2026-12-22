@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, sendJSON } from '../api/client';
 import type { Document, LogView, Part, PodsView, SnapshotResponse, SnapshotStatus } from '../api/types';
 import { formatTime } from '../lib/format';
-import { noTargetText, reasonText, targetLine } from '../lib/reasons';
+import { mayFindTarget, noTargetText, reasonText, targetLine } from '../lib/reasons';
 import { usePoll } from '../lib/usePoll';
 import { Events, NodePart, Owner, Pods, Services, SnapshotLog } from './snapshot/Parts';
 import { Section } from './Section';
@@ -58,14 +58,14 @@ function PartView<T>({
   );
 }
 
-// DocumentView is the stored snapshot of an alert with labels: what it
-// looked at, then its parts.
-function DocumentView({ d, labels }: { d: Document; labels: Record<string, string> }) {
+// DocumentView is the stored snapshot of an alert with labels, about pod if
+// about one: what it looked at, then its parts.
+function DocumentView({ d, labels, pod }: { d: Document; labels: Record<string, string>; pod?: string }) {
   const { t } = useTranslation();
   const tg = d.target;
   const reason = tg.no_target ? noTargetText(tg.no_target, t) : undefined;
   const target = [
-    targetLine(tg, d.owner.data, labels, t),
+    targetLine(tg, d.owner.data, labels, pod, t),
     reason?.text,
     tg.node && t(tg.node_via ? 'snapshot.nodeVia' : 'snapshot.node', { node: tg.node, via: tg.node_via }),
     tg.original_pod_gone && t('snapshot.podGone'),
@@ -110,22 +110,25 @@ function DocumentView({ d, labels }: { d: Document; labels: Record<string, strin
 }
 
 // SnapshotLine is what the findings of the card take from the snapshot: its
-// logs and its pods, each absent while none are stored.
-export type SnapshotLine = { logs?: LogView[]; pods?: PodsView };
+// logs, its pods and when it was taken, each absent while none are stored,
+// and its id, which tells whether the alert's summary is of it.
+export type SnapshotLine = { id?: number; logs?: LogView[]; pods?: PodsView; takenAt?: string };
 
 // SnapshotSection shows the Kubernetes snapshot of the alert, asking every
 // 5 s while it is queued, with a button to take it again when it is
-// incomplete. It tells a snapshot an earlier firing took, and why none was
+// incomplete and another try may tell more. It tells a snapshot an earlier firing took, and why none was
 // taken without its empty document. It reports the snapshot it shows
 // through onSnapshot.
 export function SnapshotSection({
   id,
   labels,
+  pod,
   startsAt,
   onSnapshot,
 }: {
   id: number;
   labels: Record<string, string>; // of the alert
+  pod?: string; // that the alert is about
   startsAt: string; // of the alert
   onSnapshot: (s: SnapshotLine | undefined) => void;
 }) {
@@ -139,9 +142,11 @@ export function SnapshotSection({
   // A pods part read in part could miss the pod of the alert.
   const podsPart = s?.snapshot?.data.pods;
   const pods = podsPart?.status === 'ok' ? podsPart.data : undefined;
+  const takenAt = s?.snapshot?.taken_at;
+  const taken = s?.snapshot?.id;
   useEffect(() => {
-    onSnapshot(logs || pods ? { logs, pods } : undefined);
-  }, [logs, pods, onSnapshot]);
+    onSnapshot(takenAt ? { id: taken, logs, pods, takenAt } : undefined);
+  }, [taken, logs, pods, takenAt, onSnapshot]);
   const { reload } = p;
   const again = () => {
     setRetry('sending');
@@ -189,7 +194,7 @@ export function SnapshotSection({
             .join(', ')}
         </p>
       )}
-      {s && retryable.includes(s.status) && (
+      {s && retryable.includes(s.status) && (s.status !== 'no_target' || mayFindTarget(d?.target.no_target)) && (
         <p className="line">
           <button type="button" disabled={retry === 'sending'} onClick={again}>
             {t('snapshot.retry')}
@@ -197,7 +202,7 @@ export function SnapshotSection({
           {retry === 'failed' && <span>{t('snapshot.retryFailed')}</span>}
         </p>
       )}
-      {s && d && !notTaken.includes(s.status) && <DocumentView d={d} labels={labels} />}
+      {s && d && !notTaken.includes(s.status) && <DocumentView d={d} labels={labels} pod={pod} />}
     </Section>
   );
 }

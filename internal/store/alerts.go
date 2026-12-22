@@ -73,6 +73,9 @@ type Alert struct {
 	Hint           json.RawMessage   `json:"hint,omitempty"`        // the snapshot's summary, nil while none
 	ReceivedAt     time.Time         `json:"received_at"`
 	UpdatedAt      time.Time         `json:"updated_at"`
+	// Starts24h is how many times the alert (its source and fingerprint)
+	// started in the last 24 hours, in whichever rows; set on reading.
+	Starts24h int `json:"starts_24h"`
 
 	// Deployment is the one whose silence mutes the alert; set by the API for
 	// the feed.
@@ -111,9 +114,13 @@ var ErrNotFound = errors.New("not found")
 // the next poll cycle).
 
 // alertColumns are read FROM alertFrom: the alert and its snapshot's summary.
+// starts_24h alone uses now(): a volatile bound cannot use the index, and
+// would have DueMetrics count the starts of every alert stored.
 const alertColumns = `a.id, a.source, a.cluster, a.fingerprint, a.alertname, a.severity, a.app, a.node, a.status, a.state,
 	a.silenced_by, a.inhibited_by, a.starts_at, a.ends_at, a.last_seen_at, a.resolved_by, a.labels, a.annotations,
-	a.generator_url, a.snapshot_status, a.snapshot_id, s.summary, a.received_at, a.updated_at`
+	a.generator_url, a.snapshot_status, a.snapshot_id, s.summary, a.received_at, a.updated_at,
+	(SELECT count(*) FROM alerts f WHERE f.source = a.source AND f.fingerprint = a.fingerprint
+		AND f.starts_at > now() - interval '24 hours') AS starts_24h`
 
 const alertFrom = `alerts a LEFT JOIN snapshots s ON s.id = a.snapshot_id`
 
@@ -403,7 +410,7 @@ func scanAlert(row pgx.Row) (Alert, error) {
 	err := row.Scan(
 		&a.ID, &a.Source, &a.Cluster, &a.Fingerprint, &a.Alertname, &a.Severity, &a.App, &a.Node, &a.Status, &a.State,
 		&a.SilencedBy, &a.InhibitedBy, &a.StartsAt, &endsAt, &a.LastSeenAt, &resolvedBy, &a.Labels, &a.Annotations,
-		&a.GeneratorURL, &a.SnapshotStatus, &snapshotID, &a.Hint, &a.ReceivedAt, &a.UpdatedAt)
+		&a.GeneratorURL, &a.SnapshotStatus, &snapshotID, &a.Hint, &a.ReceivedAt, &a.UpdatedAt, &a.Starts24h)
 	if err != nil {
 		return Alert{}, err
 	}
@@ -980,8 +987,8 @@ func (s *Store) Earlier(ctx context.Context, a Alert, limit int) ([]Alert, error
 // EarlierStats sums up every alert Earlier matches, without its limit.
 type EarlierStats struct {
 	Count         int
-	MedianSeconds int64 // of the resolved ones, 0 when none
-	SelfResolved  int   // resolved_by = 'am'
+	Resolved      int   // known to have ended: not those whose source was removed
+	MedianSeconds int64 // how long the Resolved ones lasted whose end is known, 0 when none
 }
 
 // EarlierStats sums up the alerts that started before a, matched as by Earlier.
@@ -989,10 +996,13 @@ func (s *Store) EarlierStats(ctx context.Context, a Alert) (EarlierStats, error)
 	where, args := earlierWhere(a)
 	var st EarlierStats
 	var median float64
-	err := s.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE a.resolved_by='am'),
-		COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM a.ends_at - a.starts_at)::float8)
-			FILTER (WHERE a.status='resolved'), 0)
-		FROM alerts a WHERE `+where, args...).Scan(&st.Count, &st.SelfResolved, &median)
+	const ended = `a.status='resolved' AND a.resolved_by IS DISTINCT FROM 'source_removed'`
+	// Of an alert closed long after it was last seen ends_at is no end: its
+	// source was silent. The UI reads it so too (endKnown in web/src/lib/feed.ts).
+	const known = ended + ` AND (a.resolved_by='am' OR a.updated_at - a.ends_at <= interval '15 minutes')`
+	err := s.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE `+ended+`),
+		COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM a.ends_at - a.starts_at)::float8) FILTER (WHERE `+known+`), 0)
+		FROM alerts a WHERE `+where, args...).Scan(&st.Count, &st.Resolved, &median)
 	if err != nil {
 		return EarlierStats{}, fmt.Errorf("summing up earlier alerts: %w", err)
 	}

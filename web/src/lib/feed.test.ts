@@ -4,7 +4,7 @@
 import { expect, test } from 'vitest';
 import type { Alert } from '../api/types';
 import { makeAlert } from '../test/alert';
-import { groupAlerts, keepUnchanged, subject } from './feed';
+import { endKnown, groupAlerts, keepUnchanged, own, subject } from './feed';
 
 const now = new Date('2026-12-18T15:00:00Z');
 const order = ['critical', 'warning', 'info'];
@@ -26,7 +26,7 @@ test('groupAlerts in app mode groups every alert of an app in a cluster, firing 
     resolved(4, 120, 20, { app: 'shop' }),
     makeAlert({ id: 5, app: 'payments', cluster: 'prod-2', starts_at: ago(30) }),
   ];
-  const groups = groupAlerts(rows, 'app', order, now);
+  const groups = groupAlerts(rows, 'app', order);
   expect(groups.map((g) => [g.title, ids(g.rows), g.firing, g.resolved, g.latest])).toEqual([
     ['payments', [1, 3, 2], 2, 1, ago(5)],
     ['payments', [5], 1, 0, ago(30)],
@@ -44,7 +44,7 @@ test('groupAlerts puts the firing rows of a group first, then the newest', () =>
     ...[2, 3, 4, 5, 6, 7].map((id) => resolved(id, id * 10, 5)),
     makeAlert({ id: 8, starts_at: ago(300) }),
   ];
-  const [g] = groupAlerts(rows, 'app', order, now);
+  const [g] = groupAlerts(rows, 'app', order);
   expect(ids(g?.rows ?? [])).toEqual([8, 1, 2, 3, 4, 5, 6, 7]);
   expect(g?.latest).toBe(ago(20));
 });
@@ -56,7 +56,7 @@ test('groupAlerts lists the alertnames of a group by count, then by name', () =>
     makeAlert({ id: 3, alertname: 'KubePodCrashLooping' }),
     makeAlert({ id: 4, alertname: 'TargetDown' }),
   ];
-  expect(groupAlerts(rows, 'app', order, now)[0]?.alertnames).toEqual([
+  expect(groupAlerts(rows, 'app', order)[0]?.alertnames).toEqual([
     { name: 'TargetDown', count: 2 },
     { name: 'HighErrorRate', count: 1 },
     { name: 'KubePodCrashLooping', count: 1 },
@@ -69,7 +69,7 @@ test('groupAlerts keys app mode by node when there is no app', () => {
     makeAlert({ id: 2, app: '', node: 'worker-2', alertname: 'NodeNetworkDown' }),
     makeAlert({ id: 3, app: '', node: 'worker-1', alertname: 'NodeNetworkDown' }),
   ];
-  expect(groupAlerts(rows, 'app', order, now).map((g) => [g.title, ids(g.rows)])).toEqual([
+  expect(groupAlerts(rows, 'app', order).map((g) => [g.title, ids(g.rows)])).toEqual([
     ['worker-1', [3, 1]],
     ['worker-2', [2]],
   ]);
@@ -85,7 +85,7 @@ test('groupAlerts keys an app by its namespace too, a node by itself', () => {
     makeAlert({ id: 5, app: '', node: 'worker-1', ...ns('kube-system'), starts_at: ago(5) }),
     makeAlert({ id: 6, app: '', node: 'worker-1', ...ns('monitoring'), starts_at: ago(6) }),
   ];
-  expect(groupAlerts(rows, 'app', order, now).map((g) => [g.title, ids(g.rows)])).toEqual([
+  expect(groupAlerts(rows, 'app', order).map((g) => [g.title, ids(g.rows)])).toEqual([
     ['shop/payments', [1, 3]],
     ['shop2/payments', [2]],
     ['payments', [4]],
@@ -98,11 +98,11 @@ test('groupAlerts in alert mode merges an alert across clusters and apps', () =>
     makeAlert({ id: 1, cluster: 'prod-1', starts_at: ago(10) }),
     makeAlert({ id: 2, cluster: 'prod-2', app: 'shop', starts_at: ago(5) }),
   ];
-  expect(groupAlerts(rows, 'app', order, now)).toHaveLength(2);
-  expect(groupAlerts(rows, 'alert', order, now).map((g) => [g.title, ids(g.rows), g.alertnames])).toEqual([
+  expect(groupAlerts(rows, 'app', order)).toHaveLength(2);
+  expect(groupAlerts(rows, 'alert', order).map((g) => [g.title, ids(g.rows), g.alertnames])).toEqual([
     ['KubePodCrashLooping', [2, 1], [{ name: 'KubePodCrashLooping', count: 2 }]],
   ]);
-  expect(groupAlerts(rows, 'none', order, now).map((g) => [g.title, ids(g.rows)])).toEqual([
+  expect(groupAlerts(rows, 'none', order).map((g) => [g.title, ids(g.rows)])).toEqual([
     ['KubePodCrashLooping', [2]],
     ['KubePodCrashLooping', [1]],
   ]);
@@ -116,7 +116,7 @@ test('groupAlerts ranks firing groups by severity, then by the newest start', ()
     resolved(4, 0, 0, { alertname: 'D', severity: 'critical' }),
     makeAlert({ id: 5, alertname: 'E', severity: 'info', starts_at: ago(4) }),
   ];
-  expect(groupAlerts(rows, 'alert', order, now).map((g) => [g.title, g.worst])).toEqual([
+  expect(groupAlerts(rows, 'alert', order).map((g) => [g.title, g.worst])).toEqual([
     ['C', 'critical'],
     ['B', '?'],
     ['A', 'info'],
@@ -131,32 +131,56 @@ test('groupAlerts takes a known severity for the worst of equal rank', () => {
     makeAlert({ id: 1, severity: '', starts_at: ago(1) }),
     makeAlert({ id: 2, severity: 'warning', starts_at: ago(2) }),
   ];
-  expect(groupAlerts(rows, 'app', order, now).map((g) => g.worst)).toEqual(['warning']);
+  expect(groupAlerts(rows, 'app', order).map((g) => g.worst)).toEqual(['warning']);
 });
 
-test('groupAlerts marks a group flapping at 10 starts in 24 h', () => {
+test('groupAlerts marks a group flapping by its alert that started most often in 24 h', () => {
   const rows = [
-    resolved(1, 60, 1),
-    resolved(2, 120, 2),
-    resolved(3, 180, 3),
-    ...Array.from({ length: 9 }, (_, i) => makeAlert({ id: 10 + i, starts_at: ago(200 + i) })),
+    ...[1, 2, 3].map((id) => resolved(id, id * 60, id, { fingerprint: 'same', starts_24h: 3 })),
+    makeAlert({ id: 10, fingerprint: 'other', starts_at: ago(200) }),
   ];
-  expect(groupAlerts(rows, 'app', order, now)[0]?.flap).toEqual({ count: 12, usualMs: 120_000 });
+  expect(groupAlerts(rows, 'app', order)[0]?.flap).toEqual({ count: 3, usualMs: 120_000 });
 });
 
-test('groupAlerts does not count starts older than 24 h as flapping', () => {
+// Under status=firing the feed holds only the last start of an alert.
+test('groupAlerts marks a flapping alert whose earlier starts the feed does not hold', () => {
+  const rows = [makeAlert({ id: 1, starts_24h: 4 }), makeAlert({ id: 2, fingerprint: 'other' })];
+  expect(groupAlerts(rows, 'app', order)[0]?.flap).toEqual({ count: 4, usualMs: 0 });
+});
+
+test('groupAlerts tells no usual duration of a flapping alert from fewer than 3 that ended', () => {
+  const same = { fingerprint: 'same', starts_24h: 4 };
   const rows = [
-    ...Array.from({ length: 9 }, (_, i) => makeAlert({ id: 10 + i, starts_at: ago(10 + i) })),
-    resolved(1, 25 * 60, 5),
+    makeAlert({ id: 1, ...same }),
+    resolved(2, 120, 2, same),
+    resolved(3, 180, 3, same),
+    // When this one ended is unknown.
+    resolved(4, 240, 60, { ...same, resolved_by: 'source_removed' }),
+    // Another alert, and the same fingerprint of another Alertmanager.
+    resolved(5, 300, 5, { fingerprint: 'other' }),
+    resolved(6, 300, 5, { fingerprint: 'same', source: 'am-2' }),
   ];
-  const [g] = groupAlerts(rows, 'app', order, now);
-  expect(g?.rows).toHaveLength(10);
-  expect(g?.flap).toBe(undefined);
+  expect(groupAlerts(rows, 'app', order)[0]?.flap).toEqual({ count: 4, usualMs: 0 });
 });
 
-test('groupAlerts says usually 0 for a flapping group without resolved rows', () => {
-  const rows = Array.from({ length: 10 }, (_, i) => makeAlert({ id: i, starts_at: ago(i) }));
-  expect(groupAlerts(rows, 'app', order, now)[0]?.flap).toEqual({ count: 10, usualMs: 0 });
+// An Alertmanager that was silent for hours has its alerts closed that late:
+// all that is known is when they were last seen.
+test('endKnown tells when an alert ended from when it was last seen', () => {
+  // Ended 30 min ago by ends_at, closed so many minutes later.
+  const known = (resolved_by: Alert['resolved_by'], later: number) =>
+    endKnown(resolved(1, 60, 30, { resolved_by, updated_at: ago(30 - later) }));
+  for (const by of ['poll', 'rules', 'superseded'] as const) {
+    expect([by, known(by, 6), known(by, 20)]).toEqual([by, true, false]);
+  }
+  // Alertmanager says itself when it ended, however late that arrives.
+  expect(known('am', 20)).toBe(true);
+  expect(known('source_removed', 0)).toBe(false);
+});
+
+// 31 deployments that broke once each are no flapping.
+test('groupAlerts does not count different alerts as flapping', () => {
+  const rows = Array.from({ length: 31 }, (_, i) => makeAlert({ id: i, starts_at: ago(i) }));
+  expect(groupAlerts(rows, 'alert', order)[0]?.flap).toBe(undefined);
 });
 
 test('keepUnchanged keeps the objects that did not change, in the order of next', () => {
@@ -183,20 +207,54 @@ test('keepUnchanged keeps the objects that did not change, in the order of next'
   expect(got[4]).toBe(next[4]);
 });
 
+// Starts leave the 24 h one by one: only what the feed shows of them counts.
+test('keepUnchanged replaces an alert when its flapping changed, not at every start that grew old', () => {
+  const next = [makeAlert({ id: 1, starts_24h: 3 }), makeAlert({ id: 2, starts_24h: 0 })];
+  const prev = [makeAlert({ id: 1, starts_24h: 2 }), makeAlert({ id: 2, starts_24h: 1 })];
+  const got = keepUnchanged(prev, next);
+  expect(got[0]).toBe(next[0]);
+  expect(got[1]).toBe(prev[1]);
+});
+
+const ksm = { container: 'kube-state-metrics', pod: 'kube-state-metrics-7b54-tjdmh', namespace: 'monitoring' };
+const reporters = ['kube-state-metrics', 'ingress/controller'];
+
+// The cases of internal/snapshot/plan.go: the card and the snapshot must be
+// about the same thing.
 test('subject is what an alert is about, not the reporter of its metric', () => {
-  const ksm = 'kube-state-metrics-7b54ff8f8d-tjdmh';
   const cases: [Record<string, string>, string, [string, string] | undefined][] = [
     [{ pod: 'api-1' }, 'worker-1', ['pod', 'api-1']],
-    [{ exported_pod: 'api-1', pod: ksm }, '', ['pod', 'api-1']],
-    [{ deployment: 'api', pod: ksm }, '', ['deployment', 'api']],
-    [{ job_name: 'backup', pod: ksm }, 'worker-1', ['job_name', 'backup']],
-    [{ deployment: 'api', pod: 'api-7b54ff8f8d-tjdmh' }, '', ['pod', 'api-7b54ff8f8d-tjdmh']],
+    [{ ...ksm, exported_pod: 'api-1' }, '', ['pod', 'api-1']],
+    [{ ...ksm, deployment: 'api' }, '', ['deployment', 'api']],
+    [{ ...ksm, job_name: 'backup' }, 'worker-1', ['job_name', 'backup']],
+    // The exporter's own Deployment, whose name starts the name of its pod.
+    [{ ...ksm, deployment: 'kube-state-metrics' }, '', ['deployment', 'kube-state-metrics']],
+    [{ ...ksm, deployment: 'agent', exported_deployment: 'api' }, '', ['deployment', 'api']],
+    // Of the reporter alone nothing is known but the node.
+    [{ ...ksm }, 'worker-1', ['node', 'worker-1']],
+    [{ ...ksm }, '', undefined],
+    // A reporter named with its namespace is one only there.
+    [{ container: 'controller', namespace: 'ingress', pod: 'ingress-1' }, '', undefined],
+    [{ container: 'controller', namespace: 'shop', pod: 'api-1' }, '', ['pod', 'api-1']],
+    // An exported namespace is of the subject, so the pod is the scraper's.
+    [{ pod: 'agent-1', namespace: 'monitoring', exported_namespace: 'shop' }, '', undefined],
+    [{ deployment: 'api', pod: 'api-7b54-tjdmh' }, '', ['pod', 'api-7b54-tjdmh']],
     [{}, 'worker-1', ['node', 'worker-1']],
-    [{ node: 'worker-1', pod: ksm }, 'worker-1', ['node', 'worker-1']],
+    [{ node: 'worker-1', pod: ksm.pod }, 'worker-1', ['node', 'worker-1']],
     [{ node: 'worker-1', pod: 'api-1' }, 'worker-1', ['pod', 'api-1']],
     [{}, '', undefined],
   ];
   for (const [labels, node, want] of cases) {
-    expect(subject({ labels, node }), JSON.stringify(labels)).toEqual(want);
+    expect(subject({ labels, node }, reporters), JSON.stringify(labels)).toEqual(want);
   }
+});
+
+test('own is the pod and the container of the alert, not of the reporter', () => {
+  expect(own({ pod: 'api-1', container: 'app' }, reporters)).toEqual({ pod: 'api-1', container: 'app' });
+  expect(own({ ...ksm, exported_pod: 'api-1' }, reporters)).toEqual({ pod: 'api-1', container: undefined });
+  expect(own({ ...ksm, exported_pod: 'api-1', exported_container: 'app' }, reporters)).toEqual({
+    pod: 'api-1',
+    container: 'app',
+  });
+  expect(own(ksm, reporters)).toEqual({ pod: undefined, container: undefined });
 });

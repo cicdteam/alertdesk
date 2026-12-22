@@ -424,22 +424,22 @@ func TestGetSettings(t *testing.T) {
 			name:      "heartbeat already ignored",
 			ignore:    []string{"Watchdog", "InfoInhibitor"},
 			heartbeat: "Watchdog",
-			want:      `{"severity_order":["critical","warning","info"],"unstored_alertnames":["Watchdog","InfoInhibitor"]}`,
+			want:      `{"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["Watchdog","InfoInhibitor"]}`,
 		},
 		{
 			name:      "heartbeat not ignored",
 			ignore:    []string{"InfoInhibitor"},
 			heartbeat: "DeadMansSwitch",
-			want:      `{"severity_order":["critical","warning","info"],"unstored_alertnames":["InfoInhibitor","DeadMansSwitch"]}`,
+			want:      `{"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["InfoInhibitor","DeadMansSwitch"]}`,
 		},
 		{
 			name:      "heartbeat off, nothing ignored",
 			heartbeat: "-",
-			want:      `{"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
+			want:      `{"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
 		},
 		{
 			name: "heartbeat empty, nothing ignored",
-			want: `{"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
+			want: `{"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
 		},
 	}
 	for _, tt := range tests {
@@ -449,6 +449,7 @@ func TestGetSettings(t *testing.T) {
 				SeverityOrder:      order,
 				IgnoreAlertnames:   tt.ignore,
 				HeartbeatAlertname: tt.heartbeat,
+				Snapshot:           config.Snapshot{ReporterContainers: []string{"exporter", "monitoring/agent"}},
 			}, &readerFake{}, api.Deps{})
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/settings", nil))
