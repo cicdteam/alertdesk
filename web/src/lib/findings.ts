@@ -81,7 +81,7 @@ export function fromSnapshot(rows: Finding[]): boolean {
 // usually words how long the earlier firings e lasted, once enough of them
 // ended to tell.
 export function usually(e: Earlier, t: TFunction): string[] {
-  return e.resolved >= usualFrom && e.median_seconds
+  return (e.resolved ?? 0) >= usualFrom && e.median_seconds
     ? [t('card.usually', { duration: formatDuration(e.median_seconds * 1000) })]
     : [];
 }

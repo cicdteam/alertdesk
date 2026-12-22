@@ -27,7 +27,7 @@ export function Earlier({
     t('card.times', { count: e.count }),
     ...usually(e, t),
     // Whether by themselves or by somebody's hand is not known.
-    t('card.resolved', { count: e.resolved }),
+    ...(e.resolved === undefined ? [] : [t('card.resolved', { count: e.resolved })]),
   ];
   // Matched as the store's earlierWhere: the app in its namespace, else the
   // node, else the alert itself; started before it, in any state.

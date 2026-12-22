@@ -225,7 +225,7 @@ export type Brief = {
 
 export type Earlier = {
   count: number;
-  resolved: number; // of count, those known to have ended
+  resolved?: number; // of count, those known to have ended; not told by older servers
   median_seconds: number; // how long the resolved ones lasted
   started_to: string; // the alert's start less a microsecond
   last: Brief[];

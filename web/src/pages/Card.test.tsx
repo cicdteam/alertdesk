@@ -731,6 +731,12 @@ test('Card sums up the earlier firings', async () => {
   expect([...(earlier?.querySelectorAll('ul a') ?? [])].map((a) => a.getAttribute('href'))).toEqual(['/a/5']);
 });
 
+// In the middle of an upgrade a new page asks an old server.
+test('Card leaves out of the history how many resolved when the server does not tell', async () => {
+  await open('/a/7', { context: context({ earlier: { ...context().earlier, resolved: undefined } }) });
+  expect(screen.getByText(/^3 times over/).textContent).toBe('3 times over the retention, all 3');
+});
+
 // R1: "all N" leads to the N earlier firings, matched as the history matches
 // them, started before the alert to the microsecond.
 test.each([
