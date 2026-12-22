@@ -4,7 +4,17 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, test, vi } from 'vitest';
-import type { Alert, Brief, Context, Dashboard, LogView, Part, PodsView, Silence } from '../api/types';
+import type {
+  Alert,
+  Brief,
+  Context,
+  Dashboard,
+  LogView,
+  Part,
+  PodsView,
+  Silence,
+  SnapshotResponse,
+} from '../api/types';
 import { App } from '../App';
 import { initI18n } from '../i18n';
 import { makeAlert } from '../test/alert';
@@ -24,6 +34,7 @@ const alert = (p: Partial<Alert> = {}) =>
     labels: { alertname: 'KubePodCrashLooping', namespace: 'shop', pod: 'checkout-1', team: 'team-checkout' },
     annotations: { summary: 'Pod is crash looping' },
     hint: { pods: 2, restarts: 4, reasons: { OOMKilled: 4 }, rollout_at: '2026-12-11T10:00:00Z' },
+    snapshot_id: 3,
     ...p,
   });
 
@@ -437,6 +448,44 @@ test('Card dates the findings of a resolved alert without how long ago', async (
     snapshot: snapshot('ok', { status: 'skipped' }),
   });
   expect(container.querySelector('.findings h2 + p')?.textContent).toBe('from the snapshot taken at 14:49');
+});
+
+// The restarts come with the alert, their date with the snapshot. A resolved
+// alert is fetched once: taken again, its snapshot would date the old ones.
+test('Card asks for the alert again once its snapshot was taken again', async () => {
+  let again = false;
+  const container = await open('/a/7', {
+    alert: () =>
+      json(
+        200,
+        alert({
+          status: 'resolved',
+          ends_at: '2026-12-18T14:54:00Z',
+          resolved_by: 'am',
+          snapshot_id: again ? 4 : 3,
+          hint: { pods: 1, restarts: again ? 9 : 4 },
+        }),
+      ),
+    snapshot: async () => {
+      const s = (await snapshot(again ? 'ok' : 'failed', { status: 'skipped' })().json()) as SnapshotResponse;
+      return json(200, again && s.snapshot ? { ...s, snapshot: { ...s.snapshot, id: 4, taken_at: '2026-12-18T14:59:00Z' } } : s);
+    },
+    routes: {
+      'POST /api/v1/alerts/7/snapshot': () => {
+        again = true;
+        return json(202, { status: 'pending', queue_position: 0 });
+      },
+    },
+  });
+  const of = () => [facts(container)[0]?.[1], container.querySelector('.findings h2 + p')?.textContent];
+  expect(of()).toEqual(['restarts 4', 'from the snapshot taken at 14:49']);
+  expect(calls.alert).toBe(1);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry snapshot' }));
+  await tick(0);
+  await tick(0);
+  expect(of()).toEqual(['restarts 9', 'from the snapshot taken at 14:59']);
+  expect(calls.alert).toBe(2);
 });
 
 test('Card dates no findings that are not of the snapshot', async () => {

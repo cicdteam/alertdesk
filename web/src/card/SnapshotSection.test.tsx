@@ -210,6 +210,7 @@ test('SnapshotSection waits in the queue, then shows the document', async () => 
 
   await tick(5000);
   expect(reported.at(-1)).toEqual({
+    id: 3,
     logs: doc().logs.data,
     pods: doc().pods.data,
     takenAt: '2026-12-18T14:49:00Z',
@@ -531,6 +532,7 @@ test('SnapshotSection reports the logs and the pods of the snapshot it shows', a
   answers({ ...withDoc('partial'), status: 'pending' });
   const { reported } = await show();
   expect(reported.at(-1)).toEqual({
+    id: 3,
     logs: doc().logs.data,
     pods: doc().pods.data,
     takenAt: '2026-12-18T14:49:00Z',
@@ -541,7 +543,7 @@ test('SnapshotSection reports the logs and the pods of the snapshot it shows', a
 test('SnapshotSection reports no pods of a pods part that is not ok', async () => {
   answers(withDoc('partial', doc({ pods: { status: 'error', error: 'timeout', data: doc().pods.data } })));
   const { reported } = await show();
-  expect(reported.at(-1)).toEqual({ logs: doc().logs.data, takenAt: '2026-12-18T14:49:00Z' });
+  expect(reported.at(-1)).toEqual({ id: 3, logs: doc().logs.data, takenAt: '2026-12-18T14:49:00Z' });
 });
 
 test('SnapshotSection says why a skipped snapshot is empty', async () => {

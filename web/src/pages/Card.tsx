@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams, useSearchParams } from 'react-router';
 import type { Alert, Context, SilencesResponse } from '../api/types';
@@ -54,6 +54,15 @@ function CardBody({ id }: { id: string }) {
   const [valueLine, setValueLine] = useState<string>();
   const [kibana, setKibana] = useState<string>();
   const [snapshot, setSnapshot] = useState<SnapshotLine>();
+  // The summary of a snapshot comes with the alert: once another snapshot
+  // lands, the findings would date the summary of the one before by it.
+  const { reload } = alert;
+  const summaryOf = a?.snapshot_id;
+  useEffect(() => {
+    if (snapshot?.id !== undefined && snapshot.id !== summaryOf) {
+      reload();
+    }
+  }, [snapshot?.id, summaryOf, reload]);
   if (!a) {
     // Go answers 400 for an id that is not a number: no such alert either.
     if (alert.error?.status === 404 || alert.error?.status === 400) {

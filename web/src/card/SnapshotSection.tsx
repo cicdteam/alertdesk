@@ -110,8 +110,9 @@ function DocumentView({ d, labels, pod }: { d: Document; labels: Record<string, 
 }
 
 // SnapshotLine is what the findings of the card take from the snapshot: its
-// logs, its pods and when it was taken, each absent while none are stored.
-export type SnapshotLine = { logs?: LogView[]; pods?: PodsView; takenAt?: string };
+// logs, its pods and when it was taken, each absent while none are stored,
+// and its id, which tells whether the alert's summary is of it.
+export type SnapshotLine = { id?: number; logs?: LogView[]; pods?: PodsView; takenAt?: string };
 
 // SnapshotSection shows the Kubernetes snapshot of the alert, asking every
 // 5 s while it is queued, with a button to take it again when it is
@@ -142,9 +143,10 @@ export function SnapshotSection({
   const podsPart = s?.snapshot?.data.pods;
   const pods = podsPart?.status === 'ok' ? podsPart.data : undefined;
   const takenAt = s?.snapshot?.taken_at;
+  const taken = s?.snapshot?.id;
   useEffect(() => {
-    onSnapshot(takenAt ? { logs, pods, takenAt } : undefined);
-  }, [logs, pods, takenAt, onSnapshot]);
+    onSnapshot(takenAt ? { id: taken, logs, pods, takenAt } : undefined);
+  }, [taken, logs, pods, takenAt, onSnapshot]);
   const { reload } = p;
   const again = () => {
     setRetry('sending');
