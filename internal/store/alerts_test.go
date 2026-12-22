@@ -1888,12 +1888,17 @@ func TestEarlierStats(t *testing.T) {
 		return got
 	}
 	add("2m", 3*time.Hour, 2*time.Minute, "web")
-	sqlExec(t, s, "UPDATE alerts SET resolved_by='poll' WHERE id=$1", add("6m", 2*time.Hour, 6*time.Minute, "web"))
-	add("10m", time.Hour, 10*time.Minute, "web")
+	const closed = "UPDATE alerts SET resolved_by=$2, updated_at=ends_at + $3 * interval '1 minute' WHERE id=$1"
+	sqlExec(t, s, closed, add("6m", 2*time.Hour, 6*time.Minute, "web"), "poll", 6)
+	sqlExec(t, s, closed, add("10m", time.Hour, 10*time.Minute, "web"), "superseded", 1)
 	add("other-app", time.Hour, time.Minute, "db")
 	add("later", -time.Hour, time.Minute, "web")
-	if diff := cmp.Diff(store.EarlierStats{Count: 3, MedianSeconds: 360, SelfResolved: 2}, stats()); diff != "" {
-		t.Errorf("EarlierStats(2, 6, 10 min) mismatch (-want +got):\n%s", diff)
+	// When it ended is unknown: it counts, but tells nothing about the usual duration.
+	sqlExec(t, s, closed, add("9h", 10*time.Hour, 9*time.Hour, "web"), "source_removed", 1)
+	// So is it of one closed long after it was last seen, though that did end.
+	sqlExec(t, s, closed, add("8h", 11*time.Hour, 8*time.Hour, "web"), "poll", 180)
+	if diff := cmp.Diff(store.EarlierStats{Count: 5, Resolved: 4, MedianSeconds: 360}, stats()); diff != "" {
+		t.Errorf("EarlierStats(2, 6, 10 min, source removed, closed late) mismatch (-want +got):\n%s", diff)
 	}
 
 	// More than the 5 listed: the sums still cover every row.
@@ -1901,9 +1906,9 @@ func TestEarlierStats(t *testing.T) {
 		add(fmt.Sprintf("1m-%d", i), time.Duration(4+i)*time.Hour, time.Minute, "web")
 	}
 	upsert(t, s, firing("firing", t0.Add(-30*time.Minute)), web)
-	// Resolved durations 1, 1, 1, 2, 6, 10 min: the median is 1.5 min.
-	if diff := cmp.Diff(store.EarlierStats{Count: 7, MedianSeconds: 90, SelfResolved: 5}, stats()); diff != "" {
-		t.Errorf("EarlierStats(7 rows) mismatch (-want +got):\n%s", diff)
+	// Known durations 1, 1, 1, 2, 6, 10 min: the median is 1.5 min.
+	if diff := cmp.Diff(store.EarlierStats{Count: 9, Resolved: 7, MedianSeconds: 90}, stats()); diff != "" {
+		t.Errorf("EarlierStats(9 rows) mismatch (-want +got):\n%s", diff)
 	}
 	last, err := s.Earlier(ctx, self, 5)
 	if err != nil {
@@ -1915,6 +1920,40 @@ func TestEarlierStats(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"firing", "10m", "6m", "2m", "1m-0"}, fps); diff != "" {
 		t.Errorf("Earlier(limit 5) mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// Starts24h counts the rows of the same alert, whatever the filter of the
+// page lists: a firing alert knows how often it fired before.
+func TestStarts24h(t *testing.T) {
+	s := storetest.New(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, ago := range []time.Duration{25 * time.Hour, 20 * time.Hour, 2 * time.Hour} {
+		upsert(t, s, resolved("flaps", now.Add(-ago), now.Add(-ago+time.Minute)), web)
+	}
+	id := upsert(t, s, firing("flaps", now.Add(-time.Hour)), web).ID
+	upsert(t, s, firing("once", now.Add(-time.Hour)), web)
+	elsewhere := firing("flaps", now.Add(-time.Hour))
+	elsewhere.Source = "am-2"
+	upsert(t, s, elsewhere, web)
+	upsert(t, s, firing("old", now.Add(-48*time.Hour)), web)
+
+	page, err := s.Alerts(context.Background(), store.Filter{Status: store.StatusFiring})
+	if err != nil {
+		t.Fatalf("Alerts(firing) = %v", err)
+	}
+	got := map[string]int{}
+	for _, a := range page.Items {
+		got[a.Source+"/"+a.Fingerprint] = a.Starts24h
+	}
+	src := elsewhere.Source
+	home := firing("flaps", now).Source
+	want := map[string]int{home + "/flaps": 3, home + "/once": 1, src + "/flaps": 1, home + "/old": 0}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("Alerts(firing) starts in 24 h mismatch (-want +got):\n%s", diff)
+	}
+	if a := get(t, s, id); a.Starts24h != 3 {
+		t.Errorf("Alert(%d).Starts24h = %d, want 3", id, a.Starts24h)
 	}
 }
 

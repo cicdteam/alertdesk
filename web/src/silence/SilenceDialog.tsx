@@ -294,7 +294,12 @@ export function SilenceDialog({
 
   return (
     // A create in flight keeps the dialog: its answer may say the silence may exist.
-    <Modal className="silence" blocked={sending} onClose={close}>
+    <Modal
+      className="silence"
+      label={t(extend ? 'silence.extendTitle' : 'silence.title')}
+      blocked={sending}
+      onClose={close}
+    >
       <h2>{t(extend ? 'silence.extendTitle' : 'silence.title')}</h2>
       {/* Until the presets load, the line by the buttons says why. */}
       {!ps ? (

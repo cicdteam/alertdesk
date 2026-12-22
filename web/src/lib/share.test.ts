@@ -15,38 +15,63 @@ beforeEach(async () => {
   await initI18n('en');
 });
 
-test('shareAlertText of a firing alert says how long it fires', () => {
-  const a = makeAlert({ id: 123, cluster: 'prod-1', app: 'checkout-api', starts_at: '2026-12-18T14:48:00Z' });
-  expect(shareAlertText(a, 'https://alertdesk.example.com/a/123', now, t())).toBe(
-    'KubePodCrashLooping prod-1/checkout-api, firing 12m: https://alertdesk.example.com/a/123',
+const url = 'https://alertdesk.example.com/a/123';
+
+// Read in a chat, maybe the next day and in another time zone.
+test('shareAlertText of a firing alert says how bad it is, what fires where, since when and why', () => {
+  const a = makeAlert({
+    id: 1,
+    app: 'checkout',
+    labels: { namespace: 'shop' },
+    annotations: { summary: 'Pod is crash looping.\n' },
+    starts_at: '2026-12-18T14:48:00Z',
+    hint: { restarts: 3, reasons: { OOMKilled: 1 }, exit_code: 137, limit: '32Mi' },
+  });
+  expect(shareAlertText(a, url, t())).toBe(
+    '[warning] shop/checkout (prod-1): Pod is crash looping, firing since Dec 18, 14:48 UTC. ' +
+      `OOMKilled x3, exit 137, limit 32Mi. ${url}`,
   );
 });
 
-test('shareAlertText of a resolved alert says how long it lasted', () => {
+test('shareAlertText of a resolved alert says how long it lasted, or when it was last seen', async () => {
   const a = makeAlert({
-    id: 7,
+    id: 1,
     alertname: 'NodeNetworkDown',
     app: '',
     node: 'worker-1',
     status: 'resolved',
+    resolved_by: 'am',
     starts_at: '2026-12-18T13:00:00Z',
     ends_at: '2026-12-18T13:06:00Z',
+    // Why it fired is no news once it does not.
+    hint: { node_conditions: ['NetworkUnavailable'] },
   });
-  expect(shareAlertText(a, 'https://alertdesk.example.com/a/7', now, t())).toBe(
-    'NodeNetworkDown prod-1/worker-1, resolved, lasted 6m: https://alertdesk.example.com/a/7',
+  expect(shareAlertText(a, url, t())).toBe(
+    `[warning] worker-1 (prod-1): NodeNetworkDown, resolved, lasted 6m, until Dec 18, 13:06 UTC. ${url}`,
+  );
+  expect(shareAlertText({ ...a, resolved_by: 'source_removed' }, url, t())).toBe(
+    `[warning] worker-1 (prod-1): NodeNetworkDown, resolved, last seen Dec 18, 13:06 UTC. ${url}`,
+  );
+  await initI18n('ru');
+  expect(shareAlertText(a, url, i18n.getFixedT('ru'))).toBe(
+    `[warning] worker-1 (prod-1): NodeNetworkDown, resolved, длился 6\u00a0мин, до 18 дек., 13:06 UTC. ${url}`,
   );
 });
 
-// The same app name in another namespace is another app.
-test('shareAlertText names the app in its namespace', () => {
-  const a = makeAlert({ id: 1, app: 'checkout', labels: { namespace: 'shop' }, starts_at: '2026-12-18T14:00:00Z' });
-  expect(shareAlertText(a, 'u', now, t())).toBe('KubePodCrashLooping prod-1/shop/checkout, firing 1h: u');
+test('shareAlertText falls back to the namespace, then to the cluster alone', () => {
+  const a = makeAlert({ id: 1, app: '', severity: '', labels: { namespace: 'shop' }, starts_at: '2026-12-18T14:00:00Z' });
+  const since = 'KubePodCrashLooping, firing since Dec 18, 14:00 UTC';
+  expect(shareAlertText(a, 'u', t())).toBe(`[?] shop (prod-1): ${since}. u`);
+  expect(shareAlertText({ ...a, labels: {} }, 'u', t())).toBe(`[?] prod-1: ${since}. u`);
 });
 
-test('shareAlertText falls back to the namespace, then to the cluster alone', () => {
-  const a = makeAlert({ id: 1, app: '', labels: { namespace: 'shop' }, starts_at: '2026-12-18T14:00:00Z' });
-  expect(shareAlertText(a, 'u', now, t())).toBe('KubePodCrashLooping prod-1/shop, firing 1h: u');
-  expect(shareAlertText({ ...a, labels: {} }, 'u', now, t())).toBe('KubePodCrashLooping prod-1, firing 1h: u');
+// One line of a chat, whatever the rule says; "no target" explains nothing.
+test('shareAlertText keeps to one short line without marks, and gives no reason it does not know', () => {
+  const summary = `Pod **api-1**\nis \`down\`: ${'x'.repeat(500)}`;
+  const a = makeAlert({ id: 1, app: 'api', annotations: { summary }, hint: { no_target: 'no target in labels' } });
+  const text = shareAlertText(a, 'u', t());
+  expect(text).toMatch(/^\[warning\] api \(prod-1\): Pod api-1 is down: x+\.\.\., firing since [^.]+\. u$/);
+  expect(text.length).toBeLessThan(300);
 });
 
 test('shareFeedText turns the relative range into the window as seen', () => {
@@ -55,7 +80,7 @@ test('shareFeedText turns the relative range into the window as seen', () => {
   expect(text).toContain('to=');
   expect(text).not.toContain('range=');
   expect(text).toBe(
-    'Alerts cluster=prod-1 from Dec 17, 15:00 to Dec 18, 15:00: ' +
+    'Alerts cluster=prod-1 from Dec 17, 15:00 UTC to Dec 18, 15:00: ' +
       'https://alertdesk.example.com/alerts?cluster=prod-1' +
       '&from=2026-12-17T15%3A00%3A00.000Z&to=2026-12-18T15%3A00%3A00.000Z',
   );
@@ -78,7 +103,7 @@ test('shareFeedText keeps a fixed window and describes every filter', () => {
     t(),
   );
   expect(text).toBe(
-    'Alerts app=api, status=firing, severity=critical|?, q=oom, pod=api-1 from 14:00 to 14:30: ' +
+    'Alerts app=api, status=firing, severity=critical|?, q=oom, pod=api-1 from Dec 18, 14:00 UTC to 14:30: ' +
       'https://alertdesk.example.com/alerts?app=api&status=firing&severity=critical&severity=%3F&q=oom' +
       '&label.pod=api-1&from=2026-12-18T14%3A00%3A00Z&to=2026-12-18T14%3A30%3A00Z&group=alert',
   );
@@ -86,7 +111,7 @@ test('shareFeedText keeps a fixed window and describes every filter', () => {
 
 test('shareFeedText without filters', () => {
   expect(shareFeedText({ range: '1h' }, 'https://alertdesk.example.com', now, t())).toBe(
-    'Alerts from 14:00 to 15:00: https://alertdesk.example.com/alerts' +
+    'Alerts from Dec 18, 14:00 UTC to 15:00: https://alertdesk.example.com/alerts' +
       '?from=2026-12-18T14%3A00%3A00.000Z&to=2026-12-18T15%3A00%3A00.000Z',
   );
 });
@@ -134,7 +159,7 @@ test('shareFeedUrl is the link in shareFeedText', () => {
 test('shareFeedText dates the end of the window when its day is not the day of the start', () => {
   const at = new Date('2026-12-20T00:40:00Z');
   expect(shareFeedText({ cluster: 'dev' }, 'https://alertdesk.example.com', at, t())).toBe(
-    'Alerts cluster=dev from Dec 19, 00:40 to Dec 20, 00:40: ' +
+    'Alerts cluster=dev from Dec 19, 00:40 UTC to Dec 20, 00:40: ' +
       'https://alertdesk.example.com/alerts?cluster=dev' +
       '&from=2026-12-19T00%3A40%3A00.000Z&to=2026-12-20T00%3A40%3A00.000Z',
   );
@@ -168,7 +193,7 @@ test('shareFeedUrl and shareFeedText keep a start window without a period as it 
     'https://alertdesk.example.com/alerts?cluster=dev' +
     '&started_from=2026-12-18T14%3A28%3A00.123456Z&started_to=2026-12-18T14%3A58%3A00.123456Z';
   expect(shareFeedUrl(f, origin, now)).toBe(url);
-  expect(shareFeedText(f, origin, now, t())).toBe(`Alerts cluster=dev, started 14:28 - 14:58: ${url}`);
+  expect(shareFeedText(f, origin, now, t())).toBe(`Alerts cluster=dev, started Dec 18, 14:28 UTC - 14:58: ${url}`);
 });
 
 // A link may carry a range beside a start window (an old link, an edit by
@@ -182,7 +207,7 @@ test('shareFeedUrl fixes the range and keeps the start window beside it', () => 
       '&started_from=2026-12-18T14%3A28%3A00.123456Z',
   );
   expect(shareFeedText({ range: '7d', started_from: startedFrom }, origin, now, t())).toMatch(
-    /^Alerts started since 14:28 from Dec 11, 15:00 to Dec 18, 15:00: /,
+    /^Alerts started since Dec 18, 14:28 UTC from Dec 11, 15:00 UTC to Dec 18, 15:00: /,
   );
 });
 

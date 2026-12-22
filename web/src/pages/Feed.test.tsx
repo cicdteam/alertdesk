@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { Alert, Dashboard, Page } from '../api/types';
@@ -57,7 +57,7 @@ const row = (id: number) =>
 
 // head is the header row of the group titled title, a link or not.
 const head = (title: string) =>
-  screen.getByText(title, { selector: '.group b, .group b a' }).closest('.group') as HTMLElement;
+  screen.getByText(title, { selector: '.group h2, .group h2 a' }).closest('.group') as HTMLElement;
 
 // tick moves the fake clock and lets the answered fetches settle.
 async function tick(ms: number) {
@@ -428,21 +428,31 @@ test('Feed loads more resolved rows with the cursor', async () => {
   expect(head('web')).toBeTruthy();
 });
 
-test('Feed says when a resolved row was closed by a poll', async () => {
+test('Feed tells how long a resolved row lasted, or when it was last seen if its source was lost or silent since', async () => {
   await load('/alerts', () =>
     json(
       200,
       page([
-        resolved(1, '13:00', '14:05', { resolved_by: 'poll', last_seen_at: '2026-12-18T14:02:00Z' }),
+        resolved(1, '13:00', '14:05', { resolved_by: 'poll', updated_at: '2026-12-18T14:11:00Z' }),
+        resolved(3, '11:00', '11:30', { resolved_by: 'source_removed', updated_at: '2026-12-18T11:31:00Z' }),
         resolved(2, '12:00', '12:06', { app: 'shop' }),
+        resolved(4, '10:00', '10:20', { resolved_by: 'superseded', updated_at: '2026-12-18T10:21:00Z' }),
+        resolved(5, '09:00', '09:10', { resolved_by: 'poll', updated_at: '2026-12-18T12:10:00Z' }),
       ]),
     ),
   );
   for (const toggle of screen.getAllByRole('button', { name: /^Alerts of the group/ })) {
     fireEvent.click(toggle);
   }
-  expect(row(1)?.textContent).toContain('resolved between 14:02 (last confirmation) and 14:05');
-  expect(row(2)?.textContent).toContain('lasted 6m');
+  expect(row(1)?.textContent).toContain('lasted 1h 5m, until 14:05');
+  expect(row(3)?.textContent).toContain('last seen 11:30');
+  expect(row(3)?.textContent).not.toContain('lasted');
+  expect(row(2)?.textContent).toContain('lasted 6m, until 12:06');
+  // Ended unseen between two polls, a new start in its place: as good as a poll.
+  expect(row(4)?.textContent).toContain('lasted 20m, until 10:20');
+  // Closed three hours after it was last seen: it may have burned all along.
+  expect(row(5)?.textContent).toContain('last seen 09:10');
+  expect(row(5)?.textContent).not.toContain('lasted');
 });
 
 test('Feed offers a retry when the first load fails', async () => {
@@ -791,7 +801,12 @@ test('Feed heads a group with its worst severity, a link to it, its cluster, ale
         resolved(2, '13:00', '13:06', shop),
         resolved(3, '12:00', '12:10', { alertname: 'HighErrorRate', ...shop }),
         ...Array.from({ length: 10 }, (_, i) =>
-          resolved(10 + i, `0${i}:00`, `0${i}:05`, { app: 'web', alertname: 'TargetDown' }),
+          resolved(10 + i, `0${i}:00`, `0${i}:05`, {
+            app: 'web',
+            alertname: 'TargetDown',
+            fingerprint: 'same',
+            starts_24h: 10,
+          }),
         ),
         makeAlert({ id: 30, app: '', node: 'worker-1' }),
       ]),
@@ -815,6 +830,33 @@ test('Feed heads a group with its worst severity, a link to it, its cluster, ale
   expect(within(head('TargetDown')).getByRole('link', { name: 'TargetDown' }).getAttribute('href')).toBe(
     '/alerts?alertname=TargetDown&status=firing&group=alert',
   );
+});
+
+// The header tells that something in the group flaps, the row what: once, not
+// at each of its starts.
+test('Feed marks the newest row of a flapping alert in its group', async () => {
+  const flaps = { fingerprint: 'same', starts_24h: 3 };
+  await load('/alerts', () =>
+    json(
+      200,
+      page([
+        makeAlert({ id: 1, starts_at: '2026-12-18T14:50:00Z', ...flaps }),
+        makeAlert({ id: 4 }),
+        resolved(2, '13:00', '13:05', flaps),
+        resolved(3, '12:00', '12:05', flaps),
+      ]),
+    ),
+  );
+  expect([1, 2, 3, 4].filter((id) => row(id)?.querySelector('.badge.notice'))).toEqual([1]);
+});
+
+// Without grouping no header says it.
+test('Feed marks the rows of a flapping alert without grouping', async () => {
+  await load('/alerts?status=firing&group=none', () =>
+    json(200, page([makeAlert({ id: 1, starts_24h: 4 }), makeAlert({ id: 2, starts_24h: 2 })])),
+  );
+  expect(row(1)?.querySelector('.badge.notice')?.textContent).toBe('flapping: 4 in 24\u00a0h');
+  expect(row(2)?.querySelector('.badge.notice')).toBe(null);
 });
 
 test('Feed keeps a reason for no target it has no words for in the title', async () => {
@@ -867,4 +909,35 @@ test('Feed offers the update while paused when only the hidden silenced count ch
   vi.stubGlobal('scrollTo', vi.fn());
   fireEvent.click(screen.getByRole('button', { name: 'Show the update' }));
   expect(screen.getByRole('button', { name: '+2 silenced' })).toBeTruthy();
+});
+
+// Under that filter "firing" on every row says nothing; what else the status
+// tells stays.
+test('Feed says firing on no row when it lists the firing alerts alone', async () => {
+  const items = [
+    makeAlert({ id: 1 }),
+    makeAlert({ id: 2, silenced_by: ['s1'] }),
+    makeAlert({ id: 3, cluster: 'prod-2' }),
+  ];
+  const statuses = () => [1, 2, 3].map((id) => row(id)?.querySelector('.status')?.textContent);
+  await load('/alerts?status=firing&group=none', () => json(200, page(items)));
+  expect(statuses()).toEqual(['', 'silenced', 'state unknown']);
+  cleanup();
+  await load('/alerts?group=none', () => json(200, page(items)));
+  expect(statuses()).toEqual(['firing', 'firingsilenced', 'firingstate unknown']);
+});
+
+test('Feed has a title, a heading for each group and a link past its filters', async () => {
+  await load('/alerts', () => json(200, page([makeAlert({ id: 1 }), makeAlert({ id: 2, app: 'payments' })])));
+  expect(document.title).toBe('Alerts - alertdesk');
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Alerts');
+  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['api', 'payments']);
+  const skip = screen.getByRole('link', { name: 'Skip to the alerts' });
+  // Before the filters.
+  expect(skip.compareDocumentPosition(screen.getByLabelText('Cluster')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(skip);
+  const list = document.activeElement;
+  expect([list?.contains(row(1) ?? null), list?.contains(screen.getByLabelText('Cluster'))]).toEqual([true, false]);
+  // The address stays the one of the filters.
+  expect(location()).toBe('/alerts');
 });

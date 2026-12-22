@@ -129,6 +129,23 @@ test('usePoll skips ticks while the page is hidden', async () => {
   expect([calls(), data()]).toEqual([2, '2']);
 });
 
+// A card opened in a background tab names it by its alert, before it is seen.
+test('usePoll loads a page that is hidden from the start, once', async () => {
+  let hidden = true;
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  const calls = answers(ok(1), ok(2));
+  render(<Probe path="/api/v1/x" />);
+  await tick(0);
+  expect([calls(), data()]).toEqual([1, '1']);
+  await tick(60_000);
+  expect(calls()).toBe(1);
+
+  hidden = false;
+  act(() => document.dispatchEvent(new Event('visibilitychange')));
+  await tick(0);
+  expect([calls(), data()]).toEqual([2, '2']);
+});
+
 test('usePoll waits for a path and refetches when it changes', async () => {
   let paths: string[] = [];
   fetchStub({

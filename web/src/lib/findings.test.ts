@@ -6,7 +6,8 @@ import { beforeEach, expect, test } from 'vitest';
 import type { Alert, Container, Context, LogView, PodsView, PodView } from '../api/types';
 import { initI18n } from '../i18n';
 import { makeAlert } from '../test/alert';
-import { findings, logTail } from './findings';
+import { own } from './feed';
+import { findings, fromSnapshot, logTail, usually, waits } from './findings';
 
 const startsAt = '2026-12-18T14:48:00Z';
 
@@ -19,17 +20,24 @@ const context = (count: number, median: number): Context => ({
   nearby_to: '2026-12-18T15:03:00Z',
   started_here: 1,
   other_clusters: [],
-  earlier: { count, median_seconds: median, self_resolved: 0, started_to: '2026-12-18T14:47:59.999999Z', last: [] },
+  earlier: { count, resolved: count, median_seconds: median, started_to: '2026-12-18T14:47:59.999999Z', last: [] },
   links: { runbook: '', generator: '', grafana: '' },
 });
 
+const reporters = ['kube-state-metrics'];
+
+const snap = (a: Alert, pods?: PodsView) => ({ pods, pod: own(a.labels, reporters).pod });
+
 // rows runs findings in Russian and keeps the key and the text of each row.
 function rows(a: Alert, ctx?: Context, pods?: PodsView): [string, string][] {
-  return findings(a, ctx, i18n.getFixedT('ru'), pods).map((r) => [r.key, r.text]);
+  return findings(a, ctx, i18n.getFixedT('ru'), snap(a, pods)).map((r) => [r.key, r.text]);
 }
 
 // The rows that do not depend on the snapshot summary.
 const resolved = { status: 'resolved' as const, ends_at: '2026-12-18T14:58:00Z' };
+
+// The last rollout was long before the alert.
+const rollout_at = '2026-12-11T10:00:00Z';
 
 beforeEach(async () => {
   await initI18n('ru');
@@ -88,14 +96,42 @@ test('findings keeps the order of the rows', () => {
 });
 
 test('findings says no restarts and no deploy for pods that did not restart', () => {
-  expect(rows(alert({ ...resolved, hint: { pods: 2 } }))).toEqual([
+  const pods: PodsView = {
+    total: 2,
+    pods: [pod('checkout-1', 0, { state: 'running' }), pod('checkout-2', 0, { state: 'terminated', state_reason: 'Completed' })],
+  };
+  expect(rows(alert({ ...resolved, hint: { pods: 2, rollout_at } }), undefined, pods)).toEqual([
     ['crash', 'нет'],
     ['deploy', 'не было за 1\u00a0ч'],
   ]);
 });
 
+// A Job has no rollouts, and those of a workload may be unread: no claim.
+test('findings says nothing of a deploy when no rollout is known', () => {
+  const keys = (hint: Alert['hint']) => rows(alert({ ...resolved, hint })).map(([key]) => key);
+  expect(keys({ pods: 2, restarts: 1 })).toEqual(['crash']);
+  expect(keys({ pods: 2, restarts: 1, rollout_at })).toEqual(['crash', 'deploy']);
+});
+
+// The container of a failed Job ended and is not restarted: the summary
+// counts no restart, but it did crash.
+test('findings tells the end of a container that no restart counts', () => {
+  const failed = { state: 'terminated', state_reason: 'Error' };
+  const pods: PodsView = {
+    total: 3,
+    pods: [pod('backup-1', 0, failed), pod('backup-2', 0, failed), pod('backup-3', 0, { state: 'running' })],
+  };
+  const of = (name: string, hint: Alert['hint'], p?: PodsView) =>
+    rows(alert({ ...resolved, labels: { pod: name }, hint }), undefined, p);
+  expect(of('', { pods: 3 }, pods)).toEqual([['crash', 'Error, по всем подам']]);
+  expect(of('backup-1', { pods: 3 }, pods)).toEqual([['crash', 'Error']]);
+  expect(of('backup-3', { pods: 3 }, pods)).toEqual([['crash', 'нет']]);
+  // Until the pods load it is not known that nothing crashed.
+  expect(of('', { pods: 3 })).toEqual([]);
+});
+
 test('findings claims nothing about all pods past a cut list', () => {
-  expect(rows(alert({ ...resolved, hint: { pods: 500, more_pods: true } }))).toEqual([
+  expect(rows(alert({ ...resolved, hint: { pods: 500, more_pods: true, rollout_at } }))).toEqual([
     ['crash', 'проверены первые 500 подов'],
     ['deploy', 'не было за 1\u00a0ч'],
   ]);
@@ -105,7 +141,7 @@ test('findings claims nothing about all pods past a cut list', () => {
 
 test('findings tells the wait of a pod instead of no crashes', () => {
   const got = findings(
-    alert({ ...resolved, hint: { pods: 1, waiting: { reason: 'ImagePullBackOff', image: 'r/x:0' } } }),
+    alert({ ...resolved, hint: { pods: 1, waiting: { reason: 'ImagePullBackOff', image: 'r/x:0' }, rollout_at } }),
     undefined,
     i18n.getFixedT('ru'),
   );
@@ -137,7 +173,7 @@ const checkout: PodsView = {
 };
 
 test("findings counts the crashes of the alert's own pod", () => {
-  const a = alert({ ...resolved, labels: { pod: 'checkout-1' }, hint: { pods: 2, restarts: 24 } });
+  const a = alert({ ...resolved, labels: { pod: 'checkout-1' }, hint: { pods: 2, restarts: 24, rollout_at } });
   expect(rows(a, undefined, checkout)).toEqual([
     ['crash', 'OOMKilled x12, код выхода 137'],
     ['limit', '32Mi'],
@@ -146,7 +182,7 @@ test("findings counts the crashes of the alert's own pod", () => {
   // A reporter's alert is about its exported pod.
   const reported = alert({
     ...resolved,
-    labels: { pod: 'ksm-1', exported_pod: 'checkout-2' },
+    labels: { pod: 'ksm-1', container: 'kube-state-metrics', exported_pod: 'checkout-2' },
     hint: { pods: 2, restarts: 24 },
   });
   expect(rows(reported, undefined, checkout)[0]).toEqual(['crash', '12 рестартов']);
@@ -227,6 +263,39 @@ test('findings tells how often the alert fired before and how long it usually la
   expect(rows(alert(resolved), context(6, 22 * 60))).toEqual([['earlier', '6 раз, обычно 22\u00a0мин']]);
 });
 
+// What is usual takes 3 firings that ended, not 3 firings: of those that
+// still fire, or whose end is not known, the median says nothing.
+test('usually takes its number from the earlier firings that ended', () => {
+  const e = { count: 6, median_seconds: 22 * 60, started_to: startsAt, last: [] };
+  expect(usually({ ...e, resolved: 2 }, i18n.getFixedT('ru'))).toEqual([]);
+  expect(usually({ ...e, resolved: 3 }, i18n.getFixedT('ru'))).toEqual(['обычно 22\u00a0мин']);
+});
+
+// The findings are dated by the snapshot only when one of them is of it.
+test('fromSnapshot tells the findings of the snapshot from those of now', () => {
+  const of = (a: Alert) => fromSnapshot(findings(a, context(6, 60), i18n.getFixedT('ru')));
+  expect(of(alert())).toBe(false);
+  expect(of(alert({ hint: { no_target: 'not found' } }))).toBe(false);
+  expect(of(alert({ hint: { pods: 1, restarts: 1 } }))).toBe(true);
+  expect(of(alert({ hint: { node_conditions: ['DiskPressure'] } }))).toBe(true);
+});
+
+test("waits looks at the alert's own pod before all the pods of the summary", () => {
+  const waiting = { reason: 'ImagePullBackOff' };
+  const pods: PodsView = {
+    total: 2,
+    pods: [pod('checkout-1', 0, { state: 'waiting', state_reason: 'ImagePullBackOff' }), pod('checkout-2', 4)],
+  };
+  // A neighbor's restarts do not make the pod one that ran.
+  const h = { pods: 2, restarts: 4, waiting };
+  expect(waits(h, { pods, pod: 'checkout-1' })).toBe(true);
+  expect(waits(h, { pods, pod: 'checkout-2' })).toBe(false);
+  expect(waits(h, {})).toBe(false);
+  expect(waits({ pods: 2, waiting }, {})).toBe(true);
+  expect(waits({ pods: 2 }, {})).toBe(false);
+  expect(waits(undefined, {})).toBe(false);
+});
+
 test('findings says a firing alert without a silence is not silenced', () => {
   expect(rows(alert())).toEqual([['silenced', 'нет']]);
 });
@@ -253,13 +322,22 @@ test('logTail keeps the last 10 lines of the first log', () => {
     {},
     i18n.getFixedT('ru'),
   );
-  expect(got).toEqual({ title: 'последние 10 строк лога payments-1/app, прошлый запуск', lines: lines.slice(20) });
+  expect(got).toEqual({
+    title: 'последние 10 строк лога payments-1/app, прошлый запуск',
+    lines: lines.slice(20),
+    own: false,
+  });
 });
 
 // The snapshot may hold the logs of other pods of the app, or of a sidecar.
 test.each([
   ['the log of the pod and container of the alert', { pod: 'payments-2', container: 'app' }, 'b-app'],
-  ['the log of the pod of a reporter alert', { pod: 'vmagent-0', exported_pod: 'payments-2' }, 'b-sidecar'],
+  ['the log of the pod of a reporter alert', { pod: 'ksm-1', exported_pod: 'payments-2' }, 'b-sidecar'],
+  [
+    'the log of the pod of a reporter alert, whose container is not the one of the pod',
+    { pod: 'ksm-1', container: 'kube-state-metrics', exported_pod: 'payments-2' },
+    'b-sidecar',
+  ],
   ['the log of the pod when the alert names no container', { pod: 'payments-2' }, 'b-sidecar'],
   ['the first log when none is of the pod', { pod: 'payments-9' }, 'a-app'],
   ['the first log when none is of the container', { pod: 'payments-2', container: 'db' }, 'a-app'],
@@ -269,13 +347,14 @@ test.each([
     log({ pod: 'payments-2', container: 'sidecar', text: 'b-sidecar' }),
     log({ pod: 'payments-2', text: 'b-app' }),
   ];
-  expect(logTail(logs, labels, i18n.getFixedT('ru'))?.lines).toEqual([want]);
+  expect(logTail(logs, own(labels, reporters), i18n.getFixedT('ru'))?.lines).toEqual([want]);
 });
 
 test('logTail skips empty lines and counts the lines it keeps', () => {
   expect(logTail([log({ text: 'a\n\n  \nb\n' })], {}, i18n.getFixedT('ru'), 3)).toEqual({
     title: 'последние 2 строки лога payments-1/app',
     lines: ['a', 'b'],
+    own: false,
   });
 });
 
@@ -298,8 +377,14 @@ test.each([
     { pod: 'ksm-1', exported_pod: 'checkout-1' },
     'последние 2 строки лога checkout-1/app',
   ],
+  [
+    'the log of an alert about a Deployment, with the pod of its reporter',
+    log({ pod: 'checkout-1' }),
+    { pod: 'ksm-1', container: 'kube-state-metrics', deployment: 'checkout' },
+    'последние 2 строки лога checkout-1/app',
+  ],
 ])('logTail titles %s by its pod and container', (_, l, labels, want) => {
-  expect(logTail([{ ...l, text: 'a\nb' }], labels, i18n.getFixedT('ru'))?.title).toBe(want);
+  expect(logTail([{ ...l, text: 'a\nb' }], own(labels, reporters), i18n.getFixedT('ru'))?.title).toBe(want);
 });
 
 test.each([

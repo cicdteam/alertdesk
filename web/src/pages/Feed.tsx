@@ -9,13 +9,16 @@ import type { Alert, ClusterRow, Page } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { SilenceButton } from '../components/SilenceButton';
+import { SkipLink } from '../components/SkipLink';
 import { FilterBar } from '../feed/FilterBar';
-import { appName, groupAlerts, keepUnchanged, subject, type Group, type GroupMode } from '../lib/feed';
+import { appName, flapping, groupAlerts, keepUnchanged, subject, type Group, type GroupMode } from '../lib/feed';
 import { apiQuery, feedUrl, parseFeed, type FeedFilters } from '../lib/feedUrl';
 import { formatDuration, formatTime } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
+import { endText } from '../lib/share';
 import { useClusterStates } from '../lib/useClusterStates';
 import { usePoll } from '../lib/usePoll';
+import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { SilenceDialog } from '../silence/SilenceDialog';
 
@@ -28,26 +31,33 @@ type Silencing = { alert: Alert; preset: 'alert' | 'app' | 'deployment' | 'node'
 const shownRows = 5;
 
 // AlertRow is one alert: its start, severity, a link to its card, what it
-// is about, the reason, its status and, while it fires and with the right, a
-// Silence of it alone. Memoized: a poll answer keeps the objects of unchanged alerts, so
-// their rows do not render again. Grouped by alert or not grouped, no header
-// names the cluster and the app, so the object names them.
+// is about, the reason, its status (in a list of firing alerts alone only
+// what it tells beyond that), whether it flaps and, while it fires and with
+// the right, a Silence of it alone. Memoized: a poll answer keeps the objects
+// of unchanged alerts, so their rows do not render again. Grouped by alert or
+// not grouped, no header names the cluster and the app, so the object names
+// them.
 const AlertRow = memo(function AlertRow({
   a,
   state,
   mode,
   order,
+  allFiring,
+  flap,
   onSilence,
 }: {
   a: Alert;
   state?: ClusterRow['state'];
   mode: GroupMode;
   order: string[];
+  allFiring: boolean;
+  flap: boolean; // may say that a flaps: no row of it stands above
   onSilence: (s: Silencing) => void;
 }) {
   const { t } = useTranslation();
-  const { can_silence } = useSession().me;
-  const where = subject(a)?.[1];
+  const { me, settings } = useSession();
+  const { can_silence } = me;
+  const where = subject(a, settings.reporter_containers)?.[1];
   const app = appName(a.app, a.labels.namespace);
   // Each part wraps as a whole while it fits the cell (styles.css).
   const object = (mode === 'app' ? [where || app] : [a.cluster, app, where]).filter(Boolean);
@@ -76,16 +86,9 @@ const AlertRow = memo(function AlertRow({
         {reason}
       </td>
       <td className="status">
-        <StatusBadge alert={a} clusterState={state} />
-        {a.status === 'resolved' &&
-          a.ends_at &&
-          (a.resolved_by && a.resolved_by !== 'am' ? (
-            <span>{t('feed.resolvedBetween', { from: formatTime(a.last_seen_at), to: formatTime(a.ends_at) })}</span>
-          ) : (
-            <span>
-              {t('feed.lasted', { duration: formatDuration(Date.parse(a.ends_at) - Date.parse(a.starts_at)) })}
-            </span>
-          ))}
+        <StatusBadge alert={a} clusterState={state} allFiring={allFiring} />
+        {a.status === 'resolved' && <span>{endText(a, t)}</span>}
+        {flap && flapping(a) > 0 && <span className="badge notice">{t('feed.flap', { n: flapping(a) })}</span>}
       </td>
       <td className="act">
         {/* Without pod, node and app the label ends at the alertname. */}
@@ -189,7 +192,7 @@ function GroupView({
           </button>
           <SeverityBadge severity={g.worst} order={order} />
           {/* Only an app group goes without a title: neither app nor node. */}
-          <b>{link ? <Link to={link}>{g.title}</Link> : t('feed.noApp')}</b>
+          <h2>{link ? <Link to={link}>{g.title}</Link> : t('feed.noApp')}</h2>
           {mode === 'app' && first && (
             <>
               <span className="muted">{first.cluster}</span>
@@ -228,13 +231,15 @@ function GroupView({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((a) => (
+                {rows.map((a, i) => (
                   <AlertRow
                     key={a.id}
                     a={a}
                     state={states[a.cluster]}
                     mode={mode}
                     order={order}
+                    allFiring={f.status === 'firing'}
+                    flap={rows.findIndex((r) => r.fingerprint === a.fingerprint && r.source === a.source) === i}
                     onSilence={onSilence}
                   />
                 ))}
@@ -316,7 +321,7 @@ function FeedList({
   const [moreFailed, setMoreFailed] = useState(false);
   const scrolled = useSyncExternalStore(subscribeScroll, scrolledDown);
   const [silencing, setSilencing] = useState<Silencing>();
-  const groups = useMemo(() => (view ? groupAlerts(view.items, mode, order, view.at) : []), [view, mode, order]);
+  const groups = useMemo(() => (view ? groupAlerts(view.items, mode, order) : []), [view, mode, order]);
   // Only a shown group the user opened pauses: the groups with firing rows
   // are open by default, and pausing for them would keep the list still.
   const paused =
@@ -421,6 +426,7 @@ export function Feed() {
   const { search } = useLocation();
   const navigate = useNavigate();
   const f = useMemo(() => parseFeed(new URLSearchParams(search)), [search]);
+  useTitle(`${t('nav.alerts')} - alertdesk`);
   const states = useClusterStates();
   const [paused, setPaused] = useState(false);
   // The groups the user opened or closed, by key: they stay so across
@@ -431,6 +437,8 @@ export function Feed() {
   const set = (patch: FeedFilters) => void navigate(feedUrl({ ...f, ...patch }), { replace: true });
   return (
     <div className="feed">
+      <h1 className="sr-only">{t('nav.alerts')}</h1>
+      <SkipLink to="alerts">{t('feed.skip')}</SkipLink>
       <FilterBar
         f={f}
         set={set}
@@ -445,18 +453,20 @@ export function Feed() {
           {t('feed.paused')}
         </p>
       )}
-      <FeedList
-        // A new filter is a new list; a new grouping arranges the same rows.
-        key={feedUrl({ ...f, group: undefined })}
-        f={f}
-        mode={f.group ?? 'app'}
-        paused={paused}
-        overrides={overrides}
-        onToggle={(key, open) => setOverrides((o) => new Map(o).set(key, open))}
-        onSilencedHidden={setSilencedHidden}
-        states={states}
-        order={settings.severity_order}
-      />
+      <div id="alerts" tabIndex={-1}>
+        <FeedList
+          // A new filter is a new list; a new grouping arranges the same rows.
+          key={feedUrl({ ...f, group: undefined })}
+          f={f}
+          mode={f.group ?? 'app'}
+          paused={paused}
+          overrides={overrides}
+          onToggle={(key, open) => setOverrides((o) => new Map(o).set(key, open))}
+          onSilencedHidden={setSilencedHidden}
+          states={states}
+          order={settings.severity_order}
+        />
+      </div>
     </div>
   );
 }

@@ -6,6 +6,7 @@
     "reload": "Обновить страницу"
   },
   "nav": {
+    "skip": "К содержимому",
     "dashboard": "Дашборд",
     "alerts": "Алерты",
     "rules": "Правила",
@@ -61,8 +62,8 @@
     "noRestarts": "без рестартов",
     "firstPods": "проверены первые 500 подов",
     "waiting": "ожидание {{reason}}",
-    "deployBefore": "деплой за {{min}}\u00a0мин до начала",
-    "deployAfter": "деплой через {{min}}\u00a0мин после начала",
+    "deployBefore": "деплой за {{time}} до начала",
+    "deployAfter": "деплой через {{time}} после начала",
     "endpoints": "эндпоинты: готово {{ready}}/{{total}}",
     "node": "нода: {{conditions}}"
   },
@@ -75,7 +76,9 @@
   },
   "text": {
     "more": "ещё",
-    "less": "свернуть"
+    "less": "свернуть",
+    "copy": "копировать",
+    "command": "Команда для копирования"
   },
   "poll": {
     "failed": "Не удалось загрузить данные.",
@@ -111,6 +114,10 @@
     "onNodes_other": "на {{count}} нодах",
     "wholeCluster": "кластер",
     "chronic": "Горят дольше суток",
+    "objects_one": "{{count}} объект",
+    "objects_few": "{{count}} объекта",
+    "objects_many": "{{count}} объектов",
+    "objects_other": "{{count}} объекта",
     "resolved": "Закрылись за 12\u00a0ч:",
     "noisy": "Чаще всего начинались за 24\u00a0ч:",
     "moreRows": "ещё {{count}}",
@@ -129,7 +136,7 @@
       "cluster": "Кластер",
       "severity": "Важность",
       "alerts": "Алерты",
-      "since": "С",
+      "since": "Горит с",
       "reason": "Причина",
       "action": "Действие"
     },
@@ -138,8 +145,8 @@
     "refresh": "Обновить {{cluster}}"
   },
   "share": {
-    "firing": "{{alertname}} {{where}}, firing {{since}}: {{url}}",
-    "resolved": "{{alertname}} {{where}}, закрыт, длился {{duration}}: {{url}}",
+    "firing": "firing с {{time}}",
+    "resolved": "resolved, {{end}}",
     "feed": "Алерты {{filters}} с {{from}} по {{to}}: {{url}}",
     "feedAll": "Алерты с {{from}} по {{to}}: {{url}}",
     "feedNoWindow": "Алерты {{filters}}: {{url}}",
@@ -147,6 +154,7 @@
     "inhibited": "включая подавленные"
   },
   "feed": {
+    "skip": "К алертам",
     "filters": "Фильтры",
     "filtersCount_one": "Фильтры ({{count}})",
     "filtersCount_few": "Фильтры ({{count}})",
@@ -188,8 +196,8 @@
     "silence": "Заглушить",
     "silenceRow": "Заглушить {{alertname}} {{where}}",
     "silenceGroup": "Заглушить {{title}}",
-    "lasted": "длился {{duration}}",
-    "resolvedBetween": "закрыт между {{from}} (последнее подтверждение) и {{to}}",
+    "lasted": "длился {{duration}}, до {{time}}",
+    "lastSeen": "последний раз виден {{time}}",
     "loadMore": "Загрузить ещё закрытые",
     "more": "ещё {{n}}",
     "new_one": "{{count}} новый",
@@ -230,7 +238,7 @@
     "retry": "Повторить снимок",
     "retryFailed": "Не удалось поставить снимок в очередь",
     "taken": "Снят в {{time}}",
-    "takenBefore": "снят до начала алерта (при прошлом срабатывании)",
+    "takenBefore": "снят до начала этого алерта, по более раннему",
     "notTakenWhy": "Не снят: {{reason}}.",
     "target": "Цель: {{target}}",
     "byLabel": "по лейблу {{name}}",
@@ -247,7 +255,7 @@
     "node": "нода {{node}}",
     "nodeVia": "нода {{node}} (из {{via}})",
     "podGone": "исходного пода уже нет",
-    "reporter": "репортер {{pod}}, {{ready}}, рестартов {{restarts}}",
+    "reporter": "экспортёр {{pod}}, {{ready}}, рестартов {{restarts}}",
     "ready": "готов",
     "notReady": "не готов",
     "none": "нет",
@@ -286,7 +294,7 @@
       "time": "Время",
       "type": "Тип",
       "object": "Объект",
-      "count": "Сколько",
+      "count": "Раз",
       "message": "Сообщение",
       "phase": "Фаза",
       "node": "Нода",
@@ -303,7 +311,8 @@
     "image": "образ <v>{{images}}</v>",
     "previous": "(прошлый запуск)",
     "current": "(текущий)",
-    "cut": "старые строки обрезаны"
+    "cut": "старые строки обрезаны",
+    "emptyLog": "лог пуст"
   },
   "graph": {
     "title": "График",
@@ -323,10 +332,11 @@
     "query": "Запрос",
     "sent": "Отправлен в TSDB:",
     "expr": "Выражение правила:",
-    "now": "сейчас {{value}}",
+    "at": "{{value}} на {{time}}",
     "rising": "растёт",
     "falling": "падает",
-    "fireBand": "красным - время горения"
+    "fireBand": "красным - время горения",
+    "noPoints": "Данных за это время нет"
   },
   "logs": {
     "title": "Логи вокруг начала",
@@ -368,7 +378,7 @@
     "never": "раньше не срабатывал",
     "runbook": "Runbook",
     "grafana": "Grafana",
-    "generator": "Генератор",
+    "generator": "Источник",
     "kibana": "Kibana",
     "rule": "Правило",
     "labels": "Лейблы",
@@ -389,10 +399,10 @@
     "times_few": "{{count}} раза за срок хранения",
     "times_many": "{{count}} раз за срок хранения",
     "times_other": "{{count}} раза за срок хранения",
-    "selfResolved_one": "{{count}} закрылся сам",
-    "selfResolved_few": "{{count}} закрылись сами",
-    "selfResolved_many": "{{count}} закрылись сами",
-    "selfResolved_other": "{{count}} закрылись сами",
+    "resolved_one": "{{count}} закрылся",
+    "resolved_few": "{{count}} закрылись",
+    "resolved_many": "{{count}} закрылись",
+    "resolved_other": "{{count}} закрылись",
     "silencedBy": "заглушил {{who}} до {{time}}",
     "otherClusters": "в других кластерах:",
     "started": "начало {{time}}",
@@ -401,7 +411,6 @@
       "alert": "алерт",
       "cluster": "кластер",
       "namespace": "namespace",
-      "app": "приложение",
       "pod": "под",
       "node": "нода",
       "owner": "владелец",
@@ -431,14 +440,15 @@
     "snapshot": {
       "received_resolved": "не снят, алерт пришёл уже закрытым",
       "suppressed": "не снят, алерт пришёл подавленным",
-      "skipped": "не снят, для цели этого алерта снимки выключены"
+      "skipped": "не снят, для цели этого алерта снимки выключены",
+      "why": "не снят: {{reason}}"
     },
     "no": "нет",
     "waiting": "{{reason}}, образ {{image}}",
     "allPods": "по всем подам",
     "noDeploy": "не было за 1\u00a0ч",
-    "before": "за {{min}}\u00a0мин до начала",
-    "after": "через {{min}}\u00a0мин после начала",
+    "before": "за {{time}} до начала",
+    "after": "через {{time}} после начала",
     "ready": "готово {{ready}} из {{total}}",
     "times_one": "{{count}} раз",
     "times_few": "{{count}} раза",
@@ -450,10 +460,12 @@
     "tail_many": "последние {{count}} строк лога {{log}}",
     "tail_other": "последние {{count}} строки лога {{log}}",
     "previous": "прошлый запуск",
-    "otherPod": "соседний под"
+    "otherPod": "соседний под",
+    "asOf": "по снимку от {{time}}",
+    "asOfAgo": "по снимку от {{time}} ({{ago}} назад)"
   },
   "resolve": {
-    "notYet": "Ещё не получен: alertdesk опрашивает Alertmanager раз в минуту",
+    "notYet": "alertdesk ещё не получил этот алерт. Страница проверяет сама и откроет его, как только он придёт.",
     "expired": "Удалён по сроку хранения",
     "bad": "Неверная ссылка"
   },
@@ -463,7 +475,7 @@
   },
   "silence": {
     "title": "Заглушить алерт",
-    "extendTitle": "Изменить заглушение",
+    "extendTitle": "Продлить заглушение",
     "loading": "Загружаем пресеты",
     "loadingAlert": "Загружаем алерт",
     "alertGone": "Этого алерта больше нет.",
@@ -565,8 +577,12 @@
     "active_few": "{{count}} активных",
     "active_many": "{{count}} активных",
     "active_other": "{{count}} активных",
-    "health": "здоровье {{health}}",
-    "for": "держится {{duration}}",
+    "health": {
+      "ok": "вычисляется",
+      "err": "ошибка вычисления",
+      "unknown": "ещё не вычислялось"
+    },
+    "for": "ждёт {{duration}}",
     "noSeverity": "нет severity",
     "noRunbook": "нет runbook",
     "evaluated": "вычислено {{time}}",

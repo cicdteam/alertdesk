@@ -6,6 +6,7 @@
     "reload": "Reload the page"
   },
   "nav": {
+    "skip": "Skip to the content",
     "dashboard": "Dashboard",
     "alerts": "Alerts",
     "rules": "Rules",
@@ -57,8 +58,8 @@
     "noRestarts": "no restarts",
     "firstPods": "checked the first 500 pods",
     "waiting": "waiting: {{reason}}",
-    "deployBefore": "deploy {{min}}\u00a0min before",
-    "deployAfter": "deploy {{min}}\u00a0min after",
+    "deployBefore": "deploy {{time}} before",
+    "deployAfter": "deploy {{time}} after",
     "endpoints": "endpoints {{ready}}/{{total}} ready",
     "node": "node: {{conditions}}"
   },
@@ -71,7 +72,9 @@
   },
   "text": {
     "more": "more",
-    "less": "less"
+    "less": "less",
+    "copy": "copy",
+    "command": "Command to copy"
   },
   "poll": {
     "failed": "Could not load the data.",
@@ -101,6 +104,8 @@
     "onNodes_other": "on {{count}} nodes",
     "wholeCluster": "cluster",
     "chronic": "Firing over a day",
+    "objects_one": "{{count}} object",
+    "objects_other": "{{count}} objects",
     "resolved": "Resolved in 12\u00a0h:",
     "noisy": "Most often started in 24\u00a0h:",
     "moreRows": "{{count}} more",
@@ -117,7 +122,7 @@
       "cluster": "Cluster",
       "severity": "Severity",
       "alerts": "Alerts",
-      "since": "Since",
+      "since": "Firing since",
       "reason": "Reason",
       "action": "Action"
     },
@@ -126,8 +131,8 @@
     "refresh": "Refresh {{cluster}}"
   },
   "share": {
-    "firing": "{{alertname}} {{where}}, firing {{since}}: {{url}}",
-    "resolved": "{{alertname}} {{where}}, resolved, lasted {{duration}}: {{url}}",
+    "firing": "firing since {{time}}",
+    "resolved": "resolved, {{end}}",
     "feed": "Alerts {{filters}} from {{from}} to {{to}}: {{url}}",
     "feedAll": "Alerts from {{from}} to {{to}}: {{url}}",
     "feedNoWindow": "Alerts {{filters}}: {{url}}",
@@ -135,6 +140,7 @@
     "inhibited": "including inhibited"
   },
   "feed": {
+    "skip": "Skip to the alerts",
     "filters": "Filters",
     "filtersCount_one": "Filters ({{count}})",
     "filtersCount_other": "Filters ({{count}})",
@@ -174,8 +180,8 @@
     "silence": "Silence",
     "silenceRow": "Silence {{alertname}} {{where}}",
     "silenceGroup": "Silence {{title}}",
-    "lasted": "lasted {{duration}}",
-    "resolvedBetween": "resolved between {{from}} (last confirmation) and {{to}}",
+    "lasted": "lasted {{duration}}, until {{time}}",
+    "lastSeen": "last seen {{time}}",
     "loadMore": "Load more resolved",
     "more": "{{n}} more",
     "new_one": "{{count}} new",
@@ -214,7 +220,7 @@
     "retry": "Retry snapshot",
     "retryFailed": "Could not queue the snapshot",
     "taken": "Taken at {{time}}",
-    "takenBefore": "taken before the alert started (at an earlier firing)",
+    "takenBefore": "taken before this alert started, for an earlier one",
     "notTakenWhy": "Not taken: {{reason}}.",
     "target": "Target: {{target}}",
     "byLabel": "by label {{name}}",
@@ -231,7 +237,7 @@
     "node": "node {{node}}",
     "nodeVia": "node {{node}} (from {{via}})",
     "podGone": "original pod is gone",
-    "reporter": "reporter {{pod}}, {{ready}}, restarts {{restarts}}",
+    "reporter": "exporter {{pod}}, {{ready}}, restarts {{restarts}}",
     "ready": "ready",
     "notReady": "not ready",
     "none": "none",
@@ -283,7 +289,8 @@
     "image": "image <v>{{images}}</v>",
     "previous": "(previous run)",
     "current": "(current)",
-    "cut": "older lines cut"
+    "cut": "older lines cut",
+    "emptyLog": "the log is empty"
   },
   "graph": {
     "title": "Graph",
@@ -301,10 +308,11 @@
     "query": "Query",
     "sent": "Sent to the TSDB:",
     "expr": "Rule expression:",
-    "now": "now {{value}}",
+    "at": "{{value}} at {{time}}",
     "rising": "rising",
     "falling": "falling",
-    "fireBand": "red - firing time"
+    "fireBand": "red - firing time",
+    "noPoints": "No data for this time"
   },
   "logs": {
     "title": "Logs around the start",
@@ -341,7 +349,7 @@
     "never": "no earlier firings",
     "runbook": "Runbook",
     "grafana": "Grafana",
-    "generator": "Generator",
+    "generator": "Source",
     "kibana": "Kibana",
     "rule": "Rule",
     "labels": "Labels",
@@ -357,8 +365,8 @@
     "earlierTitleNode": "History of this alert on node {{node}}",
     "times_one": "{{count}} time over the retention",
     "times_other": "{{count}} times over the retention",
-    "selfResolved_one": "{{count}} resolved by itself",
-    "selfResolved_other": "{{count}} resolved by themselves",
+    "resolved_one": "{{count}} resolved",
+    "resolved_other": "{{count}} resolved",
     "silencedBy": "silenced by {{who}} until {{time}}",
     "otherClusters": "in other clusters:",
     "started": "started {{time}}",
@@ -367,7 +375,6 @@
       "alert": "alert",
       "cluster": "cluster",
       "namespace": "namespace",
-      "app": "app",
       "pod": "pod",
       "node": "node",
       "owner": "owner",
@@ -397,14 +404,15 @@
     "snapshot": {
       "received_resolved": "not taken, the alert was already resolved when it arrived",
       "suppressed": "not taken, the alert was inhibited when it arrived",
-      "skipped": "not taken, snapshots are off for this alert's target"
+      "skipped": "not taken, snapshots are off for this alert's target",
+      "why": "not taken: {{reason}}"
     },
     "no": "no",
     "waiting": "{{reason}}, image {{image}}",
     "allPods": "across all pods",
     "noDeploy": "none in 1\u00a0h",
-    "before": "{{min}}\u00a0min before the start",
-    "after": "{{min}}\u00a0min after the start",
+    "before": "{{time}} before the start",
+    "after": "{{time}} after the start",
     "ready": "{{ready}} of {{total}} ready",
     "times_one": "{{count}} time",
     "times_other": "{{count}} times",
@@ -412,10 +420,12 @@
     "tail_one": "last {{count}} log line of {{log}}",
     "tail_other": "last {{count}} log lines of {{log}}",
     "previous": "previous run",
-    "otherPod": "another pod"
+    "otherPod": "another pod",
+    "asOf": "from the snapshot taken at {{time}}",
+    "asOfAgo": "from the snapshot taken at {{time}} ({{ago}} ago)"
   },
   "resolve": {
-    "notYet": "Not received yet: alertdesk polls Alertmanager every minute",
+    "notYet": "alertdesk has not received this alert yet. The page keeps checking and opens it once it arrives.",
     "expired": "Deleted by the retention period",
     "bad": "Bad link"
   },
@@ -425,7 +435,7 @@
   },
   "silence": {
     "title": "Silence the alert",
-    "extendTitle": "Change the silence",
+    "extendTitle": "Extend the silence",
     "loading": "Loading the presets",
     "loadingAlert": "Loading the alert",
     "alertGone": "This alert is gone.",
@@ -521,7 +531,11 @@
     },
     "active_one": "{{count}} active",
     "active_other": "{{count}} active",
-    "health": "health {{health}}",
+    "health": {
+      "ok": "evaluates",
+      "err": "fails to evaluate",
+      "unknown": "not evaluated yet"
+    },
     "for": "for {{duration}}",
     "noSeverity": "no severity",
     "noRunbook": "no runbook",

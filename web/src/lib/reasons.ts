@@ -67,15 +67,32 @@ export function noTargetText(raw: string, t: TFunction): { text: string; raw?: s
   return r.raw || saysNoTarget.has(raw) ? r : { text: t('hint.noTarget', { reason: r.text }) };
 }
 
-// targetLine says in words what the snapshot of an alert with labels
-// looked at and by which of its labels. Alerts about the pods of one owner,
-// and about the owner itself, share a snapshot: when it was taken by a pod
-// other than the alert's own, it says that instead. An alert without a pod
+// These come from the labels of the alert or from how the object is made:
+// looking again finds the same.
+const lasting = new Set([
+  'no target in labels',
+  'instance is not a node',
+  'workload selector uses matchExpressions',
+  'service has no selector',
+  'route rule has no service backends',
+]);
+
+// mayFindTarget tells whether a snapshot that found no target for the reason
+// raw may find one when taken again.
+export function mayFindTarget(raw: string | undefined): boolean {
+  return !lasting.has(raw ?? '');
+}
+
+// targetLine says in words what the snapshot of an alert with labels, about
+// the pod own if one, looked at and by which of its labels. Alerts about the
+// pods of one owner, and about the owner itself, share a snapshot: when it was
+// taken by a pod other than own, it says that instead. An alert without a pod
 // is about the owner: no pod of it is another's. Empty without a target.
 export function targetLine(
   tg: TargetView,
   owner: OwnerView | undefined,
   labels: Record<string, string>,
+  own: string | undefined,
   t: TFunction,
 ): string {
   if (tg.kind === 'none') {
@@ -83,8 +100,6 @@ export function targetLine(
   }
   const name = [tg.namespace, tg.name].filter(Boolean).join('/');
   const pod = tg.focus || (tg.kind === 'pod' ? tg.name : undefined);
-  // The planner reads exported_pod first: the pod a reporter tells about.
-  const own = labels.exported_pod || labels.pod;
   if (pod && own && pod !== own) {
     const w = owner?.workload;
     const by = [tg.namespace, pod].filter(Boolean).join('/');

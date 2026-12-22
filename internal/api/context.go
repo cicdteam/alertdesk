@@ -90,7 +90,7 @@ func getContext(cfg *config.Config, rd Reader, d Deps) http.HandlerFunc {
 			StartedHere:    started[a.Cluster],
 			OtherClusters:  screens.OtherClusters(started, a.Cluster),
 			Earlier: screens.Earlier{
-				Count: stats.Count, MedianSeconds: stats.MedianSeconds, SelfResolved: stats.SelfResolved, Last: screens.Briefs(last),
+				Count: stats.Count, Resolved: stats.Resolved, MedianSeconds: stats.MedianSeconds, Last: screens.Briefs(last),
 				StartedTo: a.StartsAt.Add(-time.Microsecond),
 			},
 			Links: screens.LinksOf(a, cl.GrafanaURL, start.Add(-grafanaBefore), cmp.Or(a.EndsAt, d.Now()).Add(grafanaAfter)),

@@ -6,6 +6,7 @@ import i18n from 'i18next';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { Document, OwnerView, PodView, SnapshotResponse, SnapshotStatus, TargetView } from '../api/types';
 import { initI18n } from '../i18n';
+import { own } from '../lib/feed';
 import { fetchStub, json } from '../test/fetchStub';
 import { SnapshotSection } from './SnapshotSection';
 
@@ -174,7 +175,13 @@ const ownLabels: Labels = { namespace: 'shop', deployment: 'checkout' };
 async function show(labels = ownLabels, startsAt = '2026-12-18T14:48:00Z') {
   const reported: unknown[] = [];
   const r = render(
-    <SnapshotSection id={7} labels={labels} startsAt={startsAt} onSnapshot={(s) => reported.push(s)} />,
+    <SnapshotSection
+      id={7}
+      labels={labels}
+      pod={own(labels, ['kube-state-metrics']).pod}
+      startsAt={startsAt}
+      onSnapshot={(s) => reported.push(s)}
+    />,
   );
   await tick(0);
   return { reported, container: r.container };
@@ -202,14 +209,19 @@ test('SnapshotSection waits in the queue, then shows the document', async () => 
   expect(reported.at(-1)).toBe(undefined);
 
   await tick(5000);
-  expect(reported.at(-1)).toEqual({ logs: doc().logs.data, pods: doc().pods.data });
+  expect(reported.at(-1)).toEqual({
+    id: 3,
+    logs: doc().logs.data,
+    pods: doc().pods.data,
+    takenAt: '2026-12-18T14:49:00Z',
+  });
   expect(screen.getByText('Taken at 14:49:00')).toBeTruthy();
   expect(
     screen.getByText(
       'Target: Deployment shop/checkout (by labels namespace and deployment) | node worker-1 (from pod)',
     ),
   ).toBeTruthy();
-  expect(screen.getByText('reporter ingress/ingress-1, ready, restarts 0')).toBeTruthy();
+  expect(screen.getByText('exporter ingress/ingress-1, ready, restarts 0')).toBeTruthy();
   // The problem pods in a table, the healthy one by name.
   expect(cells(screen.getByRole('table', { name: 'Pods' }))).toEqual([
     ['Pod', 'Phase', 'Node', 'Container', 'State', 'Restarts', 'Last run', 'Limits'],
@@ -337,6 +349,13 @@ test('SnapshotSection names the workload target of an alert without a pod', asyn
   expect(screen.getByText(/^Target: Deployment shop\/checkout/)).toBeTruthy();
 });
 
+// The pod label of such an alert is the reporter of the metric.
+test('SnapshotSection names the workload target of an alert with the pod of its reporter', async () => {
+  answers(withDoc('ok', doc({ target: { ...doc().target, focus: 'checkout-7d9f-x2' } })));
+  await show({ namespace: 'shop', deployment: 'checkout', pod: 'ksm-1', container: 'kube-state-metrics' });
+  expect(screen.queryByText(/Snapshot shared/)).toBe(null);
+});
+
 test('SnapshotSection tells a workload snapshot shared with another pod of it', async () => {
   answers(withDoc('ok', doc({ target: { ...doc().target, focus: 'checkout-7d9f-x2' } })));
   await show({ namespace: 'shop', pod: 'checkout-7d9f-q1' });
@@ -431,6 +450,21 @@ test('SnapshotSection tells the owner in one line with its current revision', as
   expect(screen.queryByText(/#13/)).toBe(null);
 });
 
+test('SnapshotSection says of no Job that its rollout is not finished', async () => {
+  const job = { ...(doc().owner.data as OwnerView).workload, kind: 'Job', generation: 1, observed_generation: 0 };
+  await target(podTarget('p1'), ownLabels, { status: 'ok', data: { workload: job } });
+  const line = screen.getByText((_, el) => el?.tagName === 'P' && !!el.textContent?.startsWith('Job checkout: '));
+  expect(line.textContent).toBe('Job checkout: готово 1 из 2');
+});
+
+test('SnapshotSection says that a log is empty', async () => {
+  const log = { pod: 'checkout-7d9f-x2', container: 'app', text: ' \n' };
+  answers(withDoc('ok', doc({ logs: { status: 'ok', data: [log] } })));
+  const { container } = await show();
+  expect(container.querySelector('figure')?.textContent).toBe('checkout-7d9f-x2/app (current)the log is empty');
+  expect(container.querySelector('pre')).toBe(null);
+});
+
 test('SnapshotSection says which parts it could not get, in words', async () => {
   answers(
     withDoc(
@@ -464,7 +498,7 @@ test('SnapshotSection says a snapshot was taken before the alert started', async
   answers({ status: 'ok', queue_position: 0, snapshot: { id: 3, status: 'ok', taken_at: '2026-12-18T14:22:32Z', data: doc() } });
   await show(ownLabels, '2026-12-18T14:30:00Z');
   expect(
-    screen.getByText('Taken at 14:22:32, taken before the alert started (at an earlier firing)'),
+    screen.getByText('Taken at 14:22:32, taken before this alert started, for an earlier one'),
   ).toBeTruthy();
 });
 
@@ -497,14 +531,19 @@ test('SnapshotSection reports the logs and the pods of the snapshot it shows', a
   // Taken again: the old snapshot shows while the new one is queued.
   answers({ ...withDoc('partial'), status: 'pending' });
   const { reported } = await show();
-  expect(reported.at(-1)).toEqual({ logs: doc().logs.data, pods: doc().pods.data });
+  expect(reported.at(-1)).toEqual({
+    id: 3,
+    logs: doc().logs.data,
+    pods: doc().pods.data,
+    takenAt: '2026-12-18T14:49:00Z',
+  });
 });
 
 // A part that failed may still carry data; the findings trust only one read whole.
 test('SnapshotSection reports no pods of a pods part that is not ok', async () => {
   answers(withDoc('partial', doc({ pods: { status: 'error', error: 'timeout', data: doc().pods.data } })));
   const { reported } = await show();
-  expect(reported.at(-1)).toEqual({ logs: doc().logs.data });
+  expect(reported.at(-1)).toEqual({ id: 3, logs: doc().logs.data, takenAt: '2026-12-18T14:49:00Z' });
 });
 
 test('SnapshotSection says why a skipped snapshot is empty', async () => {
@@ -557,6 +596,23 @@ test.each(['failed', 'no_target'] as const)('SnapshotSection takes a %s snapshot
   await tick(0);
   expect(calls).toEqual({ get: 2, post: 1 });
   expect(screen.getByText('Collecting, position 0 in queue')).toBeTruthy();
+});
+
+// Another try would find the same: the labels and the object do not change.
+test.each([
+  ['no target in labels', 0],
+  ['instance is not a node', 0],
+  ['workload selector uses matchExpressions', 0],
+  ['service has no selector', 0],
+  ['route rule has no service backends', 0],
+  ['not found', 1],
+  ['no pods found', 1],
+  ['no access', 1],
+  ['more than 20 pods in namespace', 1],
+])('SnapshotSection offers another try after no target for the reason %s: %i', async (reason, want) => {
+  answers(withDoc('no_target', doc({ target: { kind: 'none', no_target: reason } })));
+  await show();
+  expect(screen.queryAllByRole('button', { name: 'Retry snapshot' })).toHaveLength(want);
 });
 
 test('SnapshotSection only asks again when the snapshot is queued already', async () => {

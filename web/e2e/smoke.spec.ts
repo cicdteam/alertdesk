@@ -5,9 +5,9 @@ import { API, LOGIN, PASSWORD, SIGNED_OUT, expect, runAlert, runApps, runFilter,
 
 test('every page loads without errors', async ({ page, request }) => {
   const err = await runAlert(request, 'HighErrorRate');
-  // Wait for what each page shows once its data is in (the dashboard and the
-  // feed have no h1; Freshness shows after the first answer), then for the
-  // late requests (the card's sections), so the guard sees all of them.
+  // Wait for what each page shows once its data is in (Freshness shows after
+  // the first answer), then for the late requests (the card's sections), so
+  // the guard sees all of them.
   const pages = [
     ['/', page.getByRole('heading', { name: 'Firing now' })],
     [`/alerts?${runFilter()}`, page.locator('main').getByText(runApps()[0]).first()],
@@ -33,6 +33,25 @@ test('the navigation links the three pages', async ({ page }) => {
   ] as const) {
     await expect(page.getByRole('link', { name, exact: true })).toHaveAttribute('href', href);
   }
+});
+
+test('the keyboard skips the menu and the filters', async ({ page }) => {
+  await page.goto(`/alerts?${runFilter()}`);
+  const group = page.locator('main .group').first();
+  await expect(group).toBeVisible();
+  // Shown only while it has the focus.
+  const skip = page.getByRole('link', { name: 'Skip to the content' });
+  expect((await skip.boundingBox())?.height).toBeLessThanOrEqual(1);
+  await page.keyboard.press('Tab');
+  await expect(skip).toBeFocused();
+  expect((await skip.boundingBox())?.height).toBeGreaterThan(16);
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: 'Skip to the alerts' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(group.getByRole('button').first()).toBeFocused();
+  await expect(page).toHaveURL(`${API}/alerts?${runFilter()}`);
 });
 
 test('an unknown path says so', async ({ page }) => {

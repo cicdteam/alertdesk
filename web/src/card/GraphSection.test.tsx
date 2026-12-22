@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type uPlot from 'uplot';
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { GraphResponse, Series, WindowData } from '../api/types';
@@ -101,7 +101,7 @@ test('GraphSection draws a chart per window once the graph is collected', async 
   expect(opts?.series[3]?.dash).toEqual([6, 4]);
   const x = [sec('14:50'), sec('14:50') + 30, sec('14:51')];
   expect(UPlotFake.made[1]?.data).toEqual([x, [0.6, 0.9, null], [0.1, null, 0.2], [0.5, 0.5, 0.5]]);
-  expect(lines.at(-1)).toBe('now 0.9 > 0.5, rising');
+  expect(lines.at(-1)).toBe('0.9 > 0.5 at 14:50, rising');
   expect(screen.getAllByText('namespace="shop", pod="checkout-2"')).toHaveLength(2); // the legends
   expect(screen.getByText('rate(http_errors_total[5m]) > 0.5')).toBeTruthy();
 
@@ -117,6 +117,14 @@ test('GraphSection draws a chart per window once the graph is collected', async 
 
   await tick(15_000);
   expect(calls()).toBe(2);
+});
+
+test('GraphSection labels the value axis in short numbers', async () => {
+  answers(graph([win('14:18', '15:00', [own])]));
+  await show();
+  const u = UPlotFake.made[0];
+  const values = u?.opts.axes?.[1]?.values as unknown as (u: unknown, splits: number[]) => string[];
+  expect(values(u, [0, 0.1 + 0.2, 2_500_000])).toEqual(['0', '0.3', '2.5M']);
 });
 
 // Over 6 h the graph is the first hour and the last one: each says which,
@@ -178,16 +186,6 @@ test('GraphSection keeps the box under the cursor inside the plot', async () => 
   expect(move(500, 170)).toEqual(['338px', '118px']);
 });
 
-// The dated labels of the time axis need more room than the times alone.
-test('GraphSection spaces the time labels wider on a narrow plot', async () => {
-  answers(graph([win('14:18', '15:00', [own])]));
-  await show();
-  const space = UPlotFake.made[0]?.opts.axes?.[0]?.space;
-  const at = (width: number) =>
-    typeof space === 'function' ? space(UPlotFake.made[0] as unknown as uPlot, 0, 0, 1, width) : space;
-  expect([at(400), at(499), at(500), at(1200)]).toEqual([80, 80, 50, 50]);
-});
-
 test('GraphSection draws the chart again in the colors of a new theme, its cursor box too', async () => {
   answers(graph([win('14:18', '15:00', [own])]));
   const root = document.documentElement.style;
@@ -225,6 +223,16 @@ test('GraphSection tells why there is no graph and retries', async () => {
   expect([calls(), UPlotFake.made.length]).toEqual([2, 1]);
 });
 
+// The graph of a resolved alert ends with it and no graph is asked for twice,
+// so its last value is of no "now".
+test('GraphSection dates the last value of an alert that resolved on another day', async () => {
+  const g = graph([win('14:18', '15:00', [own])]);
+  answers({ ...g, firing: { start: '2026-12-18T14:48:00Z', end: '2026-12-18T14:51:00Z' } });
+  vi.setSystemTime(new Date('2026-12-20T09:00:00Z'));
+  const { lines } = await show();
+  expect(lines.at(-1)).toBe('0.9 > 0.5 at Dec 18, 14:50, rising');
+});
+
 test('GraphSection keeps the raw reason of a stored graph in its title', async () => {
   answers({
     ...graph([win('14:18', '15:00', [own])]),
@@ -241,7 +249,7 @@ test('GraphSection shows series labels as text', async () => {
   const { container, lines } = await show();
   expect(screen.getByText('pod="<b>x</b>"')).toBeTruthy();
   expect(container.querySelector('b')).toBe(null);
-  expect(lines.at(-1)).toBe('now 1 > 0.5');
+  expect(lines.at(-1)).toBe('1 > 0.5 at 14:50');
 });
 
 // An alert that will never have a graph, as one that resolved while
@@ -284,5 +292,47 @@ test('GraphSection keeps the digits that tell the value from the threshold', asy
   const g = graph([win('14:18', '15:00', [{ labels: { pod: 'checkout-2' }, points: [[sec('14:50'), 99.97]] }])]);
   answers({ ...g, graph: g.graph && { ...g.graph, threshold: 99.95 } });
   const { lines } = await show();
-  expect(lines.at(-1)).toBe('now 99.97 > 99.95');
+  expect(lines.at(-1)).toBe('99.97 > 99.95 at 14:50');
+});
+
+// The graph goes on past the end of an alert: "0 > 0" would be no fact.
+test('GraphSection compares a value back within the threshold as it is', async () => {
+  const line = async (v: number, op: string) => {
+    const g = graph([win('14:18', '15:00', [{ labels: { pod: 'checkout-2' }, points: [[sec('14:50'), v]] }])]);
+    answers({ ...g, graph: g.graph && { ...g.graph, op, threshold: 5 } });
+    const { lines } = await show();
+    cleanup();
+    return lines.at(-1);
+  };
+  const cases: [number, string, string][] = [
+    [6, '>', '6 > 5'],
+    [5, '>', '5 <= 5'],
+    [4, '<', '4 < 5'],
+    [5, '<', '5 >= 5'],
+    [5, '>=', '5 >= 5'],
+    [4, '>=', '4 < 5'],
+    [5, '<=', '5 <= 5'],
+    [6, '<=', '6 > 5'],
+    [5, '==', '5 == 5'],
+    [4, '==', '4 != 5'],
+    [4, '!=', '4 != 5'],
+    [5, '!=', '5 == 5'],
+  ];
+  for (const [v, op, want] of cases) {
+    expect([v, op, await line(v, op)]).toEqual([v, op, `${want} at 14:50`]);
+  }
+});
+
+// The start of an old firing may be past the retention of the metrics. Another
+// window keeps its plot.
+test('GraphSection says that a window has no data instead of an empty plot', async () => {
+  const none: Series = { labels: other.labels, points: [] };
+  answers(graph([win('12:00', '13:00', [none]), win('14:00', '15:00', [own])]));
+  const { container } = await show();
+  const [first, last] = [...container.querySelectorAll('figure')];
+  expect(first?.querySelector('p')?.textContent).toBe('No data for this time');
+  expect(first?.querySelector('.legend')).toBe(null);
+  expect(last?.querySelector('p')).toBe(null);
+  expect(last?.querySelector('.legend')).toBeTruthy();
+  expect(UPlotFake.made).toHaveLength(1);
 });

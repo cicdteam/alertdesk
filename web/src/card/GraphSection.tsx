@@ -6,10 +6,10 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
-import type { GraphResponse, Series, WindowData } from '../api/types';
+import type { Graph, GraphResponse, Series, WindowData } from '../api/types';
 import { formatDuration, formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
-import { graphTip, timeTicks } from './graphTip';
+import { axisWidth, graphTip, timeTicks } from './graphTip';
 import { Section } from './Section';
 
 type Labels = Record<string, string>;
@@ -45,6 +45,27 @@ function num(v: number): string {
     maximumSignificantDigits: 6,
     notation: Math.abs(v) >= 1e4 ? 'compact' : 'standard',
   }).format(v);
+}
+
+// relations are the operators of a rule, each with what it tells and the
+// operator that tells the opposite.
+const relations: Record<string, [holds: (v: number, bound: number) => boolean, opposite: string]> = {
+  '>': [(v, b) => v > b, '<='],
+  '>=': [(v, b) => v >= b, '<'],
+  '<': [(v, b) => v < b, '>='],
+  '<=': [(v, b) => v <= b, '>'],
+  '==': [(v, b) => v === b, '!='],
+  '!=': [(v, b) => v !== b, '=='],
+};
+
+// compared is v against the threshold of g as it stands: a value back within
+// it, as after the alert, is "0 <= 0", not the "0 > 0" of the rule.
+function compared(v: number, g: Graph): string {
+  if (!g.op || g.threshold === undefined) {
+    return num(v);
+  }
+  const [holds, opposite] = relations[g.op] ?? [];
+  return `${num(v)} ${holds && opposite && !holds(v, g.threshold) ? opposite : g.op} ${num(g.threshold)}`;
 }
 
 // subscribeTheme calls back when the theme of the page changes.
@@ -142,11 +163,13 @@ function Chart({ w, owned, threshold, bound, firing }: ChartProps) {
         axes: [
           {
             ...axis,
-            // A narrow plot, a phone's, gets fewer time labels: a dated one is wide.
-            space: (_u, _i, _min, _max, width) => (width < 500 ? 80 : 50),
             values: (_: uPlot, splits: number[]) => timeTicks(splits),
           },
-          axis,
+          {
+            ...axis,
+            values: (_: uPlot, splits: number[]) => splits.map(num),
+            size: (_: uPlot, labels: string[] | null) => axisWidth(labels),
+          },
         ],
         series,
         hooks: { draw: [shade], setCursor: [showTip] },
@@ -188,7 +211,8 @@ function windowTitle(ws: WindowData[], i: number, t: TFunction): string {
 
 // GraphSection draws the left side of the alert's rule around its firing,
 // with the threshold, asking every 5 s while the graph is collected. It
-// reports the last value against the threshold through onValueLine.
+// reports the last value against the threshold, and of when it is, through
+// onValueLine.
 export function GraphSection({
   id,
   labels,
@@ -220,8 +244,18 @@ export function GraphSection({
   const points = windows.at(-1)?.w.series[0]?.points ?? [];
   const [last, prev] = [points.at(-1), points.at(-2)];
   const trend = last && prev && last[1] !== prev[1] ? t(last[1] > prev[1] ? 'graph.rising' : 'graph.falling') : '';
-  const line = last
-    ? [[t('graph.now', { value: num(last[1]) }), bound].filter(Boolean).join(' '), trend].filter(Boolean).join(', ')
+  // With its time, not "now": the graph is asked for once, and that of a
+  // resolved alert ends with it.
+  const line = g && last
+    ? [
+        t('graph.at', {
+          value: compared(last[1], g),
+          time: formatTime(new Date(last[0] * 1000).toISOString()),
+        }),
+        trend,
+      ]
+        .filter(Boolean)
+        .join(', ')
     : undefined;
   useEffect(() => {
     onValueLine(line);
@@ -252,27 +286,33 @@ export function GraphSection({
               <span>{t('graph.cut', { count: w.total, shown: w.series.length })}</span>
             )}
           </figcaption>
-          <Chart w={w} owned={owned} threshold={g?.threshold} bound={bound} firing={r?.firing} />
-          <ul className="legend">
-            {w.series.map((s, i) => (
-              <li key={i}>
-                <span className="swatch" style={{ borderColor: `var(--chart-${i + 1})` }} />
-                {labelText(s)}
-              </li>
-            ))}
-            {bound && (
-              <li>
-                <span className="swatch threshold" />
-                {bound}
-              </li>
-            )}
-            {r?.firing && (
-              <li>
-                <span className="swatch fire" />
-                {t('graph.fireBand')}
-              </li>
-            )}
-          </ul>
+          {w.series.some((s) => s.points.length > 0) ? (
+            <>
+              <Chart w={w} owned={owned} threshold={g?.threshold} bound={bound} firing={r?.firing} />
+              <ul className="legend">
+                {w.series.map((s, i) => (
+                  <li key={i}>
+                    <span className="swatch" style={{ borderColor: `var(--chart-${i + 1})` }} />
+                    {labelText(s)}
+                  </li>
+                ))}
+                {bound && (
+                  <li>
+                    <span className="swatch threshold" />
+                    {bound}
+                  </li>
+                )}
+                {r?.firing && (
+                  <li>
+                    <span className="swatch fire" />
+                    {t('graph.fireBand')}
+                  </li>
+                )}
+              </ul>
+            </>
+          ) : (
+            <p className="muted">{t('graph.noPoints')}</p>
+          )}
         </figure>
       ))}
       {(g || r?.rule) && (

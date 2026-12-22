@@ -26,6 +26,7 @@ export function makeAlert(p: Partial<Alert> & Pick<Alert, 'id'>): Alert {
     snapshot_status: 'ok',
     received_at: '2026-12-18T14:00:01Z',
     updated_at: '2026-12-18T14:59:00Z',
+    starts_24h: 1,
     ...p,
   };
 }

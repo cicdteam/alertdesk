@@ -19,7 +19,7 @@ type Summary struct {
 	ExitCode       *int32         `json:"exit_code,omitempty"` // of the most recent termination
 	Limit          string         `json:"limit,omitempty"`     // memory limit of the container behind ExitCode
 	Waiting        *Waiting       `json:"waiting,omitempty"`   // first container of the listed pods that waits to start
-	RolloutAt      time.Time      `json:"rollout_at,omitzero"` // newest revision's creation
+	RolloutAt      time.Time      `json:"rollout_at,omitzero"` // newest revision's creation; zero when unknown, as after a rollback
 	Images         []string       `json:"images,omitempty"`    // previous then newest revision's first image, when they differ
 	Endpoints      *Ready         `json:"endpoints,omitempty"` // first service of the target
 	NodeConditions []string       `json:"node_conditions,omitempty"`
@@ -48,7 +48,11 @@ func Summarize(d Document) Summary {
 		s.Deployment = w.Name
 	}
 	if revs := d.Owner.Data.Revisions; len(revs) > 0 {
-		s.RolloutAt = revs[0].Created
+		// A rollback puts an old revision on top again: it was made before
+		// the one it replaced, and when it rolled out is not known.
+		if len(revs) == 1 || !revs[1].Created.After(revs[0].Created) {
+			s.RolloutAt = revs[0].Created
+		}
 		if len(revs) > 1 && len(revs[0].Images) > 0 && len(revs[1].Images) > 0 && revs[0].Images[0] != revs[1].Images[0] {
 			s.Images = []string{revs[1].Images[0], revs[0].Images[0]}
 		}

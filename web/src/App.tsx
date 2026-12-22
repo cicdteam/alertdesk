@@ -5,6 +5,7 @@ import { Component, startTransition, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { ApiError, sendJSON } from './api/client';
+import { SkipLink } from './components/SkipLink';
 import { setLanguage } from './i18n';
 import { Card } from './pages/Card';
 import { Dashboard } from './pages/Dashboard';
@@ -168,6 +169,7 @@ function Shell() {
   const { pathname } = useLocation();
   return (
     <>
+      <SkipLink to="main">{t('nav.skip')}</SkipLink>
       <header>
         <nav>
           <NavLink to="/" end>
@@ -183,7 +185,7 @@ function Shell() {
           <LanguageToggle />
         </div>
       </header>
-      <main>
+      <main id="main" tabIndex={-1}>
         <PageBoundary key={pathname}>
           <Outlet />
         </PageBoundary>

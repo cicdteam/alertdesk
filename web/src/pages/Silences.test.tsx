@@ -116,10 +116,23 @@ test('Silences tells which sources did not answer', async () => {
     errors: [
       { source: 'am-prod-2', error: 'alertmanager_unavailable' },
       { source: 'am-prod-3', error: 'alertmanager', detail: 'bad request' },
+      // It answered, so it is available.
+      { source: 'am-prod-4', error: 'alertmanager' },
+      { source: 'am-prod-5', error: 'internal error' },
     ],
   });
   expect(screen.getByText('am-prod-2: Alertmanager is unavailable')).toBeTruthy();
   expect(screen.getByText('am-prod-3: bad request')).toBeTruthy();
+  expect(screen.getByText('am-prod-4: Alertmanager refused the request')).toBeTruthy();
+  expect(screen.getByText('am-prod-5: The request failed.')).toBeTruthy();
+});
+
+test('Silences claims no silences only when every source answered', async () => {
+  await open('/silences', { silences: [], errors: [] });
+  expect(screen.getByText('No active silences')).toBeTruthy();
+  cleanup();
+  await open('/silences', { silences: [], errors: [{ source: 'am-prod-2', error: 'alertmanager_unavailable' }] });
+  expect(screen.queryByText('No active silences')).toBe(null);
 });
 
 // In Russian the page is what is silenced now, and the silence dialog
@@ -128,6 +141,7 @@ test('Silences is Заглушено in Russian', async () => {
   await initI18n('ru');
   await open('/silences', { silences: [active], errors: [] });
   expect(screen.getByRole('heading', { level: 1, name: 'Заглушено' })).toBeTruthy();
+  expect(document.title).toBe('Заглушено - alertdesk');
   expect(i18n.t('silence.mayExist')).toContain('«Заглушено»');
 });
 

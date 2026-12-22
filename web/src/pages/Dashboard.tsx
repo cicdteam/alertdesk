@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { Fragment, useState } from 'react';
+import { Fragment, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError, sendJSON } from '../api/client';
@@ -9,11 +9,13 @@ import type { ClusterRow, Dashboard as DashboardData, Row, RuleSource } from '..
 import { SeverityBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { SilenceButton } from '../components/SilenceButton';
-import { appName } from '../lib/feed';
+import { appName, titled } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
+import { plain } from '../lib/marks';
 import { usePoll } from '../lib/usePoll';
+import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { SilenceById } from '../silence/SilenceById';
 
@@ -130,6 +132,15 @@ function ClusterTile({
   const firing = noData ? [] : nonZero(c.counts, order);
   const worst = firing[0];
   const total = firing.reduce((sum, b) => sum + (c.counts[b] ?? 0), 0);
+  const { burst } = c;
+  // What the first alert of the burst is about, then what it says.
+  const first =
+    burst &&
+    titled(
+      plain(burst.first_title),
+      appName(burst.first_app, burst.first_namespace) || burst.first_node,
+      burst.first_app || burst.first_node,
+    );
   const bar = unheard ? 'state-gray' : worst ? `sev-${worst === '?' ? 'unknown' : worst}` : 'state-ok';
   return (
     <li className="panel tile">
@@ -188,7 +199,7 @@ function ClusterTile({
             {t('dashboard.burst', { time: formatTime(c.burst.since, at), count: c.burst.count })}
           </Link>
           <br />
-          {t('dashboard.burstFirst')} <Link to={`/a/${c.burst.first_id}`}>{c.burst.first_title}</Link>
+          {t('dashboard.burstFirst')} <Link to={`/a/${c.burst.first_id}`}>{first}</Link>
         </div>
       )}
       {sources.map((s) => (
@@ -239,6 +250,7 @@ export function FiringTable({
   for (const r of rows) {
     bySeverity[r.severity] = (bySeverity[r.severity] ?? 0) + 1;
   }
+  const severities = nonZero(bySeverity, order);
   const table = (
     <>
       <div className="scroll">
@@ -308,7 +320,9 @@ export function FiringTable({
                     </Fragment>
                   ))}
                 </td>
-                <td className="since mono" role="cell">{`${formatTime(r.since, at)} (${since(r.since, at)})`}</td>
+                <td className="since mono" role="cell">
+                  <span>{formatTime(r.since, at)}</span> <span>{`(${since(r.since, at)})`}</span>
+                </td>
                 <td className="hint muted" role="cell" title={hintTitle(r.hint, t)}>
                   {hintParts(r.hint, r.since, t).join(' | ')}
                 </td>
@@ -339,10 +353,11 @@ export function FiringTable({
         (folds && rows.length > foldedRows ? (
           <details>
             <summary>
-              <h3>{title}</h3>{' '}
-              {nonZero(bySeverity, order).map((b) => (
+              <h3>{title}</h3> {t('dashboard.objects', { count: rows.length })}{' '}
+              {/* Counts of objects, not of alerts as in the tiles: one severity needs none. */}
+              {severities.map((b) => (
                 <Fragment key={b}>
-                  <SeverityBadge severity={b} order={order} count={bySeverity[b]} />{' '}
+                  <SeverityBadge severity={b} order={order} count={severities.length > 1 ? bySeverity[b] : undefined} />{' '}
                 </Fragment>
               ))}
             </summary>
@@ -366,11 +381,34 @@ export function FiringTable({
   );
 }
 
+// tabCount is how many alerts fire, for the tab: over the clusters whose
+// counts are not stale, with a "?" for those not heard from. Empty for none.
+function tabCount(clusters: ClusterRow[]): string {
+  const total = clusters
+    .filter((c) => c.state !== 'no_data')
+    .flatMap((c) => Object.values(c.counts))
+    .reduce((sum, n) => sum + n, 0);
+  return [total || '', clusters.every(heard) ? '' : '?'].filter(Boolean).join('+');
+}
+
+// subscribeHidden calls back when the page is hidden or shown.
+function subscribeHidden(cb: () => void): () => void {
+  document.addEventListener('visibilitychange', cb);
+  return () => document.removeEventListener('visibilitychange', cb);
+}
+
 // Dashboard is the home page: what fires now, by cluster, app and node.
 export function Dashboard() {
   const { t } = useTranslation();
   const { settings } = useSession();
   const { data, error, updatedAt, offline, reload } = usePoll<DashboardData>('/api/v1/dashboard');
+  // A hidden page is not updated, and its tab is all one sees of it: its
+  // count, zero too, says of when it is.
+  const hidden = useSyncExternalStore(subscribeHidden, () => document.hidden);
+  const count = data && tabCount(data.clusters);
+  const asOf = updatedAt && (hidden || error) ? formatTime(updatedAt.toISOString()) : undefined;
+  const shown = asOf ? t('graph.at', { value: count || 0, time: asOf }) : count;
+  useTitle(shown && `(${shown}) alertdesk`);
   if (!data) {
     return error ? <LoadFailed onRetry={reload} /> : null;
   }
@@ -382,6 +420,7 @@ export function Dashboard() {
   const manyClusters = new Set(data.noisy_24h.map((n) => n.cluster)).size > 1;
   return (
     <div className="dashboard">
+      <h1 className="sr-only">{t('nav.dashboard')}</h1>
       <Freshness updatedAt={updatedAt} offline={offline} failed={!!error} onRetry={reload} />
       {data.truncated && <p className="notice banner">{t('dashboard.truncated')}</p>}
       {data.broken_rules > 0 && (

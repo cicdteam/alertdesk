@@ -463,6 +463,7 @@ test('SilenceDialog edits the matchers', async () => {
 test('SilenceDialog extends a silence until a given time', async () => {
   const { onClose, onDone } = await show({ extend: existing });
   expect(screen.queryAllByRole('radio')).toEqual([]);
+  expect(screen.getByRole('dialog', { name: 'Extend the silence' })).toBeTruthy();
   expect(screen.getByText('checkout', { selector: '.label-value' })).toBeTruthy();
   expect(sent.preview).toEqual([{ source: 'am-prod-1', matchers: appMatchers }]);
   expect((screen.getByLabelText('Comment (required)') as HTMLTextAreaElement).value).toBe('deploy of checkout');

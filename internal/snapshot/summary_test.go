@@ -88,6 +88,14 @@ func TestSummarize(t *testing.T) {
 			want: Summary{RolloutAt: t2},
 		},
 		{
+			name: "rollback to a revision made before the last one",
+			doc: Document{Owner: Part[OwnerView]{Status: PartOK, Data: OwnerView{Revisions: []kube.Revision{
+				{Revision: 3, Created: t1, Images: []string{"app:1.42"}},
+				{Revision: 2, Created: t2, Images: []string{"app:1.43"}},
+			}}}},
+			want: Summary{Images: []string{"app:1.43", "app:1.42"}},
+		},
+		{
 			name: "service without ready endpoints",
 			doc: Document{Services: Part[[]ServiceView]{Status: PartOK, Data: []ServiceView{
 				{Namespace: "shop", Name: "api", Endpoints: kube.Endpoints{NotReady: 2, Terminating: 1}},
