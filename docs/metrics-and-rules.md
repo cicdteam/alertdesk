@@ -14,7 +14,7 @@ Per cluster, `metrics` gives the graph on an alert card and `rules` finds the ru
           urls: [https://vmalert.example.com]
           ignore_labels: [prometheus, cluster]
 
-A cluster without `metrics` has no live graph; without `rules` it has no rule lookup. Both replicas of an HA pair may be listed in `urls`: a rule they both serve counts once. A VictoriaMetrics single started with `-vmalert.proxyURL` (the victoria-metrics-k8s-stack chart sets it) answers `/api/v1/rules` for its vmalert, so `metrics.url` and `rules.urls` can both point at one vmauth or vmsingle address. URLs must not carry credentials (use `http_config`), and the server never fetches a `generatorURL` from an alert.
+A cluster without `metrics` has no live graph; without `rules` it has no rule lookup. Both replicas of an HA pair may be listed in `urls`: a rule they both serve counts once. A VictoriaMetrics single started with `-vmalert.proxyURL` (the victoria-metrics-k8s-stack chart sets it) answers `/api/v1/rules` for its vmalert, so `metrics.url` and `rules.urls` can both point at one vmauth or vmsingle address. A VictoriaMetrics cluster serves the same APIs under a tenant path: add it to both URLs, e.g. `https://vmauth.example.com/select/0/prometheus` for tenant 0. Without it vmauth answers 400 `missing route`. URLs must not carry credentials (use `http_config`), and the server never fetches a `generatorURL` from an alert.
 
 `grafana_url` puts a Grafana link on the alert card:
 
