@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
+import type { TFunction } from 'i18next';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
@@ -46,6 +47,19 @@ function SilenceRow({ s, now, onRemove }: { s: Silence; now: Date; onRemove: () 
   );
 }
 
+// failure words why the silences of a source are missing: what Alertmanager
+// answered, that it refused, that no peer of it answered, else only that the
+// request failed.
+function failure(e: SilencesResponse['errors'][number], t: TFunction): string {
+  switch (e.error) {
+    case 'alertmanager':
+      return e.detail || t('silence.amRefused');
+    case 'alertmanager_unavailable':
+      return t('silence.unavailable');
+  }
+  return t('silence.failed');
+}
+
 // Silences lists the silences of every source, or of ?source=, ending
 // soonest first (the order of the answer), with the silences long enough to
 // switch a rule off apart.
@@ -85,7 +99,7 @@ export function Silences() {
       <Freshness updatedAt={updatedAt} offline={offline} failed={!!error} onRetry={reload} />
       {errors.map((e) => (
         <p key={e.source} role="alert" className="notice banner text">
-          {`${e.source}: ${e.detail || t('silence.unavailable')}`}
+          {`${e.source}: ${failure(e, t)}`}
         </p>
       ))}
       <p className="line">
@@ -112,7 +126,8 @@ export function Silences() {
           {active.length > 0 ? (
             <ul className="silence-list">{active.map(row)}</ul>
           ) : (
-            <p className="muted">{t('silences.none')}</p>
+            // A source that failed may have some.
+            errors.length === 0 && <p className="muted">{t('silences.none')}</p>
           )}
           {off.length > 0 && (
             <details>
