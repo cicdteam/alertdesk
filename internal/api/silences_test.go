@@ -362,6 +362,51 @@ func TestListSilences(t *testing.T) {
 	}
 }
 
+// TestListSilencesPairs checks that the list names the other half of each of
+// the two silences of a deployment, and only within one source.
+func TestListSilencesPairs(t *testing.T) {
+	m := func(name, value string, regex bool) silence.Matcher {
+		return silence.Matcher{Name: name, Value: value, IsRegex: regex, IsEqual: true}
+	}
+	list := func(source, id string, ms ...silence.Matcher) silence.Silence {
+		return silence.Silence{
+			Source: source, ID: id, State: "active", StartsAt: silenceNow, EndsAt: silenceNow.Add(time.Hour),
+			Matchers: append([]silence.Matcher{m("cluster", "prod-1", false), m("namespace", "shop", false)}, ms...),
+		}
+	}
+	own := m("deployment", "checkout", false)
+	pods := m("pod", `checkout-[bcdf456789]{5,10}-[bcdfghjklmnpqrstvwxz2456789]{5}`, true)
+	pairs := func(lists map[string][]silence.Silence) map[string]string {
+		w, _ := serveSilence(t, &readerFake{}, &silenceClientStub{lists: lists}, "GET", "/api/v1/silences", "")
+		var got struct {
+			Silences []struct {
+				ID     string  `json:"id"`
+				PairID *string `json:"pair_id"`
+			} `json:"silences"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 {
+			t.Fatalf("status = %d body %s", w.Code, w.Body)
+		}
+		out := map[string]string{}
+		for _, s := range got.Silences {
+			if s.PairID != nil {
+				out[s.ID] = *s.PairID
+			}
+		}
+		return out
+	}
+	got := pairs(map[string][]silence.Silence{
+		"prod-1": {list("prod-1", "a", own), list("prod-1", "b", pods), list("prod-1", "c", m("alertname", "HighCPU", false))},
+	})
+	if diff := cmp.Diff(map[string]string{"a": "b", "b": "a"}, got); diff != "" {
+		t.Errorf("pair_id mismatch (-want +got):\n%s", diff)
+	}
+	got = pairs(map[string][]silence.Silence{"prod-1": {list("prod-1", "a", own)}, "prod-2": {list("prod-2", "b", pods)}})
+	if len(got) != 0 {
+		t.Errorf("pair_id across sources = %v, want none", got)
+	}
+}
+
 func TestExpireSilence(t *testing.T) {
 	st := &silenceClientStub{}
 	w, logs := serveSilence(t, &readerFake{}, st, "DELETE", "/api/v1/silences/prod-2/"+silenceID, "")

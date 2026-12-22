@@ -171,12 +171,7 @@ func Presets(labels map[string]string, src config.Source, appLabels []string, de
 		out = append(out, Preset{Kind: "alert", Matchers: equalities(labels, names)})
 	}
 
-	var cluster []string
-	for _, n := range src.ClusterLabels {
-		if labels[n] != "" {
-			cluster = append(cluster, n)
-		}
-	}
+	cluster := clusterNames(labels, src)
 	build := func(kind string, before, after []string) {
 		all := slices.Concat(before, cluster, after)
 		if labels["alertname"] == "" || slices.ContainsFunc(after, func(n string) bool { return n == "" || labels[n] == "" }) {
@@ -195,15 +190,66 @@ func Presets(labels map[string]string, src config.Source, appLabels []string, de
 	// An empty appLabel makes build skip the preset.
 	build("app", []string{"alertname"}, []string{"namespace", appLabel})
 	if deployment != "" {
-		scope := equalities(labels, append(slices.Clone(cluster), "namespace"))
-		out = append(out, Preset{
-			Kind:        "deployment",
-			Matchers:    append(slices.Clone(scope), Matcher{Name: "deployment", Value: deployment, IsEqual: true}),
-			PodMatchers: append(scope, Matcher{Name: "pod", Value: podsOf(deployment), IsRegex: true, IsEqual: true}),
-		})
+		own, pods := deploymentMatchers(labels, src, deployment)
+		out = append(out, Preset{Kind: "deployment", Matchers: own, PodMatchers: pods})
 	}
 	build("node", []string{"alertname"}, []string{"node"})
 	return out
+}
+
+// clusterNames are the cluster labels of src that labels have.
+func clusterNames(labels map[string]string, src config.Source) []string {
+	return slices.DeleteFunc(slices.Clone(src.ClusterLabels), func(n string) bool { return labels[n] == "" })
+}
+
+// deploymentMatchers are the matchers of the two silences of deployment, its
+// own and that of its pods, in the cluster and the namespace of labels.
+func deploymentMatchers(labels map[string]string, src config.Source, deployment string) (own, pods []Matcher) {
+	scope := equalities(labels, append(clusterNames(labels, src), "namespace"))
+	own = append(slices.Clone(scope), Matcher{Name: "deployment", Value: deployment, IsEqual: true})
+	return own, append(scope, Matcher{Name: "pod", Value: podsOf(deployment), IsRegex: true, IsEqual: true})
+}
+
+// Pairs finds the silences of a deployment among all, those of src: two active
+// ones with exactly the matchers of its preset, whoever wrote them. It returns
+// the id of the other half by the id of each. Where one of the two is there
+// twice, as when two people silence the same deployment, no half is certain to
+// belong to the other and none is returned.
+func Pairs(all []Silence, src config.Source) map[string]string {
+	active := make(map[string][]string) // ids by matchers
+	for _, s := range all {
+		if s.State == "active" {
+			k := matchersKey(s.Matchers)
+			active[k] = append(active[k], s.ID)
+		}
+	}
+	pairs := make(map[string]string)
+	for _, s := range all {
+		labels := make(map[string]string, len(s.Matchers))
+		for _, m := range s.Matchers {
+			labels[m.Name] = m.Value
+		}
+		d := labels["deployment"]
+		if d == "" || len(d) > maxDeployment || labels["namespace"] == "" {
+			continue
+		}
+		ownMatchers, podMatchers := deploymentMatchers(labels, src, d)
+		own, pods := active[matchersKey(ownMatchers)], active[matchersKey(podMatchers)]
+		if len(own) == 1 && len(pods) == 1 {
+			pairs[own[0]], pairs[pods[0]] = pods[0], own[0]
+		}
+	}
+	return pairs
+}
+
+// matchersKey is the same for the same matchers in any order.
+func matchersKey(ms []Matcher) string {
+	keys := make([]string, len(ms))
+	for i, m := range ms {
+		keys[i] = fmt.Sprintf("%q %q %t %t", m.Name, m.Value, m.IsRegex, m.IsEqual)
+	}
+	slices.Sort(keys)
+	return strings.Join(keys, ",")
 }
 
 // presetLabel reports whether the label n=v goes into the "alert" preset:
