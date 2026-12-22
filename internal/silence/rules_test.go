@@ -5,6 +5,7 @@ package silence
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -79,7 +80,7 @@ func TestPresets(t *testing.T) {
 	appLabels := []string{"app_kubernetes_io_name", "app"}
 	shared := config.Source{ClusterLabels: []string{"cluster"}}
 
-	got := Presets(labels, shared, appLabels)
+	got := Presets(labels, shared, appLabels, "")
 	want := []Preset{
 		{Kind: "alert", Matchers: []Matcher{
 			eq("alertname", "KubePodCrashLooping"), eq("app", "api"), eq("cluster", "prod-1"),
@@ -96,7 +97,7 @@ func TestPresets(t *testing.T) {
 		t.Errorf("Presets() mismatch (-want +got):\n%s", diff)
 	}
 
-	single := Presets(labels, config.Source{}, appLabels)
+	single := Presets(labels, config.Source{}, appLabels, "")
 	if diff := cmp.Diff(want[1].Matchers[2:], single[1].Matchers[1:]); diff != "" {
 		t.Errorf("single-cluster app preset mismatch:\n%s", diff)
 	}
@@ -107,17 +108,75 @@ func TestPresets(t *testing.T) {
 	// The trimmed marker is alertdesk's own; Alertmanager's alert lacks it,
 	// so a matcher on it would make the silence match nothing.
 	trimmed := map[string]string{"alertname": "A", "namespace": "shop", store.TrimmedLabel: "true"}
-	for _, p := range Presets(trimmed, shared, appLabels) {
+	for _, p := range Presets(trimmed, shared, appLabels, "") {
 		if slices.ContainsFunc(p.Matchers, func(m Matcher) bool { return m.Name == store.TrimmedLabel }) {
 			t.Errorf("Presets(trimmed) %s preset = %v, want no %s matcher", p.Kind, p.Matchers, store.TrimmedLabel)
 		}
 	}
 
 	noNode := map[string]string{"alertname": "A", "namespace": "shop"}
-	for _, p := range Presets(noNode, shared, appLabels) {
+	for _, p := range Presets(noNode, shared, appLabels, "") {
 		if p.Kind != "alert" {
 			t.Errorf("Presets(no node, no app) has kind %q, want only alert", p.Kind)
 		}
+	}
+}
+
+// Alerts of a deployment's pods do not name it, so the preset holds a second
+// set of matchers for them.
+func TestDeploymentPreset(t *testing.T) {
+	src := config.Source{ClusterLabels: []string{"cluster"}}
+	labels := map[string]string{"alertname": "KubePodNotReady", "cluster": "prod-1", "namespace": "shop", "pod": "api.v1-7b54ff8f8d-tjdmh"}
+	find := func(ps []Preset) *Preset {
+		for i := range ps {
+			if ps[i].Kind == "deployment" {
+				return &ps[i]
+			}
+		}
+		return nil
+	}
+	p := find(Presets(labels, src, nil, "api.v1"))
+	if p == nil {
+		t.Fatal("Presets(deployment api.v1) has no deployment preset")
+	}
+	if diff := cmp.Diff([]Matcher{eq("cluster", "prod-1"), eq("namespace", "shop"), eq("deployment", "api.v1")}, p.Matchers); diff != "" {
+		t.Errorf("Matchers mismatch (-want +got):\n%s", diff)
+	}
+	if len(p.PodMatchers) != 3 {
+		t.Fatalf("PodMatchers = %v, want cluster, namespace and pod", p.PodMatchers)
+	}
+	if diff := cmp.Diff(p.Matchers[:2], p.PodMatchers[:2]); diff != "" {
+		t.Errorf("PodMatchers scope mismatch (-want +got):\n%s", diff)
+	}
+	for _, ms := range [][]Matcher{p.Matchers, p.PodMatchers} {
+		if err := Validate(ms); err != nil {
+			t.Errorf("Validate(%v) = %v, want nil", ms, err)
+		}
+	}
+	pod := p.PodMatchers[2]
+	if pod.Name != "pod" || !pod.IsRegex || !pod.IsEqual {
+		t.Fatalf("pod matcher = %+v, want pod=~", pod)
+	}
+	re := regexp.MustCompile("^(?:" + pod.Value + ")$") // as Alertmanager anchors it
+	for name, want := range map[string]bool{
+		"api.v1-7b54ff8f8d-tjdmh":        true,
+		"api.v1-dbbrjb9":                 true,  // a long name cut into its hash
+		"apixv1-7b54ff8f8d-tjdmh":        false, // the dot is a dot
+		"api.v1-worker-7b54ff8f8d-tjdmh": false, // a neighbor
+		"api.v1-worker-tjdmh":            false, // a DaemonSet neighbor
+		"api.v1-0":                       false,
+		"api.v1":                         false,
+	} {
+		if got := re.MatchString(name); got != want {
+			t.Errorf("%s matches pod %q = %v, want %v", pod.Value, name, got, want)
+		}
+	}
+
+	if p := find(Presets(labels, src, nil, "")); p != nil {
+		t.Errorf("Presets(no deployment) = %+v, want no deployment preset", p)
+	}
+	if p := find(Presets(map[string]string{"alertname": "A"}, src, nil, "api")); p != nil {
+		t.Errorf("Presets(no namespace) = %+v, want no deployment preset", p)
 	}
 }
 
@@ -150,7 +209,7 @@ func TestAlertPresetValidates(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ps := Presets(tt.labels, src, nil)
+			ps := Presets(tt.labels, src, nil, "")
 			i := slices.IndexFunc(ps, func(p Preset) bool { return p.Kind == "alert" })
 			if i < 0 {
 				t.Fatalf("Presets() = %+v, want an alert preset", ps)

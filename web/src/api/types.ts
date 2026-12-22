@@ -33,6 +33,7 @@ export type Summary = {
   endpoints?: { ready: number; total: number };
   node_conditions?: string[];
   no_target?: string;
+  deployment?: string; // that owns the pods
 };
 
 export type SnapshotStatus =
@@ -157,6 +158,7 @@ export type ClusterRow = {
   reason?: string;
   counts: Record<string, number>; // bucket -> firing
   silenced: number;
+  inhibited: number;
   burst?: Burst;
 };
 
@@ -561,8 +563,9 @@ export type SilencesResponse = {
 };
 
 export type Preset = {
-  kind: 'alert' | 'app' | 'node';
+  kind: 'alert' | 'app' | 'deployment' | 'node';
   matchers: Matcher[];
+  pod_matchers?: Matcher[]; // of 'deployment': a second silence, for the alerts of its pods
 };
 
 // GET /api/v1/alerts/{id}/silence

@@ -4,7 +4,7 @@
 import { expect, test } from 'vitest';
 import type { Alert } from '../api/types';
 import { makeAlert } from '../test/alert';
-import { groupAlerts, keepUnchanged } from './feed';
+import { groupAlerts, keepUnchanged, subject } from './feed';
 
 const now = new Date('2026-12-18T15:00:00Z');
 const order = ['critical', 'warning', 'info'];
@@ -181,4 +181,20 @@ test('keepUnchanged keeps the objects that did not change, in the order of next'
   expect(got[2]).toBe(next[2]);
   expect(got[3]).toBe(prev[0]);
   expect(got[4]).toBe(next[4]);
+});
+
+test('subject is what an alert is about, not the reporter of its metric', () => {
+  const ksm = 'kube-state-metrics-7b54ff8f8d-tjdmh';
+  const cases: [Record<string, string>, string, [string, string] | undefined][] = [
+    [{ pod: 'api-1' }, 'worker-1', ['pod', 'api-1']],
+    [{ exported_pod: 'api-1', pod: ksm }, '', ['pod', 'api-1']],
+    [{ deployment: 'api', pod: ksm }, '', ['deployment', 'api']],
+    [{ job_name: 'backup', pod: ksm }, 'worker-1', ['job_name', 'backup']],
+    [{ deployment: 'api', pod: 'api-7b54ff8f8d-tjdmh' }, '', ['pod', 'api-7b54ff8f8d-tjdmh']],
+    [{}, 'worker-1', ['node', 'worker-1']],
+    [{}, '', undefined],
+  ];
+  for (const [labels, node, want] of cases) {
+    expect(subject({ labels, node }), JSON.stringify(labels)).toEqual(want);
+  }
 });

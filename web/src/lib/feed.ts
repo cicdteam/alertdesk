@@ -132,3 +132,24 @@ export function keepUnchanged(prev: Alert[], next: Alert[]): Alert[] {
       : a;
   });
 }
+
+const workloadLabels = ['deployment', 'statefulset', 'daemonset', 'job_name', 'horizontalpodautoscaler'];
+
+// subject is the label and the name of what a is about: its pod, workload or
+// node. A pod next to a workload that is not its own is the reporter of the
+// metric, such as kube-state-metrics.
+export function subject(a: Pick<Alert, 'labels' | 'node'>): [string, string] | undefined {
+  const { exported_pod, pod } = a.labels;
+  if (exported_pod) {
+    return ['pod', exported_pod];
+  }
+  const kind = workloadLabels.find((k) => a.labels[k]);
+  const workload = kind && a.labels[kind];
+  if (kind && workload && !pod?.startsWith(`${workload}-`)) {
+    return [kind, workload];
+  }
+  if (pod) {
+    return ['pod', pod];
+  }
+  return a.node ? ['node', a.node] : undefined;
+}

@@ -20,7 +20,7 @@ export function SilenceById({
   onDone,
 }: {
   id: number;
-  preset: 'app' | 'node';
+  preset: 'app' | 'deployment' | 'node';
   onClose: () => void;
   onDone?: () => void;
 }) {

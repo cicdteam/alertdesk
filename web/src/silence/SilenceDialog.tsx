@@ -45,6 +45,16 @@ function localInput(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+// merged is the preview of several silences created together.
+function merged(all: PreviewResponse[]): PreviewResponse {
+  return {
+    matched: all.reduce((n, p) => n + p.matched, 0),
+    unanswered_peers: Math.max(...all.map((p) => p.unanswered_peers)),
+    alerts: all.flatMap((p) => p.alerts),
+    confirm_reasons: [...new Set(all.flatMap((p) => p.confirm_reasons))],
+  };
+}
+
 const same = (a: Matcher[], b: Matcher[] | undefined) => JSON.stringify(a) === JSON.stringify(b);
 
 // SilenceDialog creates a silence for alert from one of its presets (preset,
@@ -53,7 +63,9 @@ const same = (a: Matcher[], b: Matcher[] | undefined) => JSON.stringify(a) === J
 // its end, never shortening it. It previews what valid matchers mute and asks
 // to confirm a broad silence; it sends nothing the server would refuse for
 // its matchers or its length. A create that may have reached Alertmanager is
-// never sent again by itself.
+// never sent again by itself. The preset of a deployment is two silences, one
+// for it and one for its pods (pods), with one end and comment: when only the
+// first is created the dialog goes on with the second alone.
 export function SilenceDialog({
   alert,
   preset,
@@ -62,7 +74,7 @@ export function SilenceDialog({
   onDone,
 }: {
   alert: Alert;
-  preset?: 'alert' | 'app' | 'node';
+  preset?: 'alert' | 'app' | 'deployment' | 'node';
   extend?: Silence;
   onClose: () => void;
   onDone?: () => void;
@@ -74,6 +86,8 @@ export function SilenceDialog({
   const p = usePoll<PresetsResponse>(`/api/v1/alerts/${alert.id}/silence`, { until: () => true });
   const ps = p.data;
   const [matchers, setMatchers] = useState(extend?.matchers);
+  const [pods, setPods] = useState<Matcher[]>();
+  const [half, setHalf] = useState(false);
   const [edited, setEdited] = useState(false);
   const [preview, setPreview] = useState<{ data?: PreviewResponse; error?: ApiError }>();
   const [choice, setChoice] = useState<string>();
@@ -94,7 +108,9 @@ export function SilenceDialog({
   }, []);
 
   if (ps && !matchers) {
-    setMatchers((preset ? ps.presets.find((x) => x.kind === preset) : ps.presets[0])?.matchers ?? []);
+    const first = preset ? ps.presets.find((x) => x.kind === preset) : ps.presets[0];
+    setMatchers(first?.matchers ?? []);
+    setPods(first?.pod_matchers);
   }
   const missing = !!ps && !extend && !!preset && !ps.presets.some((x) => x.kind === preset);
   const valid = !!matchers && validMatchers(matchers);
@@ -106,11 +122,13 @@ export function SilenceDialog({
       return;
     }
     let stale = false;
+    const ask = (ms: Matcher[]) =>
+      sendJSON<PreviewResponse>('POST', '/api/v1/silences/preview', { source, matchers: ms });
     const run = () =>
-      sendJSON<PreviewResponse>('POST', '/api/v1/silences/preview', { source, matchers }).then(
-        (data) => {
+      Promise.all([ask(matchers), ...(pods ? [ask(pods)] : [])]).then(
+        (answers) => {
           if (!stale) {
-            setPreview({ data });
+            setPreview({ data: merged(answers) });
           }
         },
         (e: unknown) => {
@@ -128,10 +146,11 @@ export function SilenceDialog({
       stale = true;
       clearTimeout(timer);
     };
-  }, [source, matchers, edited]);
+  }, [source, matchers, pods, edited]);
 
-  const change = (ms: Matcher[]) => {
+  const change = (ms: Matcher[], ofPods?: Matcher[]) => {
     setMatchers(ms);
+    setPods(ofPods);
     setEdited(true);
     setPreview(undefined);
     setConflict(undefined);
@@ -200,8 +219,24 @@ export function SilenceDialog({
     setFailure(undefined);
     // A new silence of a set length runs from when the server gets it.
     const ends = extend || dur === 'until' ? { ends_at: end.toISOString() } : { duration: dur };
-    const body = { source, ...(extend && { id: extend.id }), matchers, ...ends, comment, confirmed: understood };
-    sendJSON('POST', '/api/v1/silences', body).then(
+    const send = (ms?: Matcher[]) =>
+      sendJSON('POST', '/api/v1/silences', {
+        source,
+        ...(extend && { id: extend.id }),
+        matchers: ms,
+        ...ends,
+        comment,
+        confirmed: understood,
+      });
+    const all = pods
+      ? send(matchers).then(() => {
+          setHalf(true);
+          setMatchers(pods);
+          setPods(undefined);
+          return send(pods);
+        })
+      : send(matchers);
+    all.then(
       () => {
         onClose();
         onDone?.();
@@ -231,9 +266,17 @@ export function SilenceDialog({
     );
   };
 
+  // Closed half done, the first silence is there for the caller to show.
+  const close = () => {
+    onClose();
+    if (half) {
+      onDone?.();
+    }
+  };
+
   return (
     // A create in flight keeps the dialog: its answer may say the silence may exist.
-    <Modal className="silence" blocked={sending} onClose={onClose}>
+    <Modal className="silence" blocked={sending} onClose={close}>
       <h2>{t(extend ? 'silence.extendTitle' : 'silence.title')}</h2>
       {/* Until the presets load, the line by the buttons says why. */}
       {!ps ? (
@@ -247,7 +290,8 @@ export function SilenceDialog({
           {missing && (
             <p className="notice banner">{t('silence.noPreset', { preset: t(`silence.preset.${preset}`) })}</p>
           )}
-          {!extend && ps.presets.length > 0 && (
+          {half && !sending && <p className="notice banner">{t('silence.half')}</p>}
+          {!extend && !half && ps.presets.length > 0 && (
             <fieldset>
               {ps.presets.map((x) => (
                 <label key={x.kind}>
@@ -255,15 +299,17 @@ export function SilenceDialog({
                     type="radio"
                     name="preset"
                     checked={same(x.matchers, matchers)}
-                    onChange={() => change(x.matchers)}
+                    onChange={() => change(x.matchers, x.pod_matchers)}
                   />
-                  {t(`silence.preset.${x.kind}`)}
+                  {t(`silence.preset.${x.kind}`, { name: x.matchers.find((y) => y.name === 'deployment')?.value })}
                 </label>
               ))}
             </fieldset>
           )}
           <Chips matchers={matchers ?? []} />
-          {!extend && (
+          {pods && <Chips matchers={pods} />}
+          {/* The two silences of a deployment go as they are. */}
+          {!extend && !pods && !half && (
             <details>
               <summary>{t('silence.edit')}</summary>
               <MatcherEditor matchers={matchers ?? []} onChange={change} />
@@ -336,7 +382,7 @@ export function SilenceDialog({
         <button type="button" className="primary" disabled={!ready} aria-describedby={blocked && blockedId} onClick={submit}>
           {t(extend ? 'silence.update' : 'silence.create')}
         </button>
-        <button type="button" disabled={sending} aria-describedby={sending ? blockedId : undefined} onClick={onClose}>
+        <button type="button" disabled={sending} aria-describedby={sending ? blockedId : undefined} onClick={close}>
           {t('dialog.cancel')}
         </button>
       </p>

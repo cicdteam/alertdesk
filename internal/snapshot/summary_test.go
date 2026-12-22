@@ -39,6 +39,16 @@ func TestSummarize(t *testing.T) {
 			},
 		},
 		{
+			name: "deployment",
+			doc:  Document{Owner: Part[OwnerView]{Status: PartOK, Data: OwnerView{Workload: kube.Workload{Kind: "Deployment", Name: "api"}}}},
+			want: Summary{Deployment: "api"},
+		},
+		{
+			name: "another workload is no deployment",
+			doc:  Document{Owner: Part[OwnerView]{Status: PartOK, Data: OwnerView{Workload: kube.Workload{Kind: "StatefulSet", Name: "db"}}}},
+			want: Summary{},
+		},
+		{
 			name: "image pull wait",
 			doc: Document{Pods: Part[PodsView]{Status: PartOK, Data: PodsView{Total: 1, Pods: []PodView{
 				{Problem: true, Pod: kube.Pod{Name: "api-1", Containers: []kube.Container{
@@ -121,7 +131,7 @@ func TestSummarize(t *testing.T) {
 				}}},
 				Owner: Part[OwnerView]{Status: PartOK, Data: OwnerView{Workload: kube.Workload{Kind: "Deployment", Name: "api"}}},
 			},
-			want: Summary{Pods: 2},
+			want: Summary{Pods: 2, Deployment: "api"},
 		},
 		{
 			name: "pod list cut by the API server",

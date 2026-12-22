@@ -8,7 +8,7 @@ import type { Alert, ClusterRow, Silence } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { CopyLink, ShareButton } from '../components/ShareButton';
 import { LabelPair, Linkified } from '../components/Text';
-import { appName } from '../lib/feed';
+import { appName, subject } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { formatDuration, formatTime } from '../lib/format';
 import { shareAlertText } from '../lib/share';
@@ -29,8 +29,6 @@ type Dialog = { kind: 'new' } | { kind: 'extend' | 'remove'; s: Silence };
 
 // The labels of kube-state-metrics that name a workload, in the order the
 // subtitle takes the first; card.meta words each by its kind.
-const workloadLabels = ['deployment', 'statefulset', 'daemonset', 'job_name', 'horizontalpodautoscaler'];
-
 // Top is the head of the card: the path to it in the feed, its status, how
 // long it fires, its summary, where it fires with each part named, its
 // silences and what to do with it: silence actions only with the right.
@@ -42,8 +40,6 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
   const lasted = (a.ends_at ? Date.parse(a.ends_at) : now.getTime()) - Date.parse(a.starts_at);
   const ns = a.labels.namespace;
   const app = appName(a.app, ns);
-  // A reporter's alert names its target in exported_pod, as targetLine reads it.
-  const pod = a.labels.exported_pod || a.labels.pod;
   const owner = a.labels.team || a.labels.owner;
   // What fires where, each part named: " | " between groups, " / " inside.
   const where: [string, string][] = [['cluster', a.cluster]];
@@ -54,14 +50,9 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
   }
   // Without a summary the alertname is the title already.
   const meta = a.annotations.summary ? [[['alert', a.alertname]], where] : [where];
-  // Without a pod or a node the alert is about a workload, named by its kind.
-  const workload = workloadLabels.find((k) => a.labels[k]);
-  if (pod) {
-    meta.push([['pod', pod]]);
-  } else if (a.node) {
-    meta.push([['node', a.node]]);
-  } else if (workload) {
-    meta.push([[workload, a.labels[workload] ?? '']]);
+  const about = subject(a);
+  if (about) {
+    meta.push([about]);
   }
   if (owner) {
     meta.push([['owner', owner]]);

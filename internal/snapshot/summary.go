@@ -24,6 +24,7 @@ type Summary struct {
 	Endpoints      *Ready         `json:"endpoints,omitempty"` // first service of the target
 	NodeConditions []string       `json:"node_conditions,omitempty"`
 	NoTarget       string         `json:"no_target,omitempty"`
+	Deployment     string         `json:"deployment,omitempty"` // that owns the pods
 }
 
 // Waiting is why a container has not started: an image it cannot pull, a
@@ -43,6 +44,9 @@ type Ready struct {
 func Summarize(d Document) Summary {
 	s := Summary{Pods: d.Pods.Data.Total, MorePods: d.Pods.Data.More, NoTarget: d.Target.NoTarget}
 	s.addPods(d.Pods.Data.Pods)
+	if w := d.Owner.Data.Workload; w.Kind == "Deployment" {
+		s.Deployment = w.Name
+	}
 	if revs := d.Owner.Data.Revisions; len(revs) > 0 {
 		s.RolloutAt = revs[0].Created
 		if len(revs) > 1 && len(revs[0].Images) > 0 && len(revs[1].Images) > 0 && revs[0].Images[0] != revs[1].Images[0] {

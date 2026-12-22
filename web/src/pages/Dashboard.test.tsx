@@ -17,7 +17,7 @@ const fixture: Dashboard = {
       name: 'prod-1',
       state: 'firing',
       counts: { warning: 5, '?': 1, critical: 3 },
-      silenced: 2,
+      silenced: 2, inhibited: 0,
       burst: {
         since: '2026-12-18T01:05:00Z',
         until: '2026-12-18T01:40:00Z',
@@ -33,11 +33,11 @@ const fixture: Dashboard = {
       reason: 'x509: certificate has expired',
       // Stale: the API counts the stored firing rows whatever the state.
       counts: { critical: 2 },
-      silenced: 1,
+      silenced: 1, inhibited: 0,
     },
-    { name: 'prod-3', state: 'ok', counts: {}, silenced: 0 },
+    { name: 'prod-3', state: 'ok', counts: {}, silenced: 0, inhibited: 0 },
     // Webhooks still come: the counts stand, the missing Watchdog is the warning.
-    { name: 'prod-4', state: 'no_heartbeat', since: '2026-12-18T14:30:00Z', counts: { warning: 2 }, silenced: 0 },
+    { name: 'prod-4', state: 'no_heartbeat', since: '2026-12-18T14:30:00Z', counts: { warning: 2 }, silenced: 0, inhibited: 0 },
   ],
   apps: [
     {
@@ -219,7 +219,7 @@ test('Dashboard shows each cluster as a tile with a bar of its worst firing seve
 
 test('Dashboard tile bar takes the unknown severity when only it fires', async () => {
   await load(() =>
-    json(200, { ...fixture, clusters: [{ name: 'prod-1', state: 'firing', counts: { '?': 2 }, silenced: 0 }] }),
+    json(200, { ...fixture, clusters: [{ name: 'prod-1', state: 'firing', counts: { '?': 2 }, silenced: 0, inhibited: 0 }] }),
   );
   expect(bar(clusterRow('prod-1'))).toBe('tile-bar sev-unknown');
 });
@@ -247,7 +247,7 @@ test('Dashboard tile without heartbeat shows its state and a long reason without
     json(200, {
       ...fixture,
       clusters: [
-        { name: 'prod-4', state: 'no_heartbeat', since: '2026-12-18T14:30:00Z', reason, counts: {}, silenced: 0 },
+        { name: 'prod-4', state: 'no_heartbeat', since: '2026-12-18T14:30:00Z', reason, counts: {}, silenced: 0, inhibited: 0 },
       ],
     }),
   );
@@ -264,9 +264,9 @@ test('Dashboard links the tiles, the burst and the noisy rows to the feed', asyn
 
   expect(href(screen.getByRole('link', { name: 'prod-1' }))).toBe('/alerts?cluster=prod-1&status=firing');
 
-  expect(clusterRow('prod-1')?.textContent).toContain('since 01:05 started 4, first: etcd commit p99');
+  expect(clusterRow('prod-1')?.textContent).toContain('Latest wave: 4 alerts since 01:05First: etcd commit p99');
   expect(href(screen.getByRole('link', { name: 'etcd commit p99' }))).toBe('/a/42');
-  expect(href(screen.getByRole('link', { name: 'window' }))).toBe(
+  expect(href(screen.getByRole('link', { name: /^\d+ alerts since / }))).toBe(
     '/alerts?cluster=prod-1&status=firing&started_from=2026-12-18T01%3A05%3A00Z&started_to=2026-12-18T01%3A40%3A00Z',
   );
 
@@ -289,7 +289,7 @@ test('Dashboard links the burst to the firing alerts that started in it, with th
   };
   const clusters = fixture.clusters.map((c) => (c.name === 'prod-1' ? { ...c, burst } : c));
   await load(() => json(200, { ...fixture, clusters }));
-  const link = screen.getByRole('link', { name: 'window' });
+  const link = screen.getByRole('link', { name: /^\d+ alerts since / });
   expect(link.dataset.count).toBe('2');
   expect(href(link)).toBe(
     '/alerts?cluster=prod-1&status=firing&started_from=2026-12-18T14%3A12%3A00.123456Z&started_to=2026-12-18T14%3A20%3A00.5Z',
@@ -322,7 +322,7 @@ test('Dashboard reports the broken rules on top and each unreadable rule source 
   const { container } = await load(() =>
     json(200, {
       ...fixture,
-      clusters: [...fixture.clusters, { name: 'dev', state: 'ok', counts: {}, silenced: 0 }],
+      clusters: [...fixture.clusters, { name: 'dev', state: 'ok', counts: {}, silenced: 0, inhibited: 0 }],
       broken_rules: 2,
       broken_rule_sources: [
         {
@@ -630,6 +630,22 @@ test('Dashboard offers Silence on a firing row of one alertname, with the preset
   fireEvent.click(screen.getByRole('button', { name: 'Заглушить NodeNetworkDown у worker-1' }));
   await tick(0);
   expect((screen.getByRole('radio', { name: 'этот алерт на ноде' }) as HTMLInputElement).checked).toBe(true);
+});
+
+// Its pods' alerts do not name the deployment: the snapshot does.
+test('Dashboard offers to silence the whole deployment of a row of several alertnames', async () => {
+  const [app] = fixture.apps;
+  const row = { ...app, hint: { deployment: 'checkout-42' } };
+  await load(() => json(200, { ...fixture, apps: [row] }));
+  const button = within(firingRow('shop/checkout')).getByRole('button');
+  expect(button.title).toBe('Silence the deployment checkout-42 and its pods');
+});
+
+test('Dashboard tile tells the inhibited alerts and leads to them', async () => {
+  const [c] = fixture.clusters;
+  await load(() => json(200, { ...fixture, clusters: [{ ...c, silenced: 0, inhibited: 3 }] }));
+  const link = screen.getByRole('link', { name: 'inhibited 3' });
+  expect(href(link)).toBe(`/alerts?cluster=${c?.name}&status=firing&inhibited=include`);
 });
 
 // The app preset matches the namespace too: without one there is no preset

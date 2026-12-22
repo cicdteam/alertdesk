@@ -83,9 +83,13 @@
     "noHeartbeat": "no heartbeat",
     "alerts_one": "alert",
     "alerts_other": "alerts",
+    "inhibited": "inhibited {{count}}",
     "silenced": "silenced {{count}}",
-    "burst": "since {{time}} started {{n}}, first:",
-    "window": "window",
+    "burstLast": "Latest wave:",
+    "burst_one": "{{count}} alert since {{time}}",
+    "burst_other": "{{count}} alerts since {{time}}",
+    "burstTitle": "Alerts that started one after another, at most 15\u00a0minutes apart",
+    "burstFirst": "First:",
     "truncated": "More than 5000 alerts are firing: the tiles count all of them, the lists show the most severe 5000.",
     "firing": "Firing now",
     "allInFeed": "all in the feed",
@@ -117,6 +121,7 @@
       "reason": "Reason",
       "action": "Action"
     },
+    "silenceDeployment": "Silence the deployment {{name}} and its pods",
     "silenceRow": "Silence {{alertname}} for {{object}}",
     "refresh": "Refresh {{cluster}}"
   },
@@ -428,6 +433,7 @@
     "preset": {
       "alert": "only this alert",
       "app": "this alert for the app",
+      "deployment": "the whole deployment {{name}} with its pods",
       "node": "this alert on the node"
     },
     "edit": "Edit matchers",
@@ -471,6 +477,7 @@
     "update": "Update silence",
     "unavailable": "Alertmanager is unavailable",
     "mayExist": "Alertmanager did not confirm. The silence may have been created: check the Silences page before trying again.",
+    "half": "The deployment is silenced, its pods are not yet.",
     "noPreset": "This alert has no preset \"{{preset}}\": pick one or edit the matchers.",
     "refused": "Refused: check the matchers, the time and the comment",
     "amRefused": "Alertmanager refused the request",

@@ -319,6 +319,12 @@ func TestPresetsEndpoint(t *testing.T) {
 	if got.Source != "prod-2" || len(got.Presets) != 2 || got.DefaultDuration != "1h" || got.MaxDuration != "168h" {
 		t.Errorf("got %+v", got)
 	}
+	// The deployment comes from the snapshot's summary.
+	r.alert.Hint = json.RawMessage(`{"pods":1,"deployment":"web-42"}`)
+	w, _ = serveSilence(t, r, &silenceClientStub{}, "GET", "/api/v1/alerts/7/silence", "")
+	if got := w.Body.String(); w.Code != 200 || !strings.Contains(got, `"kind":"deployment"`) || !strings.Contains(got, `"value":"web-42"`) {
+		t.Errorf("with a deployment: status = %d body %s, want its preset", w.Code, got)
+	}
 	r = &readerFake{alertErr: store.ErrNotFound}
 	w, _ = serveSilence(t, r, &silenceClientStub{}, "GET", "/api/v1/alerts/7/silence", "")
 	if w.Code != http.StatusNotFound {

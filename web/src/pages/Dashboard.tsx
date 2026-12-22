@@ -8,6 +8,7 @@ import { ApiError, sendJSON } from '../api/client';
 import type { ClusterRow, Dashboard as DashboardData, Row, RuleSource } from '../api/types';
 import { SeverityBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
+import { SilenceButton } from '../components/SilenceButton';
 import { appName } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
@@ -159,25 +160,35 @@ function ClusterTile({
           {sinceAt(c.since) + (c.reason ? `: ${c.reason}` : '')}
         </div>
       )}
-      {!noData && c.silenced > 0 && (
+      {!noData && (c.silenced > 0 || c.inhibited > 0) && (
         <div>
           {/* The feed shows them among the others, so no data-count. */}
-          <Link className="muted" to={feedUrl({ cluster: c.name, status: 'firing', silenced: true })}>
-            {t('dashboard.silenced', { count: c.silenced })}
-          </Link>
+          {c.silenced > 0 && (
+            <Link className="muted" to={feedUrl({ cluster: c.name, status: 'firing', silenced: true })}>
+              {t('dashboard.silenced', { count: c.silenced })}
+            </Link>
+          )}
+          {c.silenced > 0 && c.inhibited > 0 && ', '}
+          {c.inhibited > 0 && (
+            <Link className="muted" to={feedUrl({ cluster: c.name, status: 'firing', inhibited: true })}>
+              {t('dashboard.inhibited', { count: c.inhibited })}
+            </Link>
+          )}
         </div>
       )}
       {c.burst && (
         <div className="muted">
-          {t('dashboard.burst', { time: formatTime(c.burst.since, at), n: c.burst.count })}{' '}
-          <Link to={`/a/${c.burst.first_id}`}>{c.burst.first_title}</Link>{' '}
           {/* data-count is the number of alerts the link leads to, read by e2e/crawl.spec.ts. */}
+          {t('dashboard.burstLast')}{' '}
           <Link
             to={feedUrl({ cluster: c.name, status: 'firing', started_from: c.burst.since, started_to: c.burst.until })}
             data-count={c.burst.count}
+            title={t('dashboard.burstTitle')}
           >
-            {t('dashboard.window')}
+            {t('dashboard.burst', { time: formatTime(c.burst.since, at), count: c.burst.count })}
           </Link>
+          <br />
+          {t('dashboard.burstFirst')} <Link to={`/a/${c.burst.first_id}`}>{c.burst.first_title}</Link>
         </div>
       )}
       {sources.map((s) => (
@@ -198,9 +209,10 @@ const foldedRows = 5;
 // first shownRows, the rest behind a button. With folds, a table of more than
 // foldedRows starts closed, its title telling its rows by severity. A row
 // links its object (app or node) and each of its alertnames to their alerts
-// in the feed, and offers Silence by the preset of its object when it holds
-// one alertname (with more the preset would silence only one of them) to a
-// user with the right. The dialog stays open when its row goes away;
+// in the feed, and offers Silence to a user with the right: of the whole
+// deployment when the snapshot found one, else by the preset of its object
+// when it holds one alertname (with more the preset would silence only one
+// of them). The dialog stays open when its row goes away;
 // onSilenced is called once it created a silence.
 export function FiringTable({
   title,
@@ -219,7 +231,7 @@ export function FiringTable({
 }) {
   const { t } = useTranslation();
   const { can_silence } = useSession().me;
-  const [silencing, setSilencing] = useState<{ id: number; preset: 'app' | 'node' }>();
+  const [silencing, setSilencing] = useState<{ id: number; preset: 'app' | 'deployment' | 'node' }>();
   const [all, setAll] = useState(false);
   const at = new Date(now);
   const more = rows.length - shownRows;
@@ -265,8 +277,12 @@ export function FiringTable({
                 ? { node: r.node }
                 : {};
             // The app preset matches the namespace too: an app without one has none.
-            const preset = r.app ? (r.namespace ? 'app' : undefined) : r.node ? 'node' : undefined;
+            const deployment = r.namespace && r.hint?.deployment;
+            const preset = r.app ? (r.namespace ? ('app' as const) : undefined) : r.node ? ('node' as const) : undefined;
             const [only] = r.alertnames.length === 1 ? r.alertnames : [];
+            const silence = deployment
+              ? { preset: 'deployment' as const, label: t('dashboard.silenceDeployment', { name: deployment }) }
+              : only && preset && { preset, label: t('dashboard.silenceRow', { alertname: only.name, object }) };
             return (
               <tr key={r.alert_id} role="row">
                 <th scope="row" role="rowheader">
@@ -298,26 +314,11 @@ export function FiringTable({
                   {hintParts(r.hint, r.since, t).join(' | ')}
                 </td>
                 <td className="act" role="cell">
-                  {can_silence && only && preset && (
-                    <button
-                      type="button"
-                      className="icon"
-                      aria-label={t('dashboard.silenceRow', { alertname: only.name, object })}
-                      title={t('dashboard.silenceRow', { alertname: only.name, object })}
-                      onClick={() => setSilencing({ id: r.alert_id, preset })}
-                    >
-                      {/* A crossed-out bell. */}
-                      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
-                        <path
-                          d="M3 11.5h10c-1-1-1.5-2-1.5-4.5a3.5 3.5 0 0 0-7 0c0 2.5-.5 3.5-1.5 4.5zM6.5 13.5h3M2 2l12 12"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    </button>
+                  {can_silence && silence && (
+                    <SilenceButton
+                      label={silence.label}
+                      onClick={() => setSilencing({ id: r.alert_id, preset: silence.preset })}
+                    />
                   )}
                 </td>
               </tr>

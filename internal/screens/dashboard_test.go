@@ -254,7 +254,7 @@ func TestDashboardCounts(t *testing.T) {
 		},
 	})
 	want := []screens.ClusterRow{
-		{Name: "prod-1", State: "ok", Counts: map[string]int{}, Silenced: 2},
+		{Name: "prod-1", State: "ok", Counts: map[string]int{}, Silenced: 2, Inhibited: 4},
 		{Name: "prod-2", State: "firing", Counts: map[string]int{"critical": 11, "?": 1}},
 	}
 	if diff := cmp.Diff(want, d.Clusters); diff != "" {

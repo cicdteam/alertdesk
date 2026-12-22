@@ -15,8 +15,8 @@ const now = '2026-12-18T15:00:00Z';
 const dashboard: Dashboard = {
   now,
   clusters: [
-    { name: 'prod-1', state: 'firing', counts: { warning: 1 }, silenced: 0 },
-    { name: 'prod-2', state: 'no_data', since: '2026-12-18T02:14:00Z', reason: 'x509', counts: {}, silenced: 0 },
+    { name: 'prod-1', state: 'firing', counts: { warning: 1 }, silenced: 0, inhibited: 0 },
+    { name: 'prod-2', state: 'no_data', since: '2026-12-18T02:14:00Z', reason: 'x509', counts: {}, silenced: 0, inhibited: 0 },
   ],
   apps: [],
   infra: [],
@@ -652,7 +652,7 @@ test('Feed offers the group Silence only on a group with firing rows, named by t
   const items = [inShop({ id: 1 }), resolved(2, '13:00', '13:30', { app: 'web', labels: { namespace: 'shop' } })];
   await load('/alerts', () => json(200, page(items)));
   expect(groupSilence('shop/api')?.getAttribute('aria-label')).toBe('Silence shop/api');
-  expect(groupSilence('shop/api')?.textContent).toBe('Silence');
+  expect(groupSilence('shop/api')?.title).toBe('Silence shop/api');
   expect(groupSilence('shop/web')).toBe(null);
 });
 
@@ -676,6 +676,21 @@ test('Feed names the alert and its pod, else node, else app in the Silence of a 
     'Silence NodeNetworkDown worker-2',
     'Silence HighErrorRate shop',
   ]);
+});
+
+// The pods' alerts do not name the deployment: the snapshot does.
+test('Feed silences an app group of one deployment whole, of two by its rows', async () => {
+  const of = (id: number, app: string, deployment: string, alertname: string) =>
+    inShop({ id, app, alertname, hint: { deployment } });
+  const items = [
+    of(1, 'api', 'api-42', 'KubePodCrashLooping'),
+    of(2, 'api', 'api-42', 'KubeDeploymentRolloutStuck'),
+    of(3, 'web', 'web-1', 'KubePodCrashLooping'),
+    of(4, 'web', 'web-2', 'KubeDeploymentRolloutStuck'),
+  ];
+  await load('/alerts', () => json(200, page(items)));
+  expect(groupSilence('shop/api')?.title).toBe('Silence the deployment api-42 and its pods');
+  expect(groupSilence('shop/web')).toBe(null);
 });
 
 // The app preset matches one alertname: a group of several would stay half
@@ -827,7 +842,7 @@ test('Feed lists the rows of a group in a table', async () => {
     'api-1',
     'OOMKilled x3 | снимок ok',
     'firing',
-    'Заглушить',
+    '', // an icon
   ]);
   // No pod, node or app: the Silence of the row names the alert alone.
   expect(within(row(2) as HTMLElement).getByRole('button').getAttribute('aria-label')).toBe(
