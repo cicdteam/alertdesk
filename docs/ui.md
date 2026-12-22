@@ -2,7 +2,7 @@
 
 The web UI is served at `/` (not under a sub-path):
 
-- Dashboard (`/`): the state of every cluster (NO DATA when its Alertmanager cannot be read, NO HEARTBEAT when its own `heartbeat_alertname` alert stops coming, see [Connecting Alertmanager](alertmanager.md)), firing alerts by app and on the infrastructure, the chronic ones, resolved in 12 h and the noisiest in 24 h; a tile's refresh button polls its cluster's Alertmanagers at once.
+- Dashboard (`/`): a tile per cluster with the number of its firing alerts, which leads to them, and its state (NO DATA when its Alertmanager cannot be read, NO HEARTBEAT when its own `heartbeat_alertname` alert stops coming, see [Connecting Alertmanager](alertmanager.md)), firing alerts by app and on the infrastructure, the chronic ones, resolved in 12 h and the noisiest in 24 h; a tile's refresh button polls its cluster's Alertmanagers at once.
 - Alerts (`/alerts`): the feed, grouped by rule and app, by rule or not at all, refreshed every 15 s. The filters live in the URL, so a filtered feed can be shared. The list holds still while it is paused, scrolled down or a group is open, and offers the update instead.
 - Alert card (`/a/<id>`): what the snapshot found, the Kubernetes snapshot, the graph of the rule, the logs around the start, nearby and earlier alerts, the links and the silences, with buttons to silence, extend or remove.
 - Rules (`/rules`): the alerting rules of every cluster with their state, health and errors, failing rules first; "problems only" keeps the rules that fail or have no severity or runbook.

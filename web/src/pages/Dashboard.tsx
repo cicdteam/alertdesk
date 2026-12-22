@@ -91,11 +91,15 @@ function RefreshButton({ cluster, now, onRefreshed }: { cluster: string; now: st
   );
 }
 
-// ClusterTile is the tile of one cluster: its firing counts, each a link to
-// those alerts in the feed, its state, its burst and the rule sources of
-// the cluster that cannot be read, and its refresh in the top-right corner;
-// now is the dashboard's time. The bar on top is grey while the cluster is
-// not heard from, else the color of its worst firing severity, else ok.
+// heard reports whether the alerts of cluster c still come.
+const heard = (c: ClusterRow) => c.state !== 'no_data' && c.state !== 'no_heartbeat';
+
+// ClusterTile is the tile of one cluster, a link to its firing alerts as a
+// whole: how many they are, their counts by severity, each a link to those
+// in the feed, its state, its burst and the rule sources of the cluster that
+// cannot be read, and its refresh in the top-right corner; now is the
+// dashboard's time. The bar on top is grey while the cluster is not heard
+// from, else the color of its worst firing severity, else ok.
 function ClusterTile({
   c,
   order,
@@ -114,29 +118,46 @@ function ClusterTile({
   const sinceAt = (iso?: string) => (iso ? ` ${t('dashboard.since', { time: formatTime(iso, at) })}` : '');
   // Without data the stored counts are stale: no counts, never ok.
   const noData = c.state === 'no_data';
-  const unheard = noData || c.state === 'no_heartbeat';
+  const unheard = !heard(c);
   const firing = noData ? [] : nonZero(c.counts, order);
   const worst = firing[0];
+  const total = firing.reduce((sum, b) => sum + (c.counts[b] ?? 0), 0);
   const bar = unheard ? 'state-gray' : worst ? `sev-${worst === '?' ? 'unknown' : worst}` : 'state-ok';
   return (
     <li className="panel tile">
       <div className={`tile-bar ${bar}`} />
-      <div className="line">
-        <Link to={feedUrl({ cluster: c.name, status: 'firing' })}>{c.name}</Link>
-        {c.state === 'ok' && <span className="badge state-ok">{t('dashboard.ok')}</span>}
-        {firing.map((b) => (
-          // data-count is the number of alerts the link leads to, read by e2e/crawl.spec.ts.
-          <Link key={b} to={feedUrl({ cluster: c.name, status: 'firing', severity: [b] })} data-count={c.counts[b]}>
-            <SeverityBadge severity={b} order={order} count={c.counts[b]} />
-          </Link>
-        ))}
-        {!noData && c.silenced > 0 && <span className="muted">{t('dashboard.silenced', { count: c.silenced })}</span>}
-      </div>
+      <Link className="name" to={feedUrl({ cluster: c.name, status: 'firing' })}>
+        {c.name}
+      </Link>
+      {/* A zero is good news only from a cluster that is heard from. */}
+      {(worst || !unheard) && (
+        <div className={`total ${worst ? `worst-${worst === '?' ? 'unknown' : worst}` : 'none'}`}>
+          <b>{total}</b> {t('dashboard.alerts', { count: total })}
+        </div>
+      )}
+      {firing.length > 0 && (
+        <div className="line">
+          {firing.map((b) => (
+            // data-count is the number of alerts the link leads to, read by e2e/crawl.spec.ts.
+            <Link key={b} to={feedUrl({ cluster: c.name, status: 'firing', severity: [b] })} data-count={c.counts[b]}>
+              <SeverityBadge severity={b} order={order} count={c.counts[b]} />
+            </Link>
+          ))}
+        </div>
+      )}
       <RefreshButton cluster={c.name} now={now} onRefreshed={onRefreshed} />
       {unheard && (
         <div className="text">
           <b>{t(noData ? 'dashboard.noData' : 'dashboard.noHeartbeat')}</b>
           {sinceAt(c.since) + (c.reason ? `: ${c.reason}` : '')}
+        </div>
+      )}
+      {!noData && c.silenced > 0 && (
+        <div>
+          {/* The feed shows them among the others, so no data-count. */}
+          <Link className="muted" to={feedUrl({ cluster: c.name, status: 'firing', silenced: true })}>
+            {t('dashboard.silenced', { count: c.silenced })}
+          </Link>
         </div>
       )}
       {c.burst && (
@@ -349,6 +370,11 @@ export function Dashboard() {
           now={data.now}
           onSilenced={reload}
         />
+        {data.apps.length + data.infra.length + data.chronic.length === 0 && (
+          <p className="muted">
+            {t(data.clusters.every(heard) ? 'dashboard.nothingFiring' : 'dashboard.nothingFiringHeard')}
+          </p>
+        )}
       </section>
       {resolved.length > 0 && (
         <p>
