@@ -9,6 +9,7 @@ import { Clamp, ExtLink, Linkified } from '../components/Text';
 import { endKnown } from '../lib/feed';
 import { findings, fromSnapshot, logTail, waits } from '../lib/findings';
 import { formatDuration, formatTime, since } from '../lib/format';
+import { reasonText } from '../lib/reasons';
 import type { SnapshotLine } from './SnapshotSection';
 
 // The snapshot statuses of an alert that has none.
@@ -39,6 +40,9 @@ export function Findings({
   const { t } = useTranslation();
   const snap = { pods, pod: own.pod };
   const facts = findings(a, c, t, snap);
+  // Snapshots off for its target are one reason to skip it, the summary has it.
+  const skipped = a.snapshot_status === 'skipped' ? a.hint?.no_target : undefined;
+  const why = skipped ? reasonText(skipped, t) : undefined;
   const rows = [
     ...(valueLine ? [{ key: 'value', label: t('findings.label.value'), text: valueLine }] : []),
     ...facts,
@@ -58,7 +62,16 @@ export function Findings({
         ]
       : []),
     ...(notTaken.includes(a.snapshot_status)
-      ? [{ key: 'snapshot', label: t('findings.label.snapshot'), text: t(`findings.snapshot.${a.snapshot_status}`) }]
+      ? [
+          {
+            key: 'snapshot',
+            label: t('findings.label.snapshot'),
+            text:
+              why && !why.raw
+                ? t('findings.snapshot.why', { reason: why.text })
+                : t(`findings.snapshot.${a.snapshot_status}`),
+          },
+        ]
       : []),
   ];
   const summary = a.annotations.summary;

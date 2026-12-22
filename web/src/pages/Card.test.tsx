@@ -990,6 +990,18 @@ test('Card tells how long a resolved alert fired and why it has no snapshot', as
   expect(rows).toContainEqual(['Снимок', 'не снят, алерт пришёл уже закрытым']);
 });
 
+// "Snapshots are off for its target" is one reason of several.
+test.each([
+  [{ no_target: 'no Kubernetes access configured' }, 'not taken: no Kubernetes access configured'],
+  [{ no_target: 'invalid label pod' }, 'not taken: label pod is empty or invalid'],
+  [{ no_target: 'policy' }, 'not taken: snapshots are off by a policy'],
+  [{ no_target: 'no words for it' }, "not taken, snapshots are off for this alert's target"],
+  [undefined, "not taken, snapshots are off for this alert's target"],
+])('Card tells why the snapshot of an alert was skipped: %o', async (hint, want) => {
+  const container = await open('/a/7', { alert: () => json(200, alert({ snapshot_status: 'skipped', hint })) });
+  expect(facts(container)).toContainEqual(['Snapshot', want]);
+});
+
 test('Card has no fired or snapshot rows for a firing alert with its snapshot', async () => {
   const container = await open('/a/7');
   const labels = facts(container).map((r) => r[0]);

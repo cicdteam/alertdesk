@@ -398,7 +398,8 @@
     "snapshot": {
       "received_resolved": "not taken, the alert was already resolved when it arrived",
       "suppressed": "not taken, the alert was inhibited when it arrived",
-      "skipped": "not taken, snapshots are off for this alert's target"
+      "skipped": "not taken, snapshots are off for this alert's target",
+      "why": "not taken: {{reason}}"
     },
     "no": "no",
     "waiting": "{{reason}}, image {{image}}",
