@@ -502,6 +502,11 @@ func TestSilenceAuditResult(t *testing.T) {
 			want: []string{`"msg":"silence created"`, `"result":"failed"`, `bad matcher`},
 		},
 		{
+			name: "update of a replaced one", method: "POST", target: "/api/v1/silences", body: createBody(`,"id":"` + silenceID + `"`),
+			st: &silenceClientStub{createErr: silence.ErrNotFound}, wantCode: 404,
+			want: []string{`"msg":"silence updated"`, `"result":"failed"`, `"replaces":"` + silenceID + `"`},
+		},
+		{
 			name: "expire ok", method: "DELETE", target: "/api/v1/silences/prod-2/" + silenceID,
 			st: &silenceClientStub{}, wantCode: 204,
 			want: []string{`"msg":"silence expired"`, `"result":"ok"`},

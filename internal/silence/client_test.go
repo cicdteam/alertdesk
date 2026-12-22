@@ -111,6 +111,66 @@ func TestCreateTriesNextPeer(t *testing.T) {
 	}
 }
 
+// TestUpdateOfReplacedSilence: Alertmanager takes an update of a silence that
+// an extension has replaced already, and then keeps both. One that has only
+// ended may go on from now.
+func TestUpdateOfReplacedSilence(t *testing.T) {
+	t.Parallel()
+	const checkout = `"matchers":[{"name":"deployment","value":"checkout","isRegex":false,"isEqual":true},{"name":"namespace","value":"shop","isRegex":false,"isEqual":true}]`
+	const api = `"matchers":[{"name":"deployment","value":"api","isRegex":false,"isEqual":true},{"name":"namespace","value":"shop","isRegex":false,"isEqual":true}]`
+	silence := func(id, state, matchers string) string {
+		return `{"id":"` + id + `","status":{"state":"` + state + `"},` + matchers + `}`
+	}
+	tests := []struct {
+		name string
+		list []string // none: no answer in time
+		want error
+	}{
+		{name: "active", list: []string{silence(testUUID, "active", checkout)}},
+		{name: "active beside the same of somebody else", list: []string{silence("b", "active", checkout), silence(testUUID, "active", checkout)}},
+		{name: "ended", list: []string{silence(testUUID, "expired", checkout)}},
+		{name: "ended beside another", list: []string{silence(testUUID, "expired", checkout), silence("b", "active", api)}},
+		{name: "ended after the one that replaced it", list: []string{silence(testUUID, "expired", checkout), silence("b", "expired", checkout)}},
+		{name: "replaced", list: []string{silence(testUUID, "expired", checkout), silence("b", "active", checkout)}, want: ErrNotFound},
+		{name: "replaced by one about to start", list: []string{silence("b", "pending", checkout)}, want: ErrNotFound},
+		{name: "not told in time"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var updates atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodPost:
+					updates.Add(1)
+					_, _ = io.WriteString(w, `{"silenceID":"new"}`)
+				case tt.list == nil:
+					<-r.Context().Done()
+				default:
+					_, _ = io.WriteString(w, "["+strings.Join(tt.list, ",")+"]")
+				}
+			}))
+			defer srv.Close()
+			start := time.Now()
+			_, err := newTestClient(t, srv.URL).Create(t.Context(), "prod-1", Silence{ID: testUUID, Matchers: []Matcher{
+				{Name: "namespace", Value: "shop", IsEqual: true}, {Name: "deployment", Value: "checkout", IsEqual: true},
+			}})
+			if !errors.Is(err, tt.want) {
+				t.Errorf("Create(update) = %v, want %v", err, tt.want)
+			}
+			want := int32(1)
+			if tt.want != nil {
+				want = 0
+			}
+			if got := updates.Load(); got != want {
+				t.Errorf("Create(update) sent %d updates, want %d", got, want)
+			}
+			if took := time.Since(start); took > matchTimeout+time.Second {
+				t.Errorf("Create(update) took %s, want at most about %s", took.Round(time.Millisecond), matchTimeout)
+			}
+		})
+	}
+}
+
 // hangUp reads the request and closes the connection without an answer:
 // the peer may have stored what it got.
 func hangUp(calls *atomic.Int32) http.HandlerFunc {
@@ -384,6 +444,7 @@ func TestMatchingUnionOfPeers(t *testing.T) {
 // TestMatchingDoesNotWaitForSilentPeer: a blackholed peer costs a preview or
 // a create at most matchTimeout, and the answer counts it as unanswered.
 func TestMatchingDoesNotWaitForSilentPeer(t *testing.T) {
+	t.Parallel()
 	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer silent.Close()
 	ok := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
