@@ -188,7 +188,8 @@ function windowTitle(ws: WindowData[], i: number, t: TFunction): string {
 
 // GraphSection draws the left side of the alert's rule around its firing,
 // with the threshold, asking every 5 s while the graph is collected. It
-// reports the last value against the threshold through onValueLine.
+// reports the last value against the threshold, and of when it is, through
+// onValueLine.
 export function GraphSection({
   id,
   labels,
@@ -220,8 +221,18 @@ export function GraphSection({
   const points = windows.at(-1)?.w.series[0]?.points ?? [];
   const [last, prev] = [points.at(-1), points.at(-2)];
   const trend = last && prev && last[1] !== prev[1] ? t(last[1] > prev[1] ? 'graph.rising' : 'graph.falling') : '';
+  // With its time, not "now": the graph is asked for once, and that of a
+  // resolved alert ends with it.
   const line = last
-    ? [[t('graph.now', { value: num(last[1]) }), bound].filter(Boolean).join(' '), trend].filter(Boolean).join(', ')
+    ? [
+        t('graph.at', {
+          value: [num(last[1]), bound].filter(Boolean).join(' '),
+          time: formatTime(new Date(last[0] * 1000).toISOString()),
+        }),
+        trend,
+      ]
+        .filter(Boolean)
+        .join(', ')
     : undefined;
   useEffect(() => {
     onValueLine(line);

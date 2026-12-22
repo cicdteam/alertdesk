@@ -306,7 +306,7 @@ test('Card tells the value of an alert without a target', async () => {
         },
       }),
   });
-  expect(facts(container)[0]).toEqual(['Value', 'now 0 < 1, falling']);
+  expect(facts(container)[0]).toEqual(['Value', '0 < 1 at 14:59, falling']);
 });
 
 // snapshot is a snapshot answer of status with logs and pods as its parts,

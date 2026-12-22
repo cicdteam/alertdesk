@@ -302,7 +302,7 @@
     "query": "Query",
     "sent": "Sent to the TSDB:",
     "expr": "Rule expression:",
-    "now": "now {{value}}",
+    "at": "{{value}} at {{time}}",
     "rising": "rising",
     "falling": "falling",
     "fireBand": "red - firing time"
