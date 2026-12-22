@@ -10,7 +10,7 @@ import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { SilenceButton } from '../components/SilenceButton';
 import { FilterBar } from '../feed/FilterBar';
-import { appName, groupAlerts, keepUnchanged, type Group, type GroupMode } from '../lib/feed';
+import { appName, groupAlerts, keepUnchanged, subject, type Group, type GroupMode } from '../lib/feed';
 import { apiQuery, feedUrl, parseFeed, type FeedFilters } from '../lib/feedUrl';
 import { formatDuration, formatTime } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
@@ -22,7 +22,7 @@ import { SilenceDialog } from '../silence/SilenceDialog';
 type States = Record<string, ClusterRow['state']>;
 
 // Silencing is the alert a silence dialog starts from and its preset.
-type Silencing = { alert: Alert; preset: 'alert' | 'app' | 'node' };
+type Silencing = { alert: Alert; preset: 'alert' | 'app' | 'deployment' | 'node' };
 
 // shownRows is how many rows an open group shows until asked for the rest.
 const shownRows = 5;
@@ -47,7 +47,7 @@ const AlertRow = memo(function AlertRow({
 }) {
   const { t } = useTranslation();
   const { can_silence } = useSession().me;
-  const where = a.labels.pod || a.node;
+  const where = subject(a)?.[1];
   const app = appName(a.app, a.labels.namespace);
   // Each part wraps as a whole while it fits the cell (styles.css).
   const object = (mode === 'app' ? [where || app] : [a.cluster, app, where]).filter(Boolean);
@@ -153,7 +153,11 @@ function GroupView({
   const [first] = g.rows;
   const rows = all ? g.rows : g.rows.slice(0, shownRows);
   const link = groupLink(f, g, mode);
-  // The app or node preset of a row is the group key when the group holds
+  // An app group whose firing rows are of one deployment, as their snapshots
+  // found it, is silenced whole.
+  const ofDeployment = mode === 'app' ? g.rows.filter((a) => a.status === 'firing' && a.labels.namespace && a.hint?.deployment) : [];
+  const [whole] = new Set(ofDeployment.map((a) => a.hint?.deployment)).size === 1 ? ofDeployment : [];
+  // Else the app or node preset of a row is the group key when the group holds
   // one alertname; with more it would silence only one of them. The app
   // preset matches the namespace too: an app without one has none. A group
   // with nothing firing has nothing to silence, a user without the right
@@ -194,7 +198,14 @@ function GroupView({
           )}
           <span>{t('feed.counts', { firing: g.firing, resolved: g.resolved })}</span>
           {flap && <span className="badge notice">{flap}</span>}
-          {can_silence && first && preset && g.firing > 0 && (
+          {can_silence && whole && (
+            <SilenceButton
+              end
+              label={t('dashboard.silenceDeployment', { name: whole.hint?.deployment })}
+              onClick={() => onSilence({ alert: whole, preset: 'deployment' })}
+            />
+          )}
+          {can_silence && !whole && first && preset && g.firing > 0 && (
             <SilenceButton
               end
               label={t('feed.silenceGroup', { title: g.title })}

@@ -678,6 +678,21 @@ test('Feed names the alert and its pod, else node, else app in the Silence of a 
   ]);
 });
 
+// The pods' alerts do not name the deployment: the snapshot does.
+test('Feed silences an app group of one deployment whole, of two by its rows', async () => {
+  const of = (id: number, app: string, deployment: string, alertname: string) =>
+    inShop({ id, app, alertname, hint: { deployment } });
+  const items = [
+    of(1, 'api', 'api-42', 'KubePodCrashLooping'),
+    of(2, 'api', 'api-42', 'KubeDeploymentRolloutStuck'),
+    of(3, 'web', 'web-1', 'KubePodCrashLooping'),
+    of(4, 'web', 'web-2', 'KubeDeploymentRolloutStuck'),
+  ];
+  await load('/alerts', () => json(200, page(items)));
+  expect(groupSilence('shop/api')?.title).toBe('Silence the deployment api-42 and its pods');
+  expect(groupSilence('shop/web')).toBe(null);
+});
+
 // The app preset matches one alertname: a group of several would stay half
 // silenced, so it leaves the silence to its rows.
 test('Feed offers no group Silence for an app group of several alerts', async () => {

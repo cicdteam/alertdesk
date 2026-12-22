@@ -968,6 +968,7 @@ button[aria-pressed='true'] {
 }
 
 .group .end {
+  align-self: center;
   margin-left: auto;
 }
 
