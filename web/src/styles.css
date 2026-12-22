@@ -379,7 +379,8 @@ select {
   color: var(--ok-fg);
 }
 
-/* Red fill is for critical alone: in a list of what fires, every row does. */
+/* Also of a rule that fails. Red fill is for critical alone: in a list of
+   what fires, every row does. */
 .status-firing {
   color: var(--fire);
   border: 1px solid var(--fire);

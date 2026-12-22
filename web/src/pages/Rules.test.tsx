@@ -247,8 +247,9 @@ test('Rules puts only the failing rules first and mutes an unknown health', asyn
   ];
   await open('/rules', () => json(200, { rules: mixed, sources: [] }));
   expect(names()).toEqual(['Alpha', 'Zeta', 'Beta', 'Gamma']);
-  // One that answers with an error is no better than one that fails.
-  expect(screen.getAllByText('fails to evaluate').map((b) => b.className)).toEqual(Array(2).fill('badge sev-critical'));
+  // One that answers with an error is no better than one that fails. Both are
+  // outlined: red fill is for a critical alert alone.
+  expect(screen.getAllByText('fails to evaluate').map((b) => b.className)).toEqual(Array(2).fill('badge status-firing'));
   expect(screen.getByText('not evaluated yet').className).toBe('badge status-muted');
   expect(screen.getByText('evaluates').className).toBe('badge state-ok');
   // An unknown health is a problem all the same.
