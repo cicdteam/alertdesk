@@ -8,7 +8,17 @@ import { copy } from '../lib/share';
 // CopyButton copies the text make gives at the click and says so; without
 // a clipboard it shows the text to copy by hand. label and what are the i18n
 // keys of the button and of that text.
-function CopyButton({ make, label, what }: { make: () => string; label: string; what: string }) {
+export function CopyButton({
+  className,
+  make,
+  label,
+  what,
+}: {
+  className?: string;
+  make: () => string;
+  label: string;
+  what: string;
+}) {
   const { t } = useTranslation();
   const [shared, setShared] = useState<{ text: string; copied: boolean }>();
   const share = () => {
@@ -17,9 +27,10 @@ function CopyButton({ make, label, what }: { make: () => string; label: string; 
   };
   return (
     <>
-      <button type="button" onClick={share}>
+      <button type="button" className={className} onClick={share}>
         {t(label)}
       </button>
+      {shared && ' '}
       {shared &&
         (shared.copied ? (
           <span role="status">{t('feed.copied')}</span>

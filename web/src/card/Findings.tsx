@@ -5,7 +5,7 @@ import { Fragment } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { Alert, Context, SnapshotStatus } from '../api/types';
-import { Clamp, ExtLink, Linkified } from '../components/Text';
+import { Clamp, ExtLink, RuleText } from '../components/Text';
 import { endKnown } from '../lib/feed';
 import { findings, fromSnapshot, logTail, waits } from '../lib/findings';
 import { formatDuration, formatTime, since } from '../lib/format';
@@ -104,7 +104,7 @@ export function Findings({
       )}
       {text && (
         <Clamp lines={3}>
-          <Linkified text={text} />
+          <RuleText text={text} />
         </Clamp>
       )}
       {tail && (

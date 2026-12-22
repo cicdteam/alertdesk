@@ -17,7 +17,7 @@ function shown(page: Page): Promise<void> {
 
 // groupOf is the feed group titled title.
 function groupOf(page: Page, title: string): Locator {
-  const head = page.locator('.group > b').getByText(title, { exact: true });
+  const head = page.locator('.group h2').getByText(title, { exact: true });
   return page.locator('main li[data-key]').filter({ has: head });
 }
 

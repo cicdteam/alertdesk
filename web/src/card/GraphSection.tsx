@@ -9,7 +9,7 @@ import 'uplot/dist/uPlot.min.css';
 import type { Graph, GraphResponse, Series, WindowData } from '../api/types';
 import { formatDuration, formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
-import { graphTip, timeTicks } from './graphTip';
+import { axisWidth, graphTip, timeTicks } from './graphTip';
 import { Section } from './Section';
 
 type Labels = Record<string, string>;
@@ -163,11 +163,13 @@ function Chart({ w, owned, threshold, bound, firing }: ChartProps) {
         axes: [
           {
             ...axis,
-            // A narrow plot, a phone's, gets fewer time labels: a dated one is wide.
-            space: (_u, _i, _min, _max, width) => (width < 500 ? 80 : 50),
             values: (_: uPlot, splits: number[]) => timeTicks(splits),
           },
-          axis,
+          {
+            ...axis,
+            values: (_: uPlot, splits: number[]) => splits.map(num),
+            size: (_: uPlot, labels: string[] | null) => axisWidth(labels),
+          },
         ],
         series,
         hooks: { draw: [shade], setCursor: [showTip] },
@@ -284,27 +286,33 @@ export function GraphSection({
               <span>{t('graph.cut', { count: w.total, shown: w.series.length })}</span>
             )}
           </figcaption>
-          <Chart w={w} owned={owned} threshold={g?.threshold} bound={bound} firing={r?.firing} />
-          <ul className="legend">
-            {w.series.map((s, i) => (
-              <li key={i}>
-                <span className="swatch" style={{ borderColor: `var(--chart-${i + 1})` }} />
-                {labelText(s)}
-              </li>
-            ))}
-            {bound && (
-              <li>
-                <span className="swatch threshold" />
-                {bound}
-              </li>
-            )}
-            {r?.firing && (
-              <li>
-                <span className="swatch fire" />
-                {t('graph.fireBand')}
-              </li>
-            )}
-          </ul>
+          {w.series.some((s) => s.points.length > 0) ? (
+            <>
+              <Chart w={w} owned={owned} threshold={g?.threshold} bound={bound} firing={r?.firing} />
+              <ul className="legend">
+                {w.series.map((s, i) => (
+                  <li key={i}>
+                    <span className="swatch" style={{ borderColor: `var(--chart-${i + 1})` }} />
+                    {labelText(s)}
+                  </li>
+                ))}
+                {bound && (
+                  <li>
+                    <span className="swatch threshold" />
+                    {bound}
+                  </li>
+                )}
+                {r?.firing && (
+                  <li>
+                    <span className="swatch fire" />
+                    {t('graph.fireBand')}
+                  </li>
+                )}
+              </ul>
+            </>
+          ) : (
+            <p className="muted">{t('graph.noPoints')}</p>
+          )}
         </figure>
       ))}
       {(g || r?.rule) && (

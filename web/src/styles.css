@@ -33,6 +33,7 @@
   --panel: #ffffff;
   --surface: #e4e8ee;
   --border: #cfd6df;
+  --field: #7c8796; /* the edge of a field, 3:1 on the panel */
   --fg: #1b2430;
   --muted: #4f5b6b;
   --accent: #1a56b0;
@@ -56,6 +57,7 @@
   --panel: #161e29;
   --surface: #1a2430;
   --border: #2b3746;
+  --field: #6b7a8d;
   --fg: #dde3ea;
   --muted: #9aa7b7;
   --accent: #86b4ff;
@@ -240,12 +242,26 @@ main {
   padding: 1rem;
 }
 
+/* A skip link moves the focus here: no ring around it all. */
+main:focus,
+#alerts:focus {
+  outline: none;
+}
+
+/* Over the page, so that nothing moves when it shows. */
+.skip:focus {
+  position: absolute;
+  z-index: 2;
+  padding: 0.5rem 1rem;
+  background: var(--panel);
+}
+
 input,
 select {
   font: inherit;
   color: var(--fg);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--field);
   border-radius: var(--radius);
   padding: 0.25rem 0.5rem;
 }
@@ -342,8 +358,7 @@ select {
   color: var(--unknown-fg);
 }
 
-.sev-critical,
-.status-firing {
+.sev-critical {
   background: var(--crit-bg);
   color: var(--crit-fg);
 }
@@ -362,6 +377,13 @@ select {
 .state-ok {
   background: var(--ok-bg);
   color: var(--ok-fg);
+}
+
+/* Also of a rule that fails. Red fill is for critical alone: in a list of
+   what fires, every row does. */
+.status-firing {
+  color: var(--fire);
+  border: 1px solid var(--fire);
 }
 
 .status-muted {
@@ -709,12 +731,13 @@ button.icon:hover {
   font-weight: 600;
 }
 
-/* In a card the time and duration stay on one line; above 900 px they wrap
-   in their column. The reason gets room to read. */
-.firing .since {
+/* The time and the duration each stay whole, the duration on a second line
+   where the column is narrow. */
+.since > span {
   white-space: nowrap;
 }
 
+/* The reason gets room to read. */
 .firing .hint,
 .groups .hint {
   min-width: 12rem;
@@ -957,6 +980,12 @@ button[aria-pressed='true'] {
   border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
 }
 
+.group h2 {
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
+}
+
 .group:last-child {
   border-radius: calc(var(--radius) - 1px);
 }
@@ -993,8 +1022,9 @@ button[aria-pressed='true'] {
 
 /* Above 900 px each feed group and each firing list of the dashboard is a
    table of fixed shares, a severity and an icon of fixed widths: the columns
-   line up from table to table, and the reason takes what is left. Times, statuses and objects wrap and long
-   names break, so nothing runs into the next column. */
+   line up from table to table, and the reason takes what is left. Times,
+   statuses and objects wrap and long names break, so nothing runs into the
+   next column. */
 @media (width > 900px) {
   .firing,
   .groups table {
@@ -1026,7 +1056,7 @@ button[aria-pressed='true'] {
   }
 
   .firing thead th:nth-child(1) {
-    width: 18%;
+    width: 16%;
   }
 
   .firing thead th:nth-child(2) {
@@ -1041,16 +1071,30 @@ button[aria-pressed='true'] {
     width: 26%;
   }
 
+  /* The time and the duration as wide as Russian writes them: below each
+     other, then today's beside its duration, then a dated one too. */
   .firing thead th:nth-child(5) {
-    width: 10%;
+    width: 112px;
   }
 
   .firing thead th:nth-child(7) {
     width: 48px;
   }
 
-  .firing .since {
-    white-space: normal;
+  @media (width >= 1200px) {
+    .firing thead th:nth-child(1) {
+      width: 18%;
+    }
+
+    .firing thead th:nth-child(5) {
+      width: 156px;
+    }
+  }
+
+  @media (width >= 1400px) {
+    .firing thead th:nth-child(5) {
+      width: 216px;
+    }
   }
 
   .groups tbody th,
@@ -1083,6 +1127,7 @@ button[aria-pressed='true'] {
 /* Off the screen, not out of the screen readers' reach. The firing tables
    hide their headers so up to 900 px alone, where each row is a card. */
 .sr-only,
+.skip:not(:focus),
 .firing thead {
   position: absolute;
   width: 1px;
@@ -1420,7 +1465,7 @@ dialog textarea {
   font: inherit;
   color: var(--fg);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--field);
   border-radius: var(--radius);
   min-height: 4rem;
 }

@@ -119,6 +119,14 @@ test('GraphSection draws a chart per window once the graph is collected', async 
   expect(calls()).toBe(2);
 });
 
+test('GraphSection labels the value axis in short numbers', async () => {
+  answers(graph([win('14:18', '15:00', [own])]));
+  await show();
+  const u = UPlotFake.made[0];
+  const values = u?.opts.axes?.[1]?.values as unknown as (u: unknown, splits: number[]) => string[];
+  expect(values(u, [0, 0.1 + 0.2, 2_500_000])).toEqual(['0', '0.3', '2.5M']);
+});
+
 // Over 6 h the graph is the first hour and the last one: each says which,
 // the last how long lies between them.
 test('GraphSection names the start and the last hour of a long firing', async () => {
@@ -176,16 +184,6 @@ test('GraphSection keeps the box under the cursor inside the plot', async () => 
   expect(move(50, 20)).toEqual(['62px', '32px']);
   // Left of it at the right edge, above it at the bottom.
   expect(move(500, 170)).toEqual(['338px', '118px']);
-});
-
-// The dated labels of the time axis need more room than the times alone.
-test('GraphSection spaces the time labels wider on a narrow plot', async () => {
-  answers(graph([win('14:18', '15:00', [own])]));
-  await show();
-  const space = UPlotFake.made[0]?.opts.axes?.[0]?.space;
-  const at = (width: number) =>
-    typeof space === 'function' ? space(UPlotFake.made[0] as unknown as uPlot, 0, 0, 1, width) : space;
-  expect([at(400), at(499), at(500), at(1200)]).toEqual([80, 80, 50, 50]);
 });
 
 test('GraphSection draws the chart again in the colors of a new theme, its cursor box too', async () => {
@@ -323,4 +321,18 @@ test('GraphSection compares a value back within the threshold as it is', async (
   for (const [v, op, want] of cases) {
     expect([v, op, await line(v, op)]).toEqual([v, op, `${want} at 14:50`]);
   }
+});
+
+// The start of an old firing may be past the retention of the metrics. Another
+// window keeps its plot.
+test('GraphSection says that a window has no data instead of an empty plot', async () => {
+  const none: Series = { labels: other.labels, points: [] };
+  answers(graph([win('12:00', '13:00', [none]), win('14:00', '15:00', [own])]));
+  const { container } = await show();
+  const [first, last] = [...container.querySelectorAll('figure')];
+  expect(first?.querySelector('p')?.textContent).toBe('No data for this time');
+  expect(first?.querySelector('.legend')).toBe(null);
+  expect(last?.querySelector('p')).toBe(null);
+  expect(last?.querySelector('.legend')).toBeTruthy();
+  expect(UPlotFake.made).toHaveLength(1);
 });

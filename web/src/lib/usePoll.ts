@@ -26,7 +26,8 @@ function clientError(e: ApiError): boolean {
 }
 
 // usePoll fetches path at once and then every intervalMs, one request at a
-// time, none while the page is hidden or paused is set, and stops once until
+// time, none while paused is set and only the first while the page is hidden
+// (a tab opened in the background is named by it), and stops once until
 // accepts an answer or after a client error. The last answer stays on
 // errors. A null path fetches nothing; a new path or reload() starts over.
 export function usePoll<T>(
@@ -49,14 +50,15 @@ export function usePoll<T>(
     let timer: ReturnType<typeof setTimeout> | undefined;
     let missed = false; // a tick came while hidden
     const next = () => {
-      timer = setTimeout(run, intervalMs);
+      timer = setTimeout(tick, intervalMs);
+    };
+    const tick = () => {
+      missed = document.hidden;
+      if (!missed) {
+        run();
+      }
     };
     const run = () => {
-      if (document.hidden) {
-        missed = true;
-        return;
-      }
-      missed = false;
       getJSON<T>(typeof path === 'function' ? path() : path, ctl.signal).then(
         (data) => {
           if (ctl.signal.aborted) {
@@ -82,8 +84,8 @@ export function usePoll<T>(
       );
     };
     const onVisible = () => {
-      if (!document.hidden && missed) {
-        run();
+      if (missed) {
+        tick();
       }
     };
     document.addEventListener('visibilitychange', onVisible);

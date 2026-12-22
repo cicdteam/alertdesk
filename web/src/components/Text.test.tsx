@@ -5,7 +5,8 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { initI18n } from '../i18n';
-import { Clamp, ExtLink, Linkified } from './Text';
+import { plain } from '../lib/marks';
+import { Clamp, ExtLink, Linkified, RuleText } from './Text';
 
 beforeEach(async () => {
   await initI18n('en');
@@ -55,4 +56,55 @@ test('Clamp offers more and less when the text overflows', async () => {
 test('Clamp has no button when the text fits', () => {
   render(<Clamp lines={2}>short</Clamp>);
   expect(screen.queryByRole('button')).toBe(null);
+});
+
+// A comment of a silence is no markup: its author meant what is written.
+test('Linkified keeps the marks of a text as written', () => {
+  const { container } = render(<Linkified text="mute **all** of `shop-*`" />);
+  expect(container.innerHTML).toBe('<span class="text">mute **all** of `shop-*`</span>');
+});
+
+const texts = (container: HTMLElement, tag: string) =>
+  [...container.querySelectorAll(tag)].map((el) => el.textContent);
+
+test('RuleText shows **bold** and `code` as elements, and no other markup', () => {
+  const text = 'Pod **shop/api-1**: see `--limit=**x**`, <b>no</b> `https://x.example.com`';
+  const { container } = render(<RuleText text={text} />);
+  expect(texts(container, 'b')).toEqual(['shop/api-1']);
+  expect(texts(container, 'code')).toEqual(['--limit=**x**', 'https://x.example.com']);
+  expect(container.textContent).toContain('<b>no</b>');
+  expect(screen.queryByRole('link')).toBe(null);
+  expect(plain(text)).toBe('Pod shop/api-1: see --limit=**x**, <b>no</b> https://x.example.com');
+});
+
+test('RuleText takes for no mark what is none', () => {
+  for (const text of ['2 ** 3 ** 4', 'a ** b', '****', 'one ` tick', '**not\nclosed**', '** no **']) {
+    const { container, unmount } = render(<RuleText text={text} />);
+    expect(container.querySelector('b, code')).toBe(null);
+    expect(container.textContent).toBe(text);
+    expect(plain(text)).toBe(text);
+    unmount();
+  }
+});
+
+test('RuleText links its URLs, in bold too, and breaks none at a mark', () => {
+  const text = '**see https://r.example.com/a** or https://r.example.com/x**y**z.';
+  render(<RuleText text={text} />);
+  expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual([
+    'https://r.example.com/a',
+    'https://r.example.com/x**y**z',
+  ]);
+  expect(plain(text)).toBe('see https://r.example.com/a or https://r.example.com/x**y**z.');
+});
+
+// One word is selected with a double click, a command is not.
+test('RuleText copies a command, and offers no button for a single word', async () => {
+  const user = userEvent.setup();
+  const { container } = render(<RuleText text="Try `ping`, then `kubectl -n shop logs api-1`." />);
+  expect(container.textContent).toContain('api-1 copy.');
+  await user.click(screen.getByRole('button', { name: 'copy' }));
+  expect(await navigator.clipboard.readText()).toBe('kubectl -n shop logs api-1');
+  expect(screen.getByRole('status').textContent).toBe('Copied');
+  expect(container.textContent).toContain('copy Copied.');
+  expect(texts(container, 'code')).toEqual(['ping', 'kubectl -n shop logs api-1']);
 });

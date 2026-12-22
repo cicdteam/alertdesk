@@ -11,6 +11,7 @@ import { appName } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { formatTime } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
+import { plain } from '../lib/marks';
 
 // BriefRow is one alert of a list on the card, a link to its card: six
 // cells, an empty one where it has no object or hint, so that the cells
@@ -34,7 +35,7 @@ export function BriefRow({
         <span className="status">
           <StatusBadge alert={b} clusterState={clusterState} />
         </span>
-        <b>{b.title}</b>
+        <b>{plain(b.title)}</b>
         <span>{appName(b.app, b.namespace) || b.node}</span>
         <span className="muted" title={hintTitle(b.hint, t)}>
           {hint}

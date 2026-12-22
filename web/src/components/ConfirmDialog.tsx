@@ -6,7 +6,8 @@ import { useTranslation } from 'react-i18next';
 
 // Modal is a <dialog> named label, shown with showModal while it is mounted:
 // Esc closes it through onClose and focus stays inside. Unmounting it takes
-// it away. While blocked Esc does nothing.
+// it away and gives the focus back to what had it, or to the page when that
+// is gone too. While blocked Esc does nothing.
 export function Modal({
   className,
   label,
@@ -15,18 +16,29 @@ export function Modal({
   children,
 }: {
   className?: string;
-  label?: string;
+  label: string;
   blocked?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const from = useRef<Element>(null);
   useEffect(() => {
     const d = ref.current;
+    from.current ??= document.activeElement;
     // Strict mode runs this twice; showModal on an open dialog may throw.
     if (d && !d.open) {
       d.showModal();
     }
+    // The browser does so only for a dialog that was closed, not taken away.
+    return () => {
+      const opener = from.current;
+      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
+        opener.focus();
+      } else {
+        document.getElementById('main')?.focus({ preventScroll: true });
+      }
+    };
   }, []);
   return (
     <dialog
@@ -65,7 +77,7 @@ export function ConfirmDialog({
 }) {
   const { t } = useTranslation();
   return (
-    <Modal onClose={onClose}>
+    <Modal label={text} onClose={onClose}>
       <p className="text">{text}</p>
       {error && (
         <p role="alert" className="text" title={error.title}>

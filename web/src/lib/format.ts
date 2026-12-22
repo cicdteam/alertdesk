@@ -19,6 +19,22 @@ export function formatTime(iso: string, now = new Date(), seconds = false): stri
   }).format(d);
 }
 
+// formatStamp is iso for a text that is read elsewhere and later, such as in
+// a chat: always dated (with the year when it is not this one) and with the
+// time zone.
+export function formatStamp(iso: string): string {
+  const d = new Date(iso);
+  return new Intl.DateTimeFormat(i18n.language, {
+    day: 'numeric',
+    month: 'short',
+    ...(d.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+    timeZoneName: 'short',
+  }).format(d);
+}
+
 const units = [
   ['days', 86_400],
   ['hours', 3600],

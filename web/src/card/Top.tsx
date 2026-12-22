@@ -8,10 +8,12 @@ import type { Alert, ClusterRow, Silence } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { CopyLink, ShareButton } from '../components/ShareButton';
 import { LabelPair, Linkified } from '../components/Text';
-import { appName, flapping, subject } from '../lib/feed';
+import { appName, flapping, subject, titled } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
+import { plain } from '../lib/marks';
 import { endText, shareAlertText } from '../lib/share';
+import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { RemoveSilence } from '../silence/RemoveSilence';
 import { SilenceDialog } from '../silence/SilenceDialog';
@@ -28,7 +30,8 @@ export type TopProps = {
 type Dialog = { kind: 'new' } | { kind: 'extend' | 'remove'; s: Silence };
 
 // Top is the head of the card: the path to it in the feed, its status, how
-// long it fires or fired and whether it flaps, its summary, where it fires with each part named, its
+// long it fires or fired and whether it flaps, what fires where as the title
+// (the browser tab takes a shorter one), its other parts each named, its
 // silences and what to do with it: silence actions only with the right.
 export function Top({ alert: a, now, clusterState, order, silences, onSilencesChanged }: TopProps) {
   const { t } = useTranslation();
@@ -41,20 +44,20 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
   const owner = a.labels.team || a.labels.owner;
   // What fires where, each part named: " | " between groups, " / " inside.
   const where: [string, string][] = [['cluster', a.cluster]];
-  if (app) {
-    where.push(['app', app]);
-  } else if (ns) {
+  // The title names the app, or the node of an alert without one.
+  if (!app && ns) {
     where.push(['namespace', ns]);
   }
   // Without a summary the alertname is the title already.
   const meta = a.annotations.summary ? [[['alert', a.alertname]], where] : [where];
   const about = subject(a, settings.reporter_containers);
-  if (about) {
+  if (about && (app || about[0] !== 'node')) {
     meta.push([about]);
   }
   if (owner) {
     meta.push([['owner', owner]]);
   }
+  useTitle(`${titled(a.alertname, a.app || a.node)}, ${a.cluster}`);
   const url = `${location.origin}/a/${a.id}`;
   return (
     <section className="top">
@@ -80,12 +83,12 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
         <StatusBadge alert={a} clusterState={clusterState} />
         <SeverityBadge severity={a.severity} order={order} />
         <span className="mono">
-          {a.status === 'firing' ? since(a.starts_at, now) : endText(a, t, now)}
+          {a.status === 'firing' ? since(a.starts_at, now) : endText(a, t, (iso) => formatTime(iso, now))}
         </span>
         <span className="mono muted">{t('card.started', { time: formatTime(a.starts_at, now) })}</span>
         {flapping(a) > 0 && <span className="badge notice">{t('feed.flap', { n: flapping(a) })}</span>}
       </div>
-      <h1>{a.annotations.summary || a.alertname}</h1>
+      <h1>{titled(plain(a.annotations.summary || a.alertname), app || a.node, a.app || a.node)}</h1>
       <p className="meta">
         {meta.map((group, i) => (
           <Fragment key={i}>
@@ -111,7 +114,7 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
           </button>
         )}
         <CopyLink make={() => url} />
-        <ShareButton make={() => shareAlertText(a, url, new Date(), t)} />
+        <ShareButton make={() => shareAlertText(a, url, t)} />
       </div>
       {silences.map((s) => (
         <div key={s.id} className="line">

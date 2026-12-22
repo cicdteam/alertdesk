@@ -6,6 +6,7 @@
     "reload": "Обновить страницу"
   },
   "nav": {
+    "skip": "К содержимому",
     "dashboard": "Дашборд",
     "alerts": "Алерты",
     "rules": "Правила",
@@ -61,8 +62,8 @@
     "noRestarts": "без рестартов",
     "firstPods": "проверены первые 500 подов",
     "waiting": "ожидание {{reason}}",
-    "deployBefore": "деплой за {{min}}\u00a0мин до начала",
-    "deployAfter": "деплой через {{min}}\u00a0мин после начала",
+    "deployBefore": "деплой за {{time}} до начала",
+    "deployAfter": "деплой через {{time}} после начала",
     "endpoints": "эндпоинты: готово {{ready}}/{{total}}",
     "node": "нода: {{conditions}}"
   },
@@ -75,7 +76,9 @@
   },
   "text": {
     "more": "ещё",
-    "less": "свернуть"
+    "less": "свернуть",
+    "copy": "копировать",
+    "command": "Команда для копирования"
   },
   "poll": {
     "failed": "Не удалось загрузить данные.",
@@ -111,6 +114,10 @@
     "onNodes_other": "на {{count}} нодах",
     "wholeCluster": "кластер",
     "chronic": "Горят дольше суток",
+    "objects_one": "{{count}} объект",
+    "objects_few": "{{count}} объекта",
+    "objects_many": "{{count}} объектов",
+    "objects_other": "{{count}} объекта",
     "resolved": "Закрылись за 12\u00a0ч:",
     "noisy": "Чаще всего начинались за 24\u00a0ч:",
     "moreRows": "ещё {{count}}",
@@ -129,7 +136,7 @@
       "cluster": "Кластер",
       "severity": "Важность",
       "alerts": "Алерты",
-      "since": "С",
+      "since": "Горит с",
       "reason": "Причина",
       "action": "Действие"
     },
@@ -138,8 +145,8 @@
     "refresh": "Обновить {{cluster}}"
   },
   "share": {
-    "firing": "{{alertname}} {{where}}, firing {{since}}: {{url}}",
-    "resolved": "{{alertname}} {{where}}, закрыт, длился {{duration}}: {{url}}",
+    "firing": "firing с {{time}}",
+    "resolved": "resolved, {{end}}",
     "feed": "Алерты {{filters}} с {{from}} по {{to}}: {{url}}",
     "feedAll": "Алерты с {{from}} по {{to}}: {{url}}",
     "feedNoWindow": "Алерты {{filters}}: {{url}}",
@@ -147,6 +154,7 @@
     "inhibited": "включая подавленные"
   },
   "feed": {
+    "skip": "К алертам",
     "filters": "Фильтры",
     "filtersCount_one": "Фильтры ({{count}})",
     "filtersCount_few": "Фильтры ({{count}})",
@@ -247,7 +255,7 @@
     "node": "нода {{node}}",
     "nodeVia": "нода {{node}} (из {{via}})",
     "podGone": "исходного пода уже нет",
-    "reporter": "репортер {{pod}}, {{ready}}, рестартов {{restarts}}",
+    "reporter": "экспортёр {{pod}}, {{ready}}, рестартов {{restarts}}",
     "ready": "готов",
     "notReady": "не готов",
     "none": "нет",
@@ -286,7 +294,7 @@
       "time": "Время",
       "type": "Тип",
       "object": "Объект",
-      "count": "Сколько",
+      "count": "Раз",
       "message": "Сообщение",
       "phase": "Фаза",
       "node": "Нода",
@@ -327,7 +335,8 @@
     "at": "{{value}} на {{time}}",
     "rising": "растёт",
     "falling": "падает",
-    "fireBand": "красным - время горения"
+    "fireBand": "красным - время горения",
+    "noPoints": "Данных за это время нет"
   },
   "logs": {
     "title": "Логи вокруг начала",
@@ -369,7 +378,7 @@
     "never": "раньше не срабатывал",
     "runbook": "Runbook",
     "grafana": "Grafana",
-    "generator": "Генератор",
+    "generator": "Источник",
     "kibana": "Kibana",
     "rule": "Правило",
     "labels": "Лейблы",
@@ -402,7 +411,6 @@
       "alert": "алерт",
       "cluster": "кластер",
       "namespace": "namespace",
-      "app": "приложение",
       "pod": "под",
       "node": "нода",
       "owner": "владелец",
@@ -439,8 +447,8 @@
     "waiting": "{{reason}}, образ {{image}}",
     "allPods": "по всем подам",
     "noDeploy": "не было за 1\u00a0ч",
-    "before": "за {{min}}\u00a0мин до начала",
-    "after": "через {{min}}\u00a0мин после начала",
+    "before": "за {{time}} до начала",
+    "after": "через {{time}} после начала",
     "ready": "готово {{ready}} из {{total}}",
     "times_one": "{{count}} раз",
     "times_few": "{{count}} раза",
@@ -467,7 +475,7 @@
   },
   "silence": {
     "title": "Заглушить алерт",
-    "extendTitle": "Изменить заглушение",
+    "extendTitle": "Продлить заглушение",
     "loading": "Загружаем пресеты",
     "loadingAlert": "Загружаем алерт",
     "alertGone": "Этого алерта больше нет.",
@@ -556,8 +564,12 @@
     "active_few": "{{count}} активных",
     "active_many": "{{count}} активных",
     "active_other": "{{count}} активных",
-    "health": "здоровье {{health}}",
-    "for": "держится {{duration}}",
+    "health": {
+      "ok": "вычисляется",
+      "err": "ошибка вычисления",
+      "unknown": "ещё не вычислялось"
+    },
+    "for": "ждёт {{duration}}",
     "noSeverity": "нет severity",
     "noRunbook": "нет runbook",
     "evaluated": "вычислено {{time}}",

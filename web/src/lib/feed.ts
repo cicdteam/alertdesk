@@ -51,6 +51,14 @@ export function appName(app: string | undefined, namespace?: string): string {
   return app ? [namespace, app].filter(Boolean).join('/') : '';
 }
 
+// titled is title, the words of an alert, after what it is about, unless they
+// have its name already: "Pod is crash looping" fits any app. Only a whole
+// name counts: "api" is no part of "rapid", nor the app of "api-gateway".
+export function titled(title: string, about = '', name = about): string {
+  const whole = new RegExp(`(?<![\\w-])${name.replace(/[^\w-]/g, '\\$&')}(?![\\w-])`);
+  return about && !whole.test(title) ? `${about}: ${title}` : title;
+}
+
 // key is the group of a in mode: app = namespace, app and cluster (node and
 // cluster when there is no app), every alertname; alert = alertname; none =
 // the row itself.

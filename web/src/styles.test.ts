@@ -50,6 +50,9 @@ const text = [
   ['--muted', '--panel'],
   ['--muted', '--surface'],
   ['--accent', '--panel'],
+  // The outlined "firing".
+  ['--fire', '--bg'],
+  ['--fire', '--panel'],
   ['--primary-fg', '--primary-bg'],
   ['--header-fg', '--header-bg'],
   ['--log-fg', '--log-bg'],
@@ -112,6 +115,11 @@ describe.each(['light', 'dark'] as const)('%s theme', (theme) => {
   test.each(lines)('%s on --panel shows at 3:1', (line) => {
     expect(contrast(get(line), get('--panel'))).toBeGreaterThanOrEqual(3);
   });
+
+  // Inside and outside of it: the login has its fields on the page.
+  test.each(['--panel', '--bg'])('the edge of a field shows at 3:1 on %s', (bg) => {
+    expect(contrast(get('--field'), get(bg))).toBeGreaterThanOrEqual(3);
+  });
 });
 
 // The page with styles.css: jsdom applies its rules, custom properties too.
@@ -156,8 +164,10 @@ describe('styles.css on the page', () => {
     expect(wide).toMatch(/^@media \(width > 900px\) \{\s*\.firing,\s*\.groups table \{\s*table-layout: fixed;/);
     const block = wide.slice(0, wide.indexOf('\n}\n'));
     // The last column of both holds an icon.
-    expect(block.match(/\.groups thead th:nth-child\(\d\) \{\s*width: \d+(%|px);/g)).toHaveLength(6);
-    expect(block.match(/\.firing thead th:nth-child\(\d\) \{\s*width: \d+(%|px);/g)).toHaveLength(6);
+    for (const table of ['.groups', '.firing']) {
+      const widths = block.matchAll(new RegExp(`\\${table} thead th:nth-child\\((\\d)\\) \\{\\s*width: \\d+(?:%|px);`, 'g'));
+      expect([...new Set([...widths].map((m) => m[1]))].sort(), table).toHaveLength(6);
+    }
     expect(block).not.toMatch(/\.flat/);
   });
 
@@ -192,6 +202,12 @@ describe('styles.css on the page', () => {
   test('a log shows its end first', () => {
     const log = shown('<pre class="log">a\nb</pre>');
     expect([log.display, log.flexDirection, log.overflow]).toEqual(['flex', 'column-reverse', 'auto']);
+  });
+
+  // In a list of what fires every row does: the fill is for critical alone.
+  test('firing is outlined, critical filled', () => {
+    expect(shown('<span class="badge status-firing">firing</span>').backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    expect(shown('<span class="badge sev-critical">critical</span>').backgroundColor).toBe('rgb(179, 38, 30)');
   });
 
   // The header's light link color is for its dark background alone.
@@ -361,6 +377,14 @@ describe.each(['light', 'dark'] as const)('styles.css in the %s theme', (theme) 
     ]);
     expect(shown(d, '.preview').backgroundColor).toBe(rgb('--surface'));
   });
+
+  // The comment of a silence is a field like the others.
+  test.each(['<input>', '<select></select>', '<dialog open><textarea></textarea></dialog>'])(
+    '%s has the edge of a field',
+    (html) => {
+      expect(shown(html, 'input, select, textarea').borderTopColor).toBe(rgb('--field'));
+    },
+  );
 
   test('the names of the pods table wrap on a wide screen', () => {
     expect(css).toMatch(/@media \(width > 600px\) \{\s*\.card \.pods :is\(th, td\):not\(\.msg\) \{\s*white-space: normal;/);

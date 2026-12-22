@@ -5,47 +5,59 @@ import type { TFunction } from 'i18next';
 import type { Alert } from '../api/types';
 import { appName, endKnown } from './feed';
 import { feedUrl, ranges, type FeedFilters } from './feedUrl';
-import { formatDuration, formatTime, since } from './format';
-
-// where tells where a fires: its cluster and its app in its namespace, else
-// its node, else its namespace, joined by sep.
-export function where(a: Alert, sep: string): string {
-  return [a.cluster, appName(a.app, a.labels.namespace) || a.node || a.labels.namespace].filter(Boolean).join(sep);
-}
+import { formatDuration, formatStamp, formatTime } from './format';
+import { hintParts } from './hint';
+import { plain } from './marks';
 
 // endText words the end of the resolved alert a: how long it lasted and until
-// when, or when it was last seen for one whose end is not known.
-export function endText(a: Alert, t: TFunction, now = new Date()): string {
+// when, or when it was last seen for one whose end is not known. format words
+// that time.
+export function endText(a: Alert, t: TFunction, format: (iso: string) => string = formatTime): string {
   const end = a.ends_at ?? a.last_seen_at;
   if (!endKnown(a)) {
-    return t('feed.lastSeen', { time: formatTime(end, now) });
+    return t('feed.lastSeen', { time: format(end) });
   }
   const duration = formatDuration(Date.parse(end) - Date.parse(a.starts_at));
-  return t('feed.lasted', { duration, time: formatTime(end, now) });
+  return t('feed.lasted', { duration, time: format(end) });
 }
 
-// shareAlertText is the line to paste into a chat about a: what fires where,
-// for how long, and url.
-export function shareAlertText(a: Alert, url: string, now: Date, t: TFunction): string {
-  const at = where(a, '/');
-  if (a.status === 'firing') {
-    return t('share.firing', { alertname: a.alertname, where: at, since: since(a.starts_at, now), url });
-  }
-  const lasted = formatDuration(Date.parse(a.ends_at ?? '') - Date.parse(a.starts_at));
-  return t('share.resolved', { alertname: a.alertname, where: at, duration: lasted, url });
+// line is text as one line of at most max characters.
+function line(text: string, max: number): string {
+  const chars = [...text.replace(/\s+/g, ' ').trim()];
+  return chars.length > max ? `${chars.slice(0, max).join('')}...` : chars.join('');
 }
 
-// startedText words the start window of f ("started 14:28 - 14:58"), the
-// end dated against the start; undefined without one.
-export function startedText(f: FeedFilters, t: TFunction): string | undefined {
+// shareAlertText is the line to paste into a chat about a: how bad it is, what
+// fires where, since when (a duration would be wrong once read later) and why,
+// as far as the snapshot knows, and url, last so that no point sticks to it.
+export function shareAlertText(a: Alert, url: string, t: TFunction): string {
+  const what = appName(a.app, a.labels.namespace) || a.node || a.labels.namespace;
+  const where = what ? `${what} (${a.cluster})` : a.cluster;
+  const title = line(plain(a.annotations.summary || a.alertname).replace(/[.\s]+$/, ''), 200);
+  const firing = a.status === 'firing';
+  const state = firing
+    ? t('share.firing', { time: formatStamp(a.starts_at) })
+    : t('share.resolved', { end: endText(a, t, formatStamp) });
+  const why = firing && !a.hint?.no_target ? hintParts(a.hint, a.starts_at, t).join(', ') : '';
+  return `[${a.severity || '?'}] ${where}: ${title}, ${[state, why, url].filter(Boolean).join('. ')}`;
+}
+
+// startedText words the start window of f ("started 14:28 - 14:58"), its
+// first time by format and the end dated against the start; undefined without
+// one.
+export function startedText(
+  f: FeedFilters,
+  t: TFunction,
+  format: (iso: string) => string = formatTime,
+): string | undefined {
   const { started_from: from, started_to: to } = f;
   if (from && to) {
-    return t('feed.started', { from: formatTime(from), to: formatTime(to, new Date(from)) });
+    return t('feed.started', { from: format(from), to: formatTime(to, new Date(from)) });
   }
   if (from) {
-    return t('feed.startedSince', { from: formatTime(from) });
+    return t('feed.startedSince', { from: format(from) });
   }
-  return to ? t('feed.startedBefore', { to: formatTime(to) }) : undefined;
+  return to ? t('feed.startedBefore', { to: format(to) }) : undefined;
 }
 
 // FilterPart is one filter of the feed: its name and value as a chip and the
@@ -118,7 +130,7 @@ export function shareFeedText(f: FeedFilters, origin: string, now: Date, t: TFun
   // The window follows the filters.
   const parts = filterParts(f, t)
     .filter((p) => p.name !== 'range')
-    .map(partText);
+    .map((p) => (p.name === 'started' ? (startedText(f, t, formatStamp) ?? '') : partText(p)));
   if (f.silenced) {
     parts.push(t('share.silenced'));
   }
@@ -131,9 +143,9 @@ export function shareFeedText(f: FeedFilters, origin: string, now: Date, t: TFun
   }
   return t(parts.length ? 'share.feed' : 'share.feedAll', {
     filters: parts.join(', '),
-    from: from ? formatTime(from, now) : '',
+    from: from ? formatStamp(from) : '',
     // Dated against the start: "from Dec 19, 00:40 to 00:40" would read as an empty window.
-    to: formatTime(to, from ? new Date(from) : now),
+    to: from ? formatTime(to, new Date(from)) : formatStamp(to),
     url,
   });
 }

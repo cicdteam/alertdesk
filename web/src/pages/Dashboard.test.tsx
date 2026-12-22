@@ -23,7 +23,10 @@ const fixture: Dashboard = {
         until: '2026-12-18T01:40:00Z',
         count: 4,
         first_id: 42,
-        first_title: 'etcd commit p99',
+        first_title: 'Pod is **crash looping**',
+        first_app: 'checkout',
+        first_namespace: 'shop',
+        first_node: 'node-3',
       },
     },
     {
@@ -264,8 +267,10 @@ test('Dashboard links the tiles, the burst and the noisy rows to the feed', asyn
 
   expect(href(screen.getByRole('link', { name: 'prod-1' }))).toBe('/alerts?cluster=prod-1&status=firing');
 
-  expect(clusterRow('prod-1')?.textContent).toContain('Latest wave: 4 alerts since 01:05First: etcd commit p99');
-  expect(href(screen.getByRole('link', { name: 'etcd commit p99' }))).toBe('/a/42');
+  expect(clusterRow('prod-1')?.textContent).toContain(
+    'Latest wave: 4 alerts since 01:05First: shop/checkout: Pod is crash looping',
+  );
+  expect(href(screen.getByRole('link', { name: 'shop/checkout: Pod is crash looping' }))).toBe('/a/42');
   expect(href(screen.getByRole('link', { name: /^\d+ alerts since / }))).toBe(
     '/alerts?cluster=prod-1&status=firing&started_from=2026-12-18T01%3A05%3A00Z&started_to=2026-12-18T01%3A40%3A00Z',
   );
@@ -285,10 +290,12 @@ test('Dashboard links the burst to the firing alerts that started in it, with th
     until: '2026-12-18T14:20:00.5Z',
     count: 2,
     first_id: 42,
-    first_title: 'etcd commit p99',
+    first_title: 'Node is not ready',
+    first_node: 'node-3',
   };
   const clusters = fixture.clusters.map((c) => (c.name === 'prod-1' ? { ...c, burst } : c));
   await load(() => json(200, { ...fixture, clusters }));
+  expect(href(screen.getByRole('link', { name: 'node-3: Node is not ready' }))).toBe('/a/42');
   const link = screen.getByRole('link', { name: /^\d+ alerts since / });
   expect(link.dataset.count).toBe('2');
   expect(href(link)).toBe(
@@ -454,7 +461,7 @@ test('Dashboard shows the firing rows in three tables of one panel', async () =>
   expect(tables.length).toBe(3);
   for (const table of tables) {
     const heads = [...table.querySelectorAll('thead th')];
-    expect(heads.map((th) => th.textContent)).toEqual(['Объект', 'Кластер', 'Важность', 'Алерты', 'С', 'Причина', '']);
+    expect(heads.map((th) => th.textContent)).toEqual(['Объект', 'Кластер', 'Важность', 'Алерты', 'Горит с', 'Причина', '']);
     expect(heads.at(-1)?.getAttribute('aria-label')).toBe('Действие');
     expect(heads.every((th) => th.getAttribute('scope') === 'col')).toBe(true);
   }
@@ -490,8 +497,13 @@ test('Dashboard folds a long list of what fires over a day, telling its severiti
   const { container } = await load(() => json(200, { ...fixture, chronic: many(6) }));
   const details = container.querySelector('details');
   expect(details?.open).toBe(false);
-  expect(details?.querySelector('summary')?.textContent?.trim()).toBe('Firing over a day critical 1 warning 5');
+  expect(details?.querySelector('summary')?.textContent?.trim()).toBe('Firing over a day 6 objects critical 1 warning 5');
   expect(details?.querySelectorAll('tbody tr').length).toBe(6);
+  cleanup();
+  // The number of the objects is that of the one severity too.
+  const same = many(6).map((r) => ({ ...r, severity: 'warning' }));
+  await load(() => json(200, { ...fixture, chronic: same }));
+  expect(document.querySelector('details > summary')?.textContent?.trim()).toBe('Firing over a day 6 objects warning');
 });
 
 // Phones lay the rows out as cards; the roles keep them a table to screen
@@ -805,4 +817,61 @@ test('Dashboard clears a failed refresh once the dashboard loads again', async (
   await tick(15_000);
   expect(loads).toBe(2);
   expect(within(tileOf('prod-3')).queryByRole('alert')).toBe(null);
+});
+
+// The stored counts of a cluster without data are stale: they do not count,
+// and what fires in a cluster that is not heard from is not known.
+test('Dashboard tells in the tab how many alerts fire, and nothing of none', async () => {
+  const title = async (...states: string[]) => {
+    await load(() => json(200, { ...fixture, clusters: fixture.clusters.filter((c) => states.includes(c.state)) }));
+    const got = document.title;
+    cleanup();
+    return got;
+  };
+  expect(await title('firing', 'ok')).toBe('(9) alertdesk');
+  expect(await title('ok')).toBe('alertdesk');
+  expect(await title('firing', 'no_data', 'ok')).toBe('(9+?) alertdesk');
+  expect(await title('no_data', 'ok')).toBe('(?) alertdesk');
+  expect(await title('no_heartbeat')).toBe('(2+?) alertdesk');
+});
+
+// A page in the background asks for nothing, and there its tab is all one sees.
+test('Dashboard says of when the count in the tab is once it is not updated', async () => {
+  let hidden = false;
+  let answer = () => json(200, { ...fixture, clusters: fixture.clusters.filter((c) => c.state === 'firing') });
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  const show = (h: boolean) => {
+    hidden = h;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  await load(() => answer());
+  expect(document.title).toBe('(9) alertdesk');
+  show(true);
+  expect(document.title).toBe('(9 at 15:00) alertdesk');
+  show(false);
+  expect(document.title).toBe('(9) alertdesk');
+
+  // Nothing fired then: a bare name would say so of now.
+  answer = () => json(200, { ...fixture, clusters: fixture.clusters.filter((c) => c.state === 'ok') });
+  await tick(60_000);
+  expect(document.title).toBe('alertdesk');
+  show(true);
+  expect(document.title).toBe('(0 at 15:01) alertdesk');
+  show(false);
+  answer = () => json(500, { error: 'internal error' });
+  await tick(60_000);
+  expect(document.title).toBe('(0 at 15:01) alertdesk');
+});
+
+test('Dashboard has its name as a heading for screen readers', async () => {
+  await load(() => json(200, fixture));
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Dashboard');
+});
+
+// "20:43 (2 h 23 min)" may break between the two alone.
+test('Dashboard keeps the time and the duration of a firing row whole', async () => {
+  await load(() => json(200, fixture));
+  const cell = firingRow('shop/checkout').querySelector('.since');
+  expect([...(cell?.children ?? [])].map((e) => e.textContent)).toEqual(['13:50', '(1h 10m)']);
+  expect(cell?.textContent).toBe('13:50 (1h 10m)');
 });

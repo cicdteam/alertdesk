@@ -3,6 +3,7 @@
 
 import type { TFunction } from 'i18next';
 import type { Summary } from '../api/types';
+import { formatDuration } from './format';
 import { noTargetText } from './reasons';
 
 const hourMs = 3_600_000;
@@ -33,9 +34,9 @@ export function crashParts(h: Summary, t: TFunction): string[] {
   return facts;
 }
 
-// Deploy is a rollout near the start of an alert: min minutes before it (or
+// Deploy is a rollout near the start of an alert: how long before it (or
 // after it) and the image change, "1.42 -> 1.43", when the summary has one.
-export type Deploy = { min: number; before: boolean; change?: string };
+export type Deploy = { time: string; before: boolean; change?: string };
 
 // deployNear is the rollout of h within an hour before startsAt, or any time
 // after it; undefined for none.
@@ -46,7 +47,8 @@ export function deployNear(h: Summary, startsAt: string): Deploy | undefined {
   }
   const [from, to] = h.images ?? [];
   return {
-    min: Math.round(Math.abs(before) / 60_000),
+    // Whole minutes, at least one: the rule saw the start no more exactly.
+    time: formatDuration(Math.max(1, Math.round(Math.abs(before) / 60_000)) * 60_000),
     before: before >= 0,
     ...(from !== undefined && to !== undefined && { change: `${tag(from)} -> ${tag(to)}` }),
   };
@@ -87,7 +89,7 @@ export function hintParts(h: Summary | undefined, startsAt: string, t: TFunction
   const d = deployNear(h, startsAt);
   if (d) {
     parts.push(
-      t(d.before ? 'hint.deployBefore' : 'hint.deployAfter', { min: d.min }) + (d.change ? ` (${d.change})` : ''),
+      t(d.before ? 'hint.deployBefore' : 'hint.deployAfter', { time: d.time }) + (d.change ? ` (${d.change})` : ''),
     );
   }
 

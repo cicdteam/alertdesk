@@ -9,6 +9,7 @@ import { Clamp } from '../components/Text';
 import { feedUrl } from '../lib/feedUrl';
 import { formatDuration, formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
+import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 
 const states = ['firing', 'pending', 'inactive'];
@@ -45,8 +46,8 @@ function RuleRow({ r, now }: { r: RuleView; now: Date }) {
           {t(`rules.state.${r.state}`, { defaultValue: r.state })}
         </span>
         {r.active_count > 0 && <span>{t('rules.active', { count: r.active_count })}</span>}
-        <span className={`badge ${failing(r) ? 'sev-critical' : r.health === 'ok' ? 'state-ok' : 'status-muted'}`}>
-          {t('rules.health', { health: r.health })}
+        <span className={`badge ${failing(r) ? 'status-firing' : r.health === 'ok' ? 'state-ok' : 'status-muted'}`}>
+          {t(`rules.health.${failing(r) ? 'err' : r.health}`, { defaultValue: r.health })}
         </span>
         {r.for_seconds > 0 && <span>{t('rules.for', { duration: formatDuration(r.for_seconds * 1000) })}</span>}
         {r.no_severity && <span className="badge notice">{t('rules.noSeverity')}</span>}
@@ -68,6 +69,7 @@ function RuleRow({ r, now }: { r: RuleView; now: Date }) {
 // the failing ones, where the dashboard's banner leads).
 export function Rules() {
   const { t } = useTranslation();
+  useTitle(`${t('nav.rules')} - alertdesk`);
   const [params, setParams] = useSearchParams();
   const cluster = params.get('cluster') ?? '';
   const q = params.get('q') ?? '';

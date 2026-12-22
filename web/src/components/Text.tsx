@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { safeHref } from '../lib/links';
+import { inner, marks, urls } from '../lib/marks';
+import { CopyButton } from './ShareButton';
 
 // ExtLink links to href in a new tab when safeHref accepts it, else shows
 // children as plain text.
@@ -19,23 +21,50 @@ export function ExtLink({ href, children }: { href?: string; children: ReactNode
   );
 }
 
-// Linkified shows untrusted text as text, with its http(s) URLs as links. A
-// URL ends at whitespace, without the punctuation it ends with: "(see
-// https://example.com/r)." links https://example.com/r.
-export function Linkified({ text }: { text: string }) {
+// linked is text with its URLs as links.
+function linked(text: string): ReactNode[] {
   // split with a group: odd items are the URLs.
-  const parts = text.split(/(https?:\/\/\S*[^\s.,;:!?)\]])/);
+  return text.split(urls).map((p, i) =>
+    i % 2 ? (
+      <ExtLink key={i} href={p}>
+        {p}
+      </ExtLink>
+    ) : (
+      p
+    ),
+  );
+}
+
+// Linkified shows untrusted text as text, with its http(s) URLs as links.
+export function Linkified({ text }: { text: string }) {
+  return <span className="text">{linked(text)}</span>;
+}
+
+// RuleText is Linkified for the text of a rule, untrusted too: its marks show
+// as elements, a command among them (code of several words) with a button
+// that copies it.
+export function RuleText({ text }: { text: string }) {
   return (
     <span className="text">
-      {parts.map((p, i) =>
-        i % 2 ? (
-          <ExtLink key={i} href={p}>
-            {p}
-          </ExtLink>
+      {text.split(marks).map((p, i) => {
+        if (i % 2 === 0 || p.startsWith('http')) {
+          return <Fragment key={i}>{linked(p)}</Fragment>;
+        }
+        const shown = inner(p);
+        return p.startsWith('*') ? (
+          <b key={i}>{linked(shown)}</b>
         ) : (
-          p
-        ),
-      )}
+          <Fragment key={i}>
+            <code>{shown}</code>
+            {/\s/.test(shown) && (
+              <>
+                {' '}
+                <CopyButton className="more" make={() => shown} label="text.copy" what="text.command" />
+              </>
+            )}
+          </Fragment>
+        );
+      })}
     </span>
   );
 }

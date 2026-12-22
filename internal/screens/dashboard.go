@@ -91,11 +91,14 @@ type ClusterRow struct {
 
 // Burst is the latest run of alerts that started close together.
 type Burst struct {
-	Since      time.Time `json:"since"`
-	Until      time.Time `json:"until"` // start of the last alert: started_to of the feed is inclusive
-	Count      int       `json:"count"`
-	FirstID    int64     `json:"first_id"`
-	FirstTitle string    `json:"first_title"` // summary annotation, else alertname
+	Since          time.Time `json:"since"`
+	Until          time.Time `json:"until"` // start of the last alert: started_to of the feed is inclusive
+	Count          int       `json:"count"`
+	FirstID        int64     `json:"first_id"`
+	FirstTitle     string    `json:"first_title"` // summary annotation, else alertname
+	FirstApp       string    `json:"first_app,omitempty"`
+	FirstNamespace string    `json:"first_namespace,omitempty"` // of the app
+	FirstNode      string    `json:"first_node,omitempty"`
 }
 
 // Row is one line of firing alerts: an app of a namespace of a cluster, or
@@ -295,7 +298,9 @@ func burst(alerts []store.Alert) *Burst {
 		if j-i >= 2 {
 			first := alerts[i]
 			b = &Burst{
-				Since: first.StartsAt, Until: alerts[j-1].StartsAt, Count: j - i, FirstID: first.ID, FirstTitle: title(first),
+				Since: first.StartsAt, Until: alerts[j-1].StartsAt, Count: j - i,
+				FirstID: first.ID, FirstTitle: title(first),
+				FirstApp: first.App, FirstNamespace: first.Labels["namespace"], FirstNode: first.Node,
 			}
 		}
 		i = j
