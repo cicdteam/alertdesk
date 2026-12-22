@@ -814,14 +814,53 @@ test('Dashboard clears a failed refresh once the dashboard loads again', async (
   expect(within(tileOf('prod-3')).queryByRole('alert')).toBe(null);
 });
 
-// The stored counts of a cluster without data are stale: they do not count.
+// The stored counts of a cluster without data are stale: they do not count,
+// and what fires in a cluster that is not heard from is not known.
 test('Dashboard tells in the tab how many alerts fire, and nothing of none', async () => {
-  await load(() => json(200, fixture));
-  expect(document.title).toBe('(11) alertdesk');
-  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Dashboard');
-  cleanup();
-  await load(() => json(200, { ...fixture, clusters: fixture.clusters.map((c) => ({ ...c, counts: {} })) }));
+  const title = async (...states: string[]) => {
+    await load(() => json(200, { ...fixture, clusters: fixture.clusters.filter((c) => states.includes(c.state)) }));
+    const got = document.title;
+    cleanup();
+    return got;
+  };
+  expect(await title('firing', 'ok')).toBe('(9) alertdesk');
+  expect(await title('ok')).toBe('alertdesk');
+  expect(await title('firing', 'no_data', 'ok')).toBe('(9+?) alertdesk');
+  expect(await title('no_data', 'ok')).toBe('(?) alertdesk');
+  expect(await title('no_heartbeat')).toBe('(2+?) alertdesk');
+});
+
+// A page in the background asks for nothing, and there its tab is all one sees.
+test('Dashboard says of when the count in the tab is once it is not updated', async () => {
+  let hidden = false;
+  let answer = () => json(200, { ...fixture, clusters: fixture.clusters.filter((c) => c.state === 'firing') });
+  vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+  const show = (h: boolean) => {
+    hidden = h;
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  await load(() => answer());
+  expect(document.title).toBe('(9) alertdesk');
+  show(true);
+  expect(document.title).toBe('(9 at 15:00) alertdesk');
+  show(false);
+  expect(document.title).toBe('(9) alertdesk');
+
+  // Nothing fired then: a bare name would say so of now.
+  answer = () => json(200, { ...fixture, clusters: fixture.clusters.filter((c) => c.state === 'ok') });
+  await tick(60_000);
   expect(document.title).toBe('alertdesk');
+  show(true);
+  expect(document.title).toBe('(0 at 15:01) alertdesk');
+  show(false);
+  answer = () => json(500, { error: 'internal error' });
+  await tick(60_000);
+  expect(document.title).toBe('(0 at 15:01) alertdesk');
+});
+
+test('Dashboard has its name as a heading for screen readers', async () => {
+  await load(() => json(200, fixture));
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Dashboard');
 });
 
 // "20:43 (2 h 23 min)" may break between the two alone.

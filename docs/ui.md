@@ -10,7 +10,7 @@ The web UI is served at `/` (not under a sub-path):
 
 "Chat text" on the card copies one line that still holds when it is read later and elsewhere: the severity, the app or the node with its cluster, the summary, since when it fires (or how long it lasted and until when) with the date and the time zone, the reason as the snapshot found it, and the link. "Chat text" of the feed names its filters and its window the same way. "Link" copies the link alone.
 
-The browser tab names what it shows: the app and the alert of a card, the page, or on the dashboard how many alerts fire. For the keyboard and screen readers, a link past the menu and, in the feed, one past the filters show on Tab; every page and every group of the feed has a heading; a dialog has a name and gives the focus back to what opened it.
+The browser tab names what it shows: the app and the alert of a card, the page, or on the dashboard how many alerts fire, with a `?` for the clusters that are not heard from. A page in a background tab loads once and refreshes when it is looked at, so there the dashboard says of when its count is. For the keyboard and screen readers, a link past the menu and, in the feed, one past the filters show on Tab; every page and every group of the feed has a heading; a dialog has a name and gives the focus back to what opened it.
 
 Links from chat point to `/f/<source>/<fingerprint>?at=<unix seconds>` for one alert and `/f/<source>?label.<name>=<value>` for a group, and open the card or the feed (see [Links from chat](api.md#links-from-chat)). The UI speaks English and Russian, has a light and a dark theme, and works on a phone from 375 px wide.
 

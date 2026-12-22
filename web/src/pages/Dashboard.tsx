@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { Fragment, useState } from 'react';
+import { Fragment, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError, sendJSON } from '../api/client';
@@ -382,17 +382,34 @@ export function FiringTable({
   );
 }
 
+// tabCount is how many alerts fire, for the tab: over the clusters whose
+// counts are not stale, with a "?" for those not heard from. Empty for none.
+function tabCount(clusters: ClusterRow[]): string {
+  const total = clusters
+    .filter((c) => c.state !== 'no_data')
+    .flatMap((c) => Object.values(c.counts))
+    .reduce((sum, n) => sum + n, 0);
+  return [total || '', clusters.every(heard) ? '' : '?'].filter(Boolean).join('+');
+}
+
+// subscribeHidden calls back when the page is hidden or shown.
+function subscribeHidden(cb: () => void): () => void {
+  document.addEventListener('visibilitychange', cb);
+  return () => document.removeEventListener('visibilitychange', cb);
+}
+
 // Dashboard is the home page: what fires now, by cluster, app and node.
 export function Dashboard() {
   const { t } = useTranslation();
   const { settings } = useSession();
   const { data, error, updatedAt, offline, reload } = usePoll<DashboardData>('/api/v1/dashboard');
-  // How many fire, over the clusters whose counts are not stale.
-  const total = (data?.clusters ?? [])
-    .filter((c) => c.state !== 'no_data')
-    .flatMap((c) => Object.values(c.counts))
-    .reduce((sum, n) => sum + n, 0);
-  useTitle(total ? `(${total}) alertdesk` : undefined);
+  // A hidden page is not updated, and its tab is all one sees of it: its
+  // count, zero too, says of when it is.
+  const hidden = useSyncExternalStore(subscribeHidden, () => document.hidden);
+  const count = data && tabCount(data.clusters);
+  const asOf = updatedAt && (hidden || error) ? formatTime(updatedAt.toISOString()) : undefined;
+  const shown = asOf ? t('graph.at', { value: count || 0, time: asOf }) : count;
+  useTitle(shown && `(${shown}) alertdesk`);
   if (!data) {
     return error ? <LoadFailed onRetry={reload} /> : null;
   }
