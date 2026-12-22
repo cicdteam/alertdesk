@@ -141,6 +141,7 @@ test('Silences is Заглушено in Russian', async () => {
   await initI18n('ru');
   await open('/silences', { silences: [active], errors: [] });
   expect(screen.getByRole('heading', { level: 1, name: 'Заглушено' })).toBeTruthy();
+  expect(document.title).toBe('Заглушено - alertdesk');
   expect(i18n.t('silence.mayExist')).toContain('«Заглушено»');
 });
 

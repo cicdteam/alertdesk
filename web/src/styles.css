@@ -242,9 +242,18 @@ main {
   padding: 1rem;
 }
 
-/* The skip link takes the focus here, the reader needs no ring around it all. */
-main:focus {
+/* A skip link moves the focus here: no ring around it all. */
+main:focus,
+#alerts:focus {
   outline: none;
+}
+
+/* Over the page, so that nothing moves when it shows. */
+.skip:focus {
+  position: absolute;
+  z-index: 2;
+  padding: 0.5rem 1rem;
+  background: var(--panel);
 }
 
 input,
@@ -721,12 +730,13 @@ button.icon:hover {
   font-weight: 600;
 }
 
-/* In a card the time and duration stay on one line; above 900 px they wrap
-   in their column. The reason gets room to read. */
-.firing .since {
+/* The time and the duration each stay whole, the duration on a second line
+   where the column is narrow. */
+.since > span {
   white-space: nowrap;
 }
 
+/* The reason gets room to read. */
 .firing .hint,
 .groups .hint {
   min-width: 12rem;
@@ -972,6 +982,7 @@ button[aria-pressed='true'] {
 .group h2 {
   margin: 0;
   font: inherit;
+  font-weight: 600;
 }
 
 .group:last-child {
@@ -1010,8 +1021,9 @@ button[aria-pressed='true'] {
 
 /* Above 900 px each feed group and each firing list of the dashboard is a
    table of fixed shares, a severity and an icon of fixed widths: the columns
-   line up from table to table, and the reason takes what is left. Times, statuses and objects wrap and long
-   names break, so nothing runs into the next column. */
+   line up from table to table, and the reason takes what is left. Times,
+   statuses and objects wrap and long names break, so nothing runs into the
+   next column. */
 @media (width > 900px) {
   .firing,
   .groups table {
@@ -1043,7 +1055,7 @@ button[aria-pressed='true'] {
   }
 
   .firing thead th:nth-child(1) {
-    width: 18%;
+    width: 16%;
   }
 
   .firing thead th:nth-child(2) {
@@ -1058,25 +1070,29 @@ button[aria-pressed='true'] {
     width: 26%;
   }
 
+  /* The time and the duration as wide as Russian writes them: below each
+     other, then today's beside its duration, then a dated one too. */
   .firing thead th:nth-child(5) {
-    width: 10%;
+    width: 112px;
   }
 
   .firing thead th:nth-child(7) {
     width: 48px;
   }
 
-  .firing .since {
-    white-space: normal;
+  @media (width >= 1200px) {
+    .firing thead th:nth-child(1) {
+      width: 18%;
+    }
+
+    .firing thead th:nth-child(5) {
+      width: 156px;
+    }
   }
 
   @media (width >= 1400px) {
     .firing thead th:nth-child(5) {
-      width: 13.5rem;
-    }
-
-    .firing .since {
-      white-space: nowrap;
+      width: 216px;
     }
   }
 
@@ -1448,7 +1464,7 @@ dialog textarea {
   font: inherit;
   color: var(--fg);
   background: var(--panel);
-  border: 1px solid var(--border);
+  border: 1px solid var(--field);
   border-radius: var(--radius);
   min-height: 4rem;
 }

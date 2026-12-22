@@ -33,7 +33,7 @@ test('a silence is created from the card and removed on the silences page', asyn
   await row.getByRole('button', { name: 'Remove' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(row).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Remove' })).toBeFocused();
   await row.getByRole('button', { name: 'Remove' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   await expect(row).toHaveCount(0);
@@ -55,6 +55,20 @@ async function openSilence(page: Page, request: APIRequestContext) {
   await expect(dialog.getByText('Matches 1 active alert', { exact: true })).toBeVisible();
   return dialog;
 }
+
+// On the dashboard a dialog that loads the alert comes first and gives way to
+// the one of the silence.
+test('the silence dialog has a name and gives the focus back to its button', async ({ page }) => {
+  await page.goto('/');
+  const bell = page.getByRole('button', { name: `Silence E2ESingle for shop/${runApps()[2]}`, exact: true });
+  await bell.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Silence the alert', exact: true });
+  await expect(dialog.getByLabel('Comment')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(bell).toBeFocused();
+});
 
 test('adding an empty matcher sends nothing and says why', async ({ page, request }) => {
   const dialog = await openSilence(page, request);

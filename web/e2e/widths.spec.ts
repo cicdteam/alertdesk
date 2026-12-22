@@ -173,3 +173,21 @@ test('no name breaks inside when it fits', async ({ page }) => {
     expect(await broken(page), `at ${width}`).toEqual([]);
   }
 });
+
+// The time and the duration of a firing row are never cut in two, and stand
+// side by side where the table has room.
+test('a firing row keeps its time and its duration whole', async ({ page }) => {
+  for (const width of [375, 901, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/');
+    const cells = page.locator('main table.firing tbody .since').filter({ visible: true });
+    await expect(cells.first()).toBeVisible();
+    const parts = await cells.evaluateAll((els) =>
+      els.map((e) => [...e.children].map((c) => ({ lines: c.getClientRects().length, top: c.getBoundingClientRect().top }))),
+    );
+    for (const [time, duration] of parts) {
+      expect([time?.lines, duration?.lines], `at ${width}`).toEqual([1, 1]);
+      if (width === 1440) expect(duration?.top, `at ${width}`).toBe(time?.top);
+    }
+  }
+});

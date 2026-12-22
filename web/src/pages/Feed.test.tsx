@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { Alert, Dashboard, Page } from '../api/types';
@@ -57,7 +57,7 @@ const row = (id: number) =>
 
 // head is the header row of the group titled title, a link or not.
 const head = (title: string) =>
-  screen.getByText(title, { selector: '.group b, .group b a' }).closest('.group') as HTMLElement;
+  screen.getByText(title, { selector: '.group h2, .group h2 a' }).closest('.group') as HTMLElement;
 
 // tick moves the fake clock and lets the answered fetches settle.
 async function tick(ms: number) {
@@ -909,4 +909,35 @@ test('Feed offers the update while paused when only the hidden silenced count ch
   vi.stubGlobal('scrollTo', vi.fn());
   fireEvent.click(screen.getByRole('button', { name: 'Show the update' }));
   expect(screen.getByRole('button', { name: '+2 silenced' })).toBeTruthy();
+});
+
+// Under that filter "firing" on every row says nothing; what else the status
+// tells stays.
+test('Feed says firing on no row when it lists the firing alerts alone', async () => {
+  const items = [
+    makeAlert({ id: 1 }),
+    makeAlert({ id: 2, silenced_by: ['s1'] }),
+    makeAlert({ id: 3, cluster: 'prod-2' }),
+  ];
+  const statuses = () => [1, 2, 3].map((id) => row(id)?.querySelector('.status')?.textContent);
+  await load('/alerts?status=firing&group=none', () => json(200, page(items)));
+  expect(statuses()).toEqual(['', 'silenced', 'state unknown']);
+  cleanup();
+  await load('/alerts?group=none', () => json(200, page(items)));
+  expect(statuses()).toEqual(['firing', 'firingsilenced', 'firingstate unknown']);
+});
+
+test('Feed has a title, a heading for each group and a link past its filters', async () => {
+  await load('/alerts', () => json(200, page([makeAlert({ id: 1 }), makeAlert({ id: 2, app: 'payments' })])));
+  expect(document.title).toBe('Alerts - alertdesk');
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Alerts');
+  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['api', 'payments']);
+  const skip = screen.getByRole('link', { name: 'Skip to the alerts' });
+  // Before the filters.
+  expect(skip.compareDocumentPosition(screen.getByLabelText('Cluster')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(skip);
+  const list = document.activeElement;
+  expect([list?.contains(row(1) ?? null), list?.contains(screen.getByLabelText('Cluster'))]).toEqual([true, false]);
+  // The address stays the one of the filters.
+  expect(location()).toBe('/alerts');
 });

@@ -9,6 +9,7 @@ import type { Alert, ClusterRow, Page } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { SilenceButton } from '../components/SilenceButton';
+import { SkipLink } from '../components/SkipLink';
 import { FilterBar } from '../feed/FilterBar';
 import { appName, flapping, groupAlerts, keepUnchanged, subject, type Group, type GroupMode } from '../lib/feed';
 import { apiQuery, feedUrl, parseFeed, type FeedFilters } from '../lib/feedUrl';
@@ -30,15 +31,18 @@ type Silencing = { alert: Alert; preset: 'alert' | 'app' | 'deployment' | 'node'
 const shownRows = 5;
 
 // AlertRow is one alert: its start, severity, a link to its card, what it
-// is about, the reason, its status, whether it flaps and, while it fires and
-// with the right, a Silence of it alone. Memoized: a poll answer keeps the
-// objects of unchanged alerts, so their rows do not render again. Grouped by alert or not grouped, no header
-// names the cluster and the app, so the object names them.
+// is about, the reason, its status (in a list of firing alerts alone only
+// what it tells beyond that), whether it flaps and, while it fires and with
+// the right, a Silence of it alone. Memoized: a poll answer keeps the objects
+// of unchanged alerts, so their rows do not render again. Grouped by alert or
+// not grouped, no header names the cluster and the app, so the object names
+// them.
 const AlertRow = memo(function AlertRow({
   a,
   state,
   mode,
   order,
+  allFiring,
   flap,
   onSilence,
 }: {
@@ -46,6 +50,7 @@ const AlertRow = memo(function AlertRow({
   state?: ClusterRow['state'];
   mode: GroupMode;
   order: string[];
+  allFiring: boolean;
   flap: boolean; // may say that a flaps: no row of it stands above
   onSilence: (s: Silencing) => void;
 }) {
@@ -81,7 +86,7 @@ const AlertRow = memo(function AlertRow({
         {reason}
       </td>
       <td className="status">
-        <StatusBadge alert={a} clusterState={state} />
+        <StatusBadge alert={a} clusterState={state} allFiring={allFiring} />
         {a.status === 'resolved' && <span>{endText(a, t)}</span>}
         {flap && flapping(a) > 0 && <span className="badge notice">{t('feed.flap', { n: flapping(a) })}</span>}
       </td>
@@ -187,9 +192,7 @@ function GroupView({
           </button>
           <SeverityBadge severity={g.worst} order={order} />
           {/* Only an app group goes without a title: neither app nor node. */}
-          <h2>
-            <b>{link ? <Link to={link}>{g.title}</Link> : t('feed.noApp')}</b>
-          </h2>
+          <h2>{link ? <Link to={link}>{g.title}</Link> : t('feed.noApp')}</h2>
           {mode === 'app' && first && (
             <>
               <span className="muted">{first.cluster}</span>
@@ -235,6 +238,7 @@ function GroupView({
                     state={states[a.cluster]}
                     mode={mode}
                     order={order}
+                    allFiring={f.status === 'firing'}
                     flap={rows.findIndex((r) => r.fingerprint === a.fingerprint && r.source === a.source) === i}
                     onSilence={onSilence}
                   />
@@ -434,6 +438,7 @@ export function Feed() {
   return (
     <div className="feed">
       <h1 className="sr-only">{t('nav.alerts')}</h1>
+      <SkipLink to="alerts">{t('feed.skip')}</SkipLink>
       <FilterBar
         f={f}
         set={set}
@@ -448,18 +453,20 @@ export function Feed() {
           {t('feed.paused')}
         </p>
       )}
-      <FeedList
-        // A new filter is a new list; a new grouping arranges the same rows.
-        key={feedUrl({ ...f, group: undefined })}
-        f={f}
-        mode={f.group ?? 'app'}
-        paused={paused}
-        overrides={overrides}
-        onToggle={(key, open) => setOverrides((o) => new Map(o).set(key, open))}
-        onSilencedHidden={setSilencedHidden}
-        states={states}
-        order={settings.severity_order}
-      />
+      <div id="alerts" tabIndex={-1}>
+        <FeedList
+          // A new filter is a new list; a new grouping arranges the same rows.
+          key={feedUrl({ ...f, group: undefined })}
+          f={f}
+          mode={f.group ?? 'app'}
+          paused={paused}
+          overrides={overrides}
+          onToggle={(key, open) => setOverrides((o) => new Map(o).set(key, open))}
+          onSilencedHidden={setSilencedHidden}
+          states={states}
+          order={settings.severity_order}
+        />
+      </div>
     </div>
   );
 }

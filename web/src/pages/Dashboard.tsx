@@ -321,7 +321,9 @@ export function FiringTable({
                     </Fragment>
                   ))}
                 </td>
-                <td className="since mono" role="cell">{`${formatTime(r.since, at)} (${since(r.since, at)})`}</td>
+                <td className="since mono" role="cell">
+                  <span>{formatTime(r.since, at)}</span> <span>{`(${since(r.since, at)})`}</span>
+                </td>
                 <td className="hint muted" role="cell" title={hintTitle(r.hint, t)}>
                   {hintParts(r.hint, r.since, t).join(' | ')}
                 </td>

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { Component, startTransition, useRef, useState, type ReactNode } from 'react';
+import { Component, startTransition, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { ApiError, sendJSON } from './api/client';
+import { SkipLink } from './components/SkipLink';
 import { setLanguage } from './i18n';
 import { Card } from './pages/Card';
 import { Dashboard } from './pages/Dashboard';
@@ -166,20 +167,9 @@ function Shell() {
   // Keyed by the path, so another page starts with a fresh boundary; a
   // filter change in the query keeps the page and what it holds.
   const { pathname } = useLocation();
-  const main = useRef<HTMLElement>(null);
   return (
     <>
-      {/* Not a jump by hash: the address is the page's. */}
-      <a
-        className="skip"
-        href="#main"
-        onClick={(e) => {
-          e.preventDefault();
-          main.current?.focus();
-        }}
-      >
-        {t('nav.skip')}
-      </a>
+      <SkipLink to="main">{t('nav.skip')}</SkipLink>
       <header>
         <nav>
           <NavLink to="/" end>
@@ -195,7 +185,7 @@ function Shell() {
           <LanguageToggle />
         </div>
       </header>
-      <main id="main" ref={main} tabIndex={-1}>
+      <main id="main" tabIndex={-1}>
         <PageBoundary key={pathname}>
           <Outlet />
         </PageBoundary>

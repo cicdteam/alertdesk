@@ -154,6 +154,7 @@
     "inhibited": "включая подавленные"
   },
   "feed": {
+    "skip": "К алертам",
     "filters": "Фильтры",
     "filtersCount_one": "Фильтры ({{count}})",
     "filtersCount_few": "Фильтры ({{count}})",

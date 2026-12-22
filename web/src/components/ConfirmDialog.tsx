@@ -6,8 +6,8 @@ import { useTranslation } from 'react-i18next';
 
 // Modal is a <dialog> named label, shown with showModal while it is mounted:
 // Esc closes it through onClose and focus stays inside. Unmounting it takes
-// it away and gives the focus back to what had it. While blocked Esc does
-// nothing.
+// it away and gives the focus back to what had it, or to the page when that
+// is gone too. While blocked Esc does nothing.
 export function Modal({
   className,
   label,
@@ -31,7 +31,14 @@ export function Modal({
       d.showModal();
     }
     // The browser does so only for a dialog that was closed, not taken away.
-    return () => (from.current as HTMLElement | null)?.focus();
+    return () => {
+      const opener = from.current;
+      if (opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
+        opener.focus();
+      } else {
+        document.getElementById('main')?.focus({ preventScroll: true });
+      }
+    };
   }, []);
   return (
     <dialog

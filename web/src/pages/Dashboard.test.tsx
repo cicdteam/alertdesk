@@ -813,3 +813,21 @@ test('Dashboard clears a failed refresh once the dashboard loads again', async (
   expect(loads).toBe(2);
   expect(within(tileOf('prod-3')).queryByRole('alert')).toBe(null);
 });
+
+// The stored counts of a cluster without data are stale: they do not count.
+test('Dashboard tells in the tab how many alerts fire, and nothing of none', async () => {
+  await load(() => json(200, fixture));
+  expect(document.title).toBe('(11) alertdesk');
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Dashboard');
+  cleanup();
+  await load(() => json(200, { ...fixture, clusters: fixture.clusters.map((c) => ({ ...c, counts: {} })) }));
+  expect(document.title).toBe('alertdesk');
+});
+
+// "20:43 (2 h 23 min)" may break between the two alone.
+test('Dashboard keeps the time and the duration of a firing row whole', async () => {
+  await load(() => json(200, fixture));
+  const cell = firingRow('shop/checkout').querySelector('.since');
+  expect([...(cell?.children ?? [])].map((e) => e.textContent)).toEqual(['13:50', '(1h 10m)']);
+  expect(cell?.textContent).toBe('13:50 (1h 10m)');
+});

@@ -140,6 +140,7 @@
     "inhibited": "including inhibited"
   },
   "feed": {
+    "skip": "Skip to the alerts",
     "filters": "Filters",
     "filtersCount_one": "Filters ({{count}})",
     "filtersCount_other": "Filters ({{count}})",
