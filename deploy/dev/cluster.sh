@@ -100,7 +100,8 @@ up() {
   compose exec -T postgres psql -U postgres -tAc \
     "SELECT 1 FROM pg_database WHERE datname = 'alertdesk_clusters'" | grep -q 1 ||
     compose exec -T postgres createdb -U postgres alertdesk_clusters
-  compose build -q alertdesk-clusters
+  echo "building alertdesk (the first time takes a few minutes)"
+  compose build alertdesk-clusters
   compose up -d --no-deps --force-recreate alertdesk-clusters
   for _ in $(seq 30); do
     if curl -fs -o /dev/null "http://127.0.0.1:$port/readyz"; then
