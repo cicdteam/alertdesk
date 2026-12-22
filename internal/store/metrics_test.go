@@ -163,6 +163,27 @@ func TestSaveMetricsCleansReason(t *testing.T) {
 	}
 }
 
+// The capturer asks every 15 s: what is due must not cost a count of the
+// starts of every alert kept.
+func TestDueMetricsLongHistory(t *testing.T) {
+	s := storetest.New(t)
+	id := upsert(t, s, firing("f1", t0), web).ID
+	enqueueMetrics(t, s)
+	sqlExec(t, s, `INSERT INTO alerts (source, cluster, fingerprint, alertname, status, state, starts_at, ends_at, last_seen_at, labels, annotations, snapshot_status)
+		SELECT source, cluster, 'flaps', alertname, 'resolved', state, now() - n * interval '1 minute', now(), now(), labels, annotations, snapshot_status
+		FROM alerts, generate_series(1, 10000) n WHERE id=$1`, id)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	got, err := s.DueMetrics(ctx, 100)
+	if err != nil {
+		t.Fatalf("DueMetrics() beside 10000 other alerts = %v, want an answer within 2 s", err)
+	}
+	if len(got) != 1 || got[0].Alert.ID != id {
+		t.Errorf("DueMetrics() = %+v, want the row of alert %d", got, id)
+	}
+}
+
 func TestDueMetricsRulesRead(t *testing.T) {
 	s := storetest.New(t)
 	ctx := context.Background()

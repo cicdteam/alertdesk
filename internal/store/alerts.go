@@ -110,11 +110,13 @@ var ErrNotFound = errors.New("not found")
 // the next poll cycle).
 
 // alertColumns are read FROM alertFrom: the alert and its snapshot's summary.
+// starts_24h alone uses now(): a volatile bound cannot use the index, and
+// would have DueMetrics count the starts of every alert stored.
 const alertColumns = `a.id, a.source, a.cluster, a.fingerprint, a.alertname, a.severity, a.app, a.node, a.status, a.state,
 	a.silenced_by, a.inhibited_by, a.starts_at, a.ends_at, a.last_seen_at, a.resolved_by, a.labels, a.annotations,
 	a.generator_url, a.snapshot_status, a.snapshot_id, s.summary, a.received_at, a.updated_at,
 	(SELECT count(*) FROM alerts f WHERE f.source = a.source AND f.fingerprint = a.fingerprint
-		AND f.starts_at > clock_timestamp() - interval '24 hours') AS starts_24h`
+		AND f.starts_at > now() - interval '24 hours') AS starts_24h`
 
 const alertFrom = `alerts a LEFT JOIN snapshots s ON s.id = a.snapshot_id`
 
