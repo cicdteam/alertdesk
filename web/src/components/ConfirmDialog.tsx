@@ -46,8 +46,8 @@ export function Modal({
   );
 }
 
-// ConfirmDialog asks before an action. While busy its buttons wait; error
-// tells why the action failed.
+// ConfirmDialog asks before an action. While busy it stays open and its
+// buttons wait: error tells why the action failed.
 export function ConfirmDialog({
   text,
   confirmLabel,
@@ -65,7 +65,7 @@ export function ConfirmDialog({
 }) {
   const { t } = useTranslation();
   return (
-    <Modal onClose={onClose}>
+    <Modal blocked={busy} onClose={onClose}>
       <p className="text">{text}</p>
       {error && (
         <p role="alert" className="text" title={error.title}>
@@ -76,7 +76,7 @@ export function ConfirmDialog({
         <button type="button" className="primary" disabled={busy} onClick={onConfirm}>
           {confirmLabel}
         </button>
-        <button type="button" onClick={onClose}>
+        <button type="button" disabled={busy} onClick={onClose}>
           {t('dialog.cancel')}
         </button>
       </p>

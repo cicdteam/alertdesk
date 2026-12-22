@@ -13,6 +13,7 @@ import { feedUrl } from '../lib/feedUrl';
 import { formatDuration, formatTime } from '../lib/format';
 import { shareAlertText } from '../lib/share';
 import { useSession } from '../session';
+import { halves } from '../silence/pair';
 import { RemoveSilence } from '../silence/RemoveSilence';
 import { SilenceDialog } from '../silence/SilenceDialog';
 
@@ -22,17 +23,18 @@ export type TopProps = {
   clusterState?: ClusterRow['state'];
   order: string[];
   silences: Silence[]; // the silences of silenced_by
+  listed: Silence[]; // every one of the source: the other half of one may not mute the alert
   onSilencesChanged: () => void; // a silence of the alert was made, extended or removed
 };
 
-type Dialog = { kind: 'new' } | { kind: 'extend' | 'remove'; s: Silence };
+type Dialog = { kind: 'new' } | { kind: 'extend' | 'remove'; silences: Silence[] };
 
 // The labels of kube-state-metrics that name a workload, in the order the
 // subtitle takes the first; card.meta words each by its kind.
 // Top is the head of the card: the path to it in the feed, its status, how
 // long it fires, its summary, where it fires with each part named, its
 // silences and what to do with it: silence actions only with the right.
-export function Top({ alert: a, now, clusterState, order, silences, onSilencesChanged }: TopProps) {
+export function Top({ alert: a, now, clusterState, order, silences, listed, onSilencesChanged }: TopProps) {
   const { t } = useTranslation();
   const { can_silence } = useSession().me;
   const [dialog, setDialog] = useState<Dialog>();
@@ -119,10 +121,10 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
           <span className="text">{t('card.silencedBy', { who: s.created_by, time: formatTime(s.ends_at, now) })}</span>
           {can_silence && (
             <>
-              <button type="button" onClick={() => setDialog({ kind: 'extend', s })}>
+              <button type="button" onClick={() => setDialog({ kind: 'extend', silences: halves(s, listed) })}>
                 {t('silence.extend')}
               </button>
-              <button type="button" onClick={() => setDialog({ kind: 'remove', s })}>
+              <button type="button" onClick={() => setDialog({ kind: 'remove', silences: halves(s, listed) })}>
                 {t('silence.remove')}
               </button>
             </>
@@ -136,12 +138,12 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
         </div>
       ))}
       {dialog?.kind === 'remove' ? (
-        <RemoveSilence silence={dialog.s} onClose={close} onDone={onSilencesChanged} />
+        <RemoveSilence silences={dialog.silences} onClose={close} onDone={onSilencesChanged} />
       ) : (
         dialog && (
           <SilenceDialog
             alert={a}
-            extend={dialog.kind === 'extend' ? dialog.s : undefined}
+            extend={dialog.kind === 'extend' ? dialog.silences : undefined}
             onClose={close}
             onDone={onSilencesChanged}
           />

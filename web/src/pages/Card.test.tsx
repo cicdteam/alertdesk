@@ -817,6 +817,41 @@ test('Card extends a silence of the alert', async () => {
   expect(screen.queryByRole('dialog')).toBe(null);
 });
 
+// The alert of a pod is muted by the silence of the pods alone: the other half
+// is not among the silences of the alert.
+test('Card removes and extends the silence of a deployment with its other half', async () => {
+  const eq = (name: string, value: string) => ({ name, value, is_regex: false, is_equal: true });
+  const [own, pods] = ['0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40', '5d1c7e2a-3b4f-4a6e-8d9c-0f1e2a3b4c5d'] as const;
+  await open('/a/7', {
+    alert: () => json(200, alert({ state: 'suppressed', silenced_by: [pods] })),
+    routes: {
+      'GET /api/v1/silences': () =>
+        json(200, {
+          silences: [
+            silence(own, { matchers: [eq('namespace', 'shop'), eq('deployment', 'checkout')], pair_id: pods }),
+            silence(pods, { matchers: [eq('namespace', 'shop'), { ...eq('pod', 'checkout-.+'), is_regex: true }], pair_id: own }),
+          ],
+          errors: [],
+        }),
+      'GET /api/v1/alerts/7/silence': () =>
+        json(200, { source: 'am-prod-1', presets: [], default_duration: '1h', max_duration: '168h' }),
+      'POST /api/v1/silences/preview': () =>
+        json(200, { matched: 1, unanswered_peers: 0, alerts: [], confirm_reasons: [] }),
+    },
+  });
+  expect(screen.getAllByText('silenced by alice until 16:00')).toHaveLength(1);
+  for (const [action, says] of [
+    ['Remove', 'Remove both silences of the deployment checkout'],
+    ['Extend', 'This extends both silences of the deployment checkout'],
+  ] as const) {
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    await tick(0);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText(says, { exact: false })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  }
+});
+
 test('Card shows the silences of the alert but no silence action to a user without the right', async () => {
   const id = '0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40';
   await open('/a/7', {

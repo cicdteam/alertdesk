@@ -3,7 +3,7 @@
 
 import type { APIRequestContext, Page } from '@playwright/test';
 
-import { AM, expect, runAlert, runApps, runID, test } from './stack';
+import { AM, API, expect, runAlert, runApps, runID, test } from './stack';
 
 test('a silence is created from the card and removed on the silences page', async ({ page, request }) => {
   const crash = await runAlert(request, 'KubePodCrashLooping', `${runApps()[0]}-1`);
@@ -114,4 +114,37 @@ test('extend keeps the end', async ({ page, request }) => {
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   await expect(row).toHaveCount(0);
   expect(await active()).toEqual([]);
+});
+
+// The stack has no Kubernetes, so no preset offers a deployment here: its two
+// silences are made through the API, as the dialog sends them.
+test('one confirmation removes both silences of a deployment', async ({ page, request }) => {
+  const comment = `e2e pair ${runID()}`;
+  const name = `${runID()}-pair`;
+  const pods = `${name}-[bcdf456789]{5,10}-[bcdfghjklmnpqrstvwxz2456789]{5}`; // internal/silence/rules.go podsOf
+  const eq = (name: string, value: string) => ({ name, value, is_regex: false, is_equal: true });
+  for (const m of [eq('deployment', name), { ...eq('pod', pods), is_regex: true }]) {
+    const res = await request.post(`${API}/api/v1/silences`, {
+      data: { source: 'e2e', matchers: [eq('namespace', 'shop'), m], duration: '1h', comment, confirmed: true },
+    });
+    expect(res.status()).toBe(201);
+  }
+
+  await page.goto('/silences');
+  const rows = page.locator('li.silence').filter({ hasText: comment });
+  await expect(rows).toHaveCount(2);
+  await rows.last().getByRole('button', { name: 'Remove' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(`Remove both silences of the deployment ${name}`)).toBeVisible();
+  await expect(dialog.getByText(`namespace=shop, deployment=${name}`)).toBeVisible();
+  await expect(dialog.getByText(`namespace=shop, pod=~${pods}`)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Remove' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(rows).toHaveCount(0);
+
+  const silences = (await (await request.get(`${AM}/api/v2/silences`)).json()) as {
+    comment: string;
+    status: { state: string };
+  }[];
+  expect(silences.filter((s) => s.comment === comment).map((s) => s.status.state)).toEqual(['expired', 'expired']);
 });

@@ -11,6 +11,7 @@ import { Modal } from '../components/ConfirmDialog';
 import { formatDuration, formatTime, goDuration } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
 import { Chips, MatcherEditor, validMatchers } from './Matchers';
+import { deploymentOf } from './pair';
 import { Preview, type Confirm } from './Preview';
 
 // The durations offered, as Go writes them; those that would end past the
@@ -63,34 +64,36 @@ const same = (a: Matcher[], b: Matcher[] | undefined) => JSON.stringify(a) === J
 
 // SilenceDialog creates a silence for alert from one of its presets (preset,
 // else the first; a preset asked for but missing picks none, so that it never
-// mutes something else), or extends the silence extend with its matchers: from
-// its end, never shortening it. It previews what valid matchers mute and asks
+// mutes something else), or extends the silences extend, one or the two of a
+// deployment (halves), with their matchers: from their later end, never
+// shortening one. It previews what valid matchers mute and asks
 // to confirm a broad silence; it sends nothing the server would refuse for
 // its matchers or its length. A create that may have reached Alertmanager is
 // never sent again by itself. The preset of a deployment is two silences, one
 // for it and one for its pods (pods), with one end and comment: when only the
-// first is created the dialog goes on with the second alone.
+// first is created or extended the dialog goes on with the second alone.
 export function SilenceDialog({
   alert,
   preset,
-  extend,
+  extend: extended,
   onClose,
   onDone,
 }: {
   alert: Alert;
   preset?: 'alert' | 'app' | 'deployment' | 'node';
-  extend?: Silence;
+  extend?: Silence[];
   onClose: () => void;
   onDone?: () => void;
 }) {
   const { t } = useTranslation();
   const blockedId = useId();
+  const [extend, extendPods] = extended ?? [];
   const source = extend?.source ?? alert.source;
   // The presets also tell the default and the longest duration.
   const p = usePoll<PresetsResponse>(`/api/v1/alerts/${alert.id}/silence`, { until: () => true });
   const ps = p.data;
   const [matchers, setMatchers] = useState(extend?.matchers);
-  const [pods, setPods] = useState<Matcher[]>();
+  const [pods, setPods] = useState(extendPods?.matchers);
   const [half, setHalf] = useState(false);
   const [edited, setEdited] = useState(false);
   const [preview, setPreview] = useState<{ data?: PreviewResponse; error?: ApiError }>();
@@ -163,9 +166,9 @@ export function SilenceDialog({
 
   const max = ps ? goDuration(ps.max_duration) : 0;
   const maxText = formatDuration(max);
-  // An extension counts from the silence's end, or from now if it has ended
-  // since; the server takes an end at most max from now.
-  const base = extend ? Math.max(now, Date.parse(extend.ends_at)) : now;
+  // An extension counts from the silence's end, the later one of two, or from
+  // now if it has ended since; the server takes an end at most max from now.
+  const base = Math.max(now, ...(extended ?? []).map((s) => Date.parse(s.ends_at)));
   const offered = durations.filter((d) => base + goDuration(d) - now <= max);
   const dur = choice ?? (ps && offered.includes(ps.default_duration) ? ps.default_duration : (offered[0] ?? 'until'));
   // No duration fits below the maximum: the end field opens at the latest
@@ -223,23 +226,25 @@ export function SilenceDialog({
     setFailure(undefined);
     // A new silence of a set length runs from when the server gets it.
     const ends = extend || dur === 'until' ? { ends_at: end.toISOString() } : { duration: dur };
-    const send = (ms?: Matcher[]) =>
+    // Alertmanager may replace what it updates: the old id sent again would
+    // make a second silence.
+    const send = (ms?: Matcher[], id?: string) =>
       sendJSON('POST', '/api/v1/silences', {
         source,
-        ...(extend && { id: extend.id }),
+        ...(id && { id }),
         matchers: ms,
         ...ends,
         comment,
         confirmed: understood,
       });
     const all = pods
-      ? send(matchers).then(() => {
+      ? send(matchers, extend?.id).then(() => {
           setHalf(true);
           setMatchers(pods);
           setPods(undefined);
-          return send(pods);
+          return send(pods, extendPods?.id);
         })
-      : send(matchers);
+      : send(matchers, (half ? extendPods : extend)?.id);
     all.then(
       () => {
         onClose();
@@ -270,10 +275,12 @@ export function SilenceDialog({
     );
   };
 
-  // Closed half done, the first silence is there for the caller to show.
+  // Closed half done or not confirmed, there may be a silence for the caller to
+  // show, and one it still shows may be replaced: extended again by its old id,
+  // it would become two.
   const close = () => {
     onClose();
-    if (half) {
+    if (half || mayExist) {
       onDone?.();
     }
   };
@@ -296,7 +303,10 @@ export function SilenceDialog({
               {t('silence.noPreset', { preset: t(`silence.preset.${preset}`, { name: alert.deployment }) })}
             </p>
           )}
-          {half && !sending && !mayExist && <p className="notice banner">{t('silence.half')}</p>}
+          {half && !sending && !mayExist && (
+            <p className="notice banner">{t(extend ? 'silence.halfExtended' : 'silence.half')}</p>
+          )}
+          {extend && pods && <p>{t('silence.extendBoth', { name: deploymentOf(extend.matchers) })}</p>}
           {!extend && !half && ps.presets.length > 0 && (
             <fieldset>
               {ps.presets.map((x) => (
@@ -307,7 +317,7 @@ export function SilenceDialog({
                     checked={same(x.matchers, matchers)}
                     onChange={() => change(x.matchers, x.pod_matchers)}
                   />
-                  {t(`silence.preset.${x.kind}`, { name: x.matchers.find((y) => y.name === 'deployment')?.value })}
+                  {t(`silence.preset.${x.kind}`, { name: deploymentOf(x.matchers) })}
                 </label>
               ))}
             </fieldset>

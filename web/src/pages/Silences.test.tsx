@@ -225,3 +225,34 @@ test('Silences sends one remove for a click storm', async () => {
   await tick(0);
   expect(calls.deleted).toHaveLength(1);
 });
+
+// Either row stands for the pair.
+test.each([0, 1])('Silences removes both silences of a deployment from row %i', async (row) => {
+  const eq = (name: string, value: string) => ({ name, value, is_regex: false, is_equal: true });
+  const id = '5d1c7e2a-3b4f-4a6e-8d9c-0f1e2a3b4c5d';
+  const own = { ...active, matchers: [eq('namespace', 'shop'), eq('deployment', 'checkout')], pair_id: id };
+  const pods = {
+    ...active,
+    id,
+    matchers: [eq('namespace', 'shop'), { ...eq('pod', 'checkout-[a-z0-9]+'), is_regex: true }],
+    pair_id: active.id,
+  };
+  const removed: string[] = [];
+  const remove = (req: Request) => {
+    removed.push(new URL(req.url).pathname.replace(/.*\//, ''));
+    return new Response(null, { status: 204 });
+  };
+  await open('/silences', { silences: [own, pods], errors: [] }, {
+    [`DELETE /api/v1/silences/am-prod-1/${active.id}`]: remove,
+    [`DELETE /api/v1/silences/am-prod-1/${id}`]: remove,
+  });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[row] as HTMLElement);
+  const dialog = screen.getByRole('dialog');
+  expect(dialog.textContent).toContain('namespace=shop, deployment=checkout');
+  expect(dialog.textContent).toContain('namespace=shop, pod=~checkout-[a-z0-9]+');
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+  await tick(0);
+  expect(removed).toEqual([active.id, id]);
+  expect(screen.queryByRole('dialog')).toBe(null);
+  expect(calls.list).toHaveLength(2);
+});
