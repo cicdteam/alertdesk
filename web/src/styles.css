@@ -396,32 +396,44 @@ button.more {
   padding: 0.5rem 1rem;
 }
 
-/* Dashboard: a tile per cluster, as many in a row as fit, one on phones. */
+/* Dashboard: a tile per cluster, all of one size, as many in a row as fit,
+   one on phones. A short last row stays short. */
 .tiles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 0.75rem;
   list-style: none;
   margin: 0.5rem 0 1rem;
   padding: 0;
 }
 
 .tile {
-  position: relative; /* for the refresh in its corner */
-  flex: 1 1 260px;
+  position: relative; /* for the refresh in its corner and the name over it */
+  box-sizing: border-box;
   min-width: 0;
+  min-height: 8.5rem;
   overflow: hidden;
   overflow-wrap: anywhere;
 }
 
+@media (max-width: 600px) {
+  .tile {
+    min-height: 0;
+  }
+}
+
+.tile:hover {
+  border-color: var(--muted);
+}
+
 .tile > div {
-  margin-top: 0.25rem;
+  margin-top: 0.375rem;
 }
 
 /* The bar runs along the top edge of the tile, inside its border. */
 .tile > .tile-bar {
   height: 4px;
-  margin: -0.75rem -1rem 0.5rem;
+  margin: -0.75rem -1rem 0.75rem;
 }
 
 .state-gray {
@@ -429,17 +441,83 @@ button.more {
   color: var(--unknown-fg);
 }
 
+/* The name leads to the alerts of the cluster, and so does the whole tile:
+   its ::after covers it, under the other links, the button and the texts. */
+.tile .name {
+  display: block;
+  padding-right: 1.5rem; /* clear of the refresh in the corner */
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fg);
+  text-decoration: none;
+}
+
+.tile .name::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.tile .name:focus-visible {
+  outline: none;
+}
+
+.tile .name:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius);
+}
+
+.tile > div a,
+.tile .text {
+  position: relative;
+  z-index: 1;
+}
+
+/* How many fire: the number to read across the room. Zero is quiet. */
+.tile .total b {
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.tile .total.none {
+  color: var(--muted);
+}
+
+.tile .total.none b {
+  font-weight: 400;
+}
+
+.tile .worst-critical b {
+  color: var(--fire);
+}
+
+.tile .worst-warning b {
+  color: var(--chart-4);
+}
+
+.tile .worst-info b {
+  color: var(--accent);
+}
+
+/* The state of a cluster not heard from stands where its number would, on a
+   line of its own: the space after it goes. */
+.tile .text {
+  white-space: normal;
+}
+
+.tile .text > b {
+  display: block;
+  font-size: 1.125rem;
+}
+
 .tile .line {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.25rem 0.5rem;
-  /* Clear of the refresh in the corner. */
-  padding-right: 1.5rem;
-}
-
-.tile .line > a:first-child {
-  font-weight: 600;
 }
 
 /* A count is a badge: no underline under its fill. The burst window link
@@ -453,6 +531,7 @@ button.more {
    while it waits for the poll. */
 .tile .refresh {
   position: absolute;
+  z-index: 1;
   top: 4px;
   right: 4px;
   display: inline-flex;
@@ -572,6 +651,10 @@ button.more {
   align-items: baseline;
   justify-content: space-between;
   gap: 0.25rem 1rem;
+}
+
+.firing-now > p {
+  margin: 0.5rem 0 0;
 }
 
 .dashboard h3 {

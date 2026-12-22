@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { Dashboard } from '../api/types';
@@ -161,7 +161,37 @@ test('Dashboard shows no_data', async () => {
   expect(prod1?.textContent).toContain('silenced 2');
   expect(prod1?.textContent).not.toMatch(/\bok\b/);
 
-  expect(clusterRow('prod-3')?.textContent).toContain('ok, 0 active');
+  expect(clusterRow('prod-3')?.textContent).toBe('prod-30 alerts');
+});
+
+test('Dashboard shows on each tile heard from the number of its firing alerts in the color of the worst', async () => {
+  await load(() => json(200, fixture));
+  const total = (name: string) => {
+    const el = clusterRow(name)?.querySelector('.total');
+    return el && [el.textContent, el.className];
+  };
+  expect(total('prod-1')).toEqual(['9 alerts', 'total worst-critical']);
+  expect(total('prod-2')).toBe(null);
+  expect(total('prod-3')).toEqual(['0 alerts', 'total none']);
+  expect(total('prod-4')).toEqual(['2 alerts', 'total worst-warning']);
+});
+
+test('Dashboard says that nothing fires, and of which clusters it knows', async () => {
+  const quiet = { ...fixture, apps: [], infra: [], chronic: [] };
+  const ok = fixture.clusters.filter((c) => c.state === 'ok');
+  await load(() => json(200, { ...quiet, clusters: ok }));
+  expect(screen.getByText('Nothing is firing.')).toBeTruthy();
+  cleanup();
+
+  // A cluster not heard from may well be on fire.
+  const deaf = fixture.clusters.filter((c) => c.state === 'no_data');
+  await load(() => json(200, { ...quiet, clusters: [...ok, ...deaf] }));
+  expect(screen.queryByText('Nothing is firing.')).toBe(null);
+  expect(screen.getByText('Nothing is firing in the clusters that are heard from.')).toBeTruthy();
+  cleanup();
+
+  await load(() => json(200, fixture));
+  expect(screen.queryByText(/^Nothing is firing/)).toBe(null);
 });
 
 test('Dashboard shows no_heartbeat with the counts', async () => {
@@ -202,10 +232,12 @@ test('Dashboard links each firing count of a tile to its alerts in the feed', as
     ['warning 5', '/alerts?cluster=prod-1&status=firing&severity=warning', '5'],
     ['? 1', '/alerts?cluster=prod-1&status=firing&severity=%3F', '1'],
   ]);
-  // Silenced alerts are hidden in the feed: their count is no link.
+  // The feed shows the silenced alerts among the others: more rows than the
+  // count says, so the link carries no data-count.
   const silenced = screen.getByText('silenced 2');
   expect(silenced.closest('li')).toBe(prod1);
-  expect(silenced.closest('a')).toBe(null);
+  expect(href(silenced)).toBe('/alerts?cluster=prod-1&status=firing&silenced=include');
+  expect(silenced.closest('a')?.dataset.count).toBe(undefined);
   expect(counts(clusterRow('prod-3'))).toEqual([]);
 });
 
@@ -281,7 +313,7 @@ test('Dashboard words the tiles in sentence case', async () => {
   await initI18n('ru');
   await load(() => json(200, fixture));
   expect(clusterRow('prod-2')?.textContent).toBe('prod-2нет данных с 02:14: x509: certificate has expired');
-  expect(clusterRow('prod-4')?.textContent).toBe('prod-4warning 2нет heartbeat с 14:30');
+  expect(clusterRow('prod-4')?.textContent).toBe('prod-42 алертаwarning 2нет heartbeat с 14:30');
   expect(screen.getByText('заглушено 2').closest('li')).toBe(clusterRow('prod-1'));
 });
 
@@ -632,7 +664,7 @@ test('Dashboard offers a retry when the first load fails', async () => {
   await act(() => screen.getByRole('button', { name: 'Try again' }).click());
   await tick(0);
   expect(screen.queryByRole('alert')).toBe(null);
-  expect(clusterRow('prod-3')?.textContent).toContain('ok, 0 active');
+  expect(clusterRow('prod-3')?.textContent).toBe('prod-30 alerts');
 });
 
 // tileOf is the tile of cluster name, for within().

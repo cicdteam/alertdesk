@@ -234,6 +234,17 @@ describe('styles.css on the page', () => {
     expect(shown(tile, '.muted a[data-count]').textDecoration).not.toBe('none');
   });
 
+  // The whole tile leads to its alerts; its other links and its button, and
+  // the reason, which one may want to copy, lie above that.
+  test('the name of a tile covers it, under what else it holds', () => {
+    const tile = `<li class="panel tile"><a class="name" href="/">prod-1</a><div class="line"><a href="/">2</a></div>
+      <div class="text">timeout</div><button class="refresh"></button></li>`;
+    expect(css).toMatch(/\.tile \.name::after \{[^}]*inset: 0/);
+    expect(shown(tile, '.line a').zIndex).toBe('1');
+    expect(shown(tile, '.text').zIndex).toBe('1');
+    expect(shown(tile, '.refresh').zIndex).toBe('1');
+  });
+
   test('a tile breaks long words', () => {
     expect(shown('<li class="panel tile"></li>').overflowWrap).toBe('anywhere');
   });
