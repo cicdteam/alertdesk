@@ -1569,6 +1569,11 @@ dialog .preview > * {
   flex-basis: 100%;
 }
 
+/* The retry of a failed first load, as wide as its text. */
+.silences > button {
+  align-self: flex-start;
+}
+
 .silences h2 {
   font-size: 16px;
   font-weight: 600;

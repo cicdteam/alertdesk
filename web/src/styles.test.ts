@@ -181,6 +181,11 @@ describe('styles.css on the page', () => {
     expect([...new Set([...widths].map((m) => m[1]))]).toEqual(['1', '2', '4', '5', '6']);
   });
 
+  // The page is a column: the retry of a failed load would fill its width.
+  test('a button of the silences page is as wide as its text', () => {
+    expect(shown('<div class="silences"><button>Retry</button></div>', 'button').alignSelf).toBe('flex-start');
+  });
+
   // The chosen cluster of the silences page is filled as the primary button.
   test('the chosen cluster stands out', () => {
     const buttons = '<div class="clusters"><button aria-pressed="true">a <span class="muted">1</span></button></div>';
