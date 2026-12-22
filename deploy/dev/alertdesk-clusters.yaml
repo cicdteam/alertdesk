@@ -9,5 +9,6 @@ auth:
   # A silence made here is a real one, in the cluster's own Alertmanager.
   none_can_silence: true
 poll_interval: 30s
-poll_grace: 30s
 rules_interval: 30s
+# No poll_grace: the demo's 30 s suits rules evaluated every 15 s; on others it
+# closes every alert when an Alertmanager restarts.

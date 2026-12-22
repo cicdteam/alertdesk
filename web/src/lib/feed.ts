@@ -177,13 +177,14 @@ export function own(
 }
 
 // subject is the label and the name of what a is about: its pod, else its
-// workload, else its node.
+// workload, else its node. Next to a node the name of its pod tells an exporter
+// too: such an alert may not name the container.
 export function subject(
   a: Pick<Alert, 'labels' | 'node'>,
   reporters: string[] | undefined,
 ): [string, string] | undefined {
   const { pod } = own(a.labels, reporters);
-  if (pod) {
+  if (pod && !(a.labels.node && pod.includes('kube-state-metrics'))) {
     return ['pod', pod];
   }
   for (const kind of workloadLabels) {

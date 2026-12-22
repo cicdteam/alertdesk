@@ -344,6 +344,23 @@ func TestDashboardRowPrefersKnownSeverity(t *testing.T) {
 	}
 }
 
+// A row names the deployment of its worst alert only when the silence of that
+// deployment would mute the alert.
+func TestDashboardRowDeployment(t *testing.T) {
+	row := func(pod string) screens.Row {
+		a := fire(1, "prod-1", "api", "CrashLooping", "critical", now.Add(-time.Hour))
+		a.Labels = map[string]string{"namespace": "shop", "pod": pod}
+		a.Hint = json.RawMessage(`{"deployment":"api"}`)
+		return build([]store.Alert{a}, healthy("prod-1", "prod-2")).Apps[0]
+	}
+	if got := row("api-7b54ff8f8d-tjdmh").Deployment; got != "api" {
+		t.Errorf("row of a pod of the deployment: Deployment = %q, want api", got)
+	}
+	if got := row("api-0").Deployment; got != "" {
+		t.Errorf("row of a pod of a StatefulSet: Deployment = %q, want none", got)
+	}
+}
+
 // The same app name in two namespaces is two apps: two rows, each naming
 // its namespace, so the app preset of a silence covers the whole row.
 func TestDashboardRowsByNamespace(t *testing.T) {

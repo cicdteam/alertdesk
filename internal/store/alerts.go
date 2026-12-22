@@ -77,6 +77,10 @@ type Alert struct {
 	// started in the last 24 hours, in whichever rows; set on reading.
 	Starts24h int `json:"starts_24h"`
 
+	// Deployment is the one whose silence mutes the alert; set by the API for
+	// the feed.
+	Deployment string `json:"deployment,omitempty"`
+
 	// SnapshotPriority orders the snapshot job (lower first); set by ingest.
 	SnapshotPriority int `json:"-"`
 }
