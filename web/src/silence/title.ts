@@ -25,7 +25,7 @@ export function silenceTitle([matchers = [], pods]: Matcher[][], settings: Setti
   const appLabels = settings.app_labels ?? [];
   const told = ['alertname', 'namespace', 'pod', ...workloadLabels, 'node', ...appLabels];
   const raw = matchers
-    .filter((m) => !labels[m.name] && told.includes(m.name.replace(/^exported_/, '')))
+    .filter((m) => !labels[m.name] && told.some((l) => m.name === l || m.name === `exported_${l}`))
     .map(matcherText)
     .join(', ');
 

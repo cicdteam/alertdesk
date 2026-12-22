@@ -9,7 +9,7 @@ import { silenceTitle } from './title';
 
 const settings: Settings = {
   severity_order: [],
-  app_labels: ['app_kubernetes_io_name', 'app', 'deployment', 'statefulset'],
+  app_labels: ['app_kubernetes_io_name', 'app', 'deployment', 'statefulset', 'exported_service'],
   reporter_containers: ['kube-state-metrics'],
 };
 
@@ -81,6 +81,7 @@ test.each([
   ['Negated namespace', ms('alertname=OOM', 'namespace!=kube-system'), 'OOM, namespace!=kube-system'],
   ['Regex on the app', ms('alertname=OOM', 'namespace=shop', 'app!~api|web'), 'OOM в shop, app!~api|web'],
   ['Regex on an exported label', ms('alertname=A', 'exported_pod=~api-.*'), 'A, exported_pod=~api-.*'],
+  ['Regex on an exported app', ms('alertname=A', 'exported_service=~api-.*'), 'A, exported_service=~api-.*'],
   ['No value', ms('alertname=A', 'namespace='), 'A, namespace='],
   // The title tells of no other label, whatever its operator: the count of the
   // conditions says that there are more.
