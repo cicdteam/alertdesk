@@ -152,7 +152,7 @@ func listAlerts(cfg *config.Config, rd Reader) http.HandlerFunc {
 		}
 		for i := range page.Items {
 			a := &page.Items[i]
-			a.Deployment = silence.Deployment(a.Labels, a.Hint)
+			a.Deployment = silence.Deployment(cfg, a.Labels, a.Hint)
 		}
 		writeJSON(w, http.StatusOK, page)
 	}

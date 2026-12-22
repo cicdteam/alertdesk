@@ -352,7 +352,7 @@ func row(cfg *config.Config, k rowKey, alerts []store.Alert) Row {
 	worst := alerts[0]
 	r := Row{
 		Cluster: k.cluster, Namespace: k.namespace, App: k.app, Severity: bucket(cfg, worst.Severity), Since: worst.StartsAt,
-		AlertID: worst.ID, Hint: worst.Hint, Deployment: silence.Deployment(worst.Labels, worst.Hint), Count: len(alerts),
+		AlertID: worst.ID, Hint: worst.Hint, Deployment: silence.Deployment(cfg, worst.Labels, worst.Hint), Count: len(alerts),
 	}
 	names := map[string]int{}
 	nodes := map[string]bool{}

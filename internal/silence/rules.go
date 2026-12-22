@@ -65,16 +65,18 @@ func podsOf(deployment string) string {
 // not tell: alerts about one name share a snapshot whatever its kind, and that
 // of an autoscaler names the deployment it scales. An alert with an
 // exported_namespace has the namespace of its exporter in namespace: silenced
-// by that, deployments of the same name everywhere would go quiet.
-func Deployment(labels map[string]string, hint json.RawMessage) string {
+// by that, deployments of the same name everywhere would go quiet. An exporter
+// itself has no such preset (isReporter).
+func Deployment(cfg *config.Config, labels map[string]string, hint json.RawMessage) string {
 	var found struct {
 		Deployment string `json:"deployment"`
 	}
 	if len(hint) == 0 || json.Unmarshal(hint, &found) != nil {
 		return ""
 	}
-	d := found.Deployment
-	if d == "" || len(d) > maxDeployment || labels["namespace"] == "" || labels["exported_namespace"] != "" {
+	d, ns := found.Deployment, labels["namespace"]
+	if d == "" || len(d) > maxDeployment || ns == "" || labels["exported_namespace"] != "" ||
+		isReporter(d, ns, cfg.Snapshot.ReporterContainers) {
 		return ""
 	}
 	// ponytail: a regex per alert of a pod, about 10 us each; keep them by name
@@ -83,6 +85,22 @@ func Deployment(labels map[string]string, hint json.RawMessage) string {
 		return ""
 	}
 	return d
+}
+
+// isReporter reports whether a deployment is, by its name, one of the exporters
+// of snapshot.reporter_containers. An alert made of their metrics carries their
+// pod unless it names another: a silence of the pods of kube-state-metrics
+// would mute the alerts of all nodes.
+// ponytail: an exporter deployed under a name without that of its container is
+// not recognized; its containers would have to come with the snapshot.
+func isReporter(deployment, namespace string, containers []string) bool {
+	return slices.ContainsFunc(containers, func(c string) bool {
+		ns, name, ok := strings.Cut(c, "/")
+		if !ok {
+			ns, name = namespace, c
+		}
+		return ns == namespace && strings.Contains(deployment, name)
+	})
 }
 
 // Validate checks the matchers of a silence request.
@@ -128,8 +146,8 @@ func ValidateRequest(ms []Matcher, comment string, d, maxDuration time.Duration)
 }
 
 // Presets returns the matcher sets offered for an alert with the given labels
-// and hint of its snapshot, nil for none.
-func Presets(labels map[string]string, src config.Source, appLabels []string, hint json.RawMessage) []Preset {
+// and deployment to silence, as Deployment returned it.
+func Presets(labels map[string]string, src config.Source, appLabels []string, deployment string) []Preset {
 	var out []Preset
 
 	// A subset of the labels still matches the alert, a little more broadly.
@@ -176,12 +194,12 @@ func Presets(labels map[string]string, src config.Source, appLabels []string, hi
 	}
 	// An empty appLabel makes build skip the preset.
 	build("app", []string{"alertname"}, []string{"namespace", appLabel})
-	if d := Deployment(labels, hint); d != "" {
+	if deployment != "" {
 		scope := equalities(labels, append(slices.Clone(cluster), "namespace"))
 		out = append(out, Preset{
 			Kind:        "deployment",
-			Matchers:    append(slices.Clone(scope), Matcher{Name: "deployment", Value: d, IsEqual: true}),
-			PodMatchers: append(scope, Matcher{Name: "pod", Value: podsOf(d), IsRegex: true, IsEqual: true}),
+			Matchers:    append(slices.Clone(scope), Matcher{Name: "deployment", Value: deployment, IsEqual: true}),
+			PodMatchers: append(scope, Matcher{Name: "pod", Value: podsOf(deployment), IsRegex: true, IsEqual: true}),
 		})
 	}
 	build("node", []string{"alertname"}, []string{"node"})

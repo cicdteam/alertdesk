@@ -96,7 +96,7 @@ func (a *silenceAPI) presets(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "unknown source")
 		return
 	}
-	ps := silence.Presets(al.Labels, src, a.cfg.AppLabels, al.Hint)
+	ps := silence.Presets(al.Labels, src, a.cfg.AppLabels, silence.Deployment(a.cfg, al.Labels, al.Hint))
 	if ps == nil {
 		ps = []silence.Preset{}
 	}
