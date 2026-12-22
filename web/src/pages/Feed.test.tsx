@@ -652,7 +652,7 @@ test('Feed offers the group Silence only on a group with firing rows, named by t
   const items = [inShop({ id: 1 }), resolved(2, '13:00', '13:30', { app: 'web', labels: { namespace: 'shop' } })];
   await load('/alerts', () => json(200, page(items)));
   expect(groupSilence('shop/api')?.getAttribute('aria-label')).toBe('Silence shop/api');
-  expect(groupSilence('shop/api')?.textContent).toBe('Silence');
+  expect(groupSilence('shop/api')?.title).toBe('Silence shop/api');
   expect(groupSilence('shop/web')).toBe(null);
 });
 
@@ -827,7 +827,7 @@ test('Feed lists the rows of a group in a table', async () => {
     'api-1',
     'OOMKilled x3 | снимок ok',
     'firing',
-    'Заглушить',
+    '', // an icon
   ]);
   // No pod, node or app: the Silence of the row names the alert alone.
   expect(within(row(2) as HTMLElement).getByRole('button').getAttribute('aria-label')).toBe(

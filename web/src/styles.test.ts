@@ -155,8 +155,8 @@ describe('styles.css on the page', () => {
     const wide = css.slice(css.indexOf('@media (width > 900px)'));
     expect(wide).toMatch(/^@media \(width > 900px\) \{\s*\.firing,\s*\.groups table \{\s*table-layout: fixed;/);
     const block = wide.slice(0, wide.indexOf('\n}\n'));
-    expect(block.match(/\.groups thead th:nth-child\(\d\) \{\s*width: \d+%;/g)).toHaveLength(6);
-    // The last column holds an icon.
+    // The last column of both holds an icon.
+    expect(block.match(/\.groups thead th:nth-child\(\d\) \{\s*width: \d+(%|px);/g)).toHaveLength(6);
     expect(block.match(/\.firing thead th:nth-child\(\d\) \{\s*width: \d+(%|px);/g)).toHaveLength(6);
     expect(block).not.toMatch(/\.flat/);
   });

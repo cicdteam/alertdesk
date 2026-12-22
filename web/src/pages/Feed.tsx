@@ -8,6 +8,7 @@ import { getJSON } from '../api/client';
 import type { Alert, ClusterRow, Page } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
+import { SilenceButton } from '../components/SilenceButton';
 import { FilterBar } from '../feed/FilterBar';
 import { appName, groupAlerts, keepUnchanged, type Group, type GroupMode } from '../lib/feed';
 import { apiQuery, feedUrl, parseFeed, type FeedFilters } from '../lib/feedUrl';
@@ -89,13 +90,10 @@ const AlertRow = memo(function AlertRow({
       <td className="act">
         {/* Without pod, node and app the label ends at the alertname. */}
         {can_silence && (
-          <button
-            type="button"
-            aria-label={t('feed.silenceRow', { alertname: a.alertname, where: where || app }).trim()}
+          <SilenceButton
+            label={t('feed.silenceRow', { alertname: a.alertname, where: where || app }).trim()}
             onClick={() => onSilence({ alert: a, preset: 'alert' })}
-          >
-            {t('feed.silence')}
-          </button>
+          />
         )}
       </td>
     </tr>
@@ -197,14 +195,11 @@ function GroupView({
           <span>{t('feed.counts', { firing: g.firing, resolved: g.resolved })}</span>
           {flap && <span className="badge notice">{flap}</span>}
           {can_silence && first && preset && g.firing > 0 && (
-            <button
-              type="button"
-              className="end"
-              aria-label={t('feed.silenceGroup', { title: g.title })}
+            <SilenceButton
+              end
+              label={t('feed.silenceGroup', { title: g.title })}
               onClick={() => onSilence({ alert: first, preset })}
-            >
-              {t('feed.silence')}
-            </button>
+            />
           )}
         </div>
       )}

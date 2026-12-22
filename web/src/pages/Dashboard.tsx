@@ -8,6 +8,7 @@ import { ApiError, sendJSON } from '../api/client';
 import type { ClusterRow, Dashboard as DashboardData, Row, RuleSource } from '../api/types';
 import { SeverityBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
+import { SilenceButton } from '../components/SilenceButton';
 import { appName } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
@@ -314,25 +315,10 @@ export function FiringTable({
                 </td>
                 <td className="act" role="cell">
                   {can_silence && silence && (
-                    <button
-                      type="button"
-                      className="icon"
-                      aria-label={silence.label}
-                      title={silence.label}
+                    <SilenceButton
+                      label={silence.label}
                       onClick={() => setSilencing({ id: r.alert_id, preset: silence.preset })}
-                    >
-                      {/* A crossed-out bell. */}
-                      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16">
-                        <path
-                          d="M3 11.5h10c-1-1-1.5-2-1.5-4.5a3.5 3.5 0 0 0-7 0c0 2.5-.5 3.5-1.5 4.5zM6.5 13.5h3M2 2l12 12"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    </button>
+                    />
                   )}
                 </td>
               </tr>
