@@ -784,7 +784,8 @@ button.icon:hover {
     margin-left: auto;
   }
 
-  .firing td:empty {
+  .firing td:empty,
+  .groups td:empty {
     display: none;
   }
 }
@@ -980,9 +981,13 @@ button[aria-pressed='true'] {
   width: 100%;
 }
 
-.groups .status,
 .groups .act {
   white-space: nowrap;
+}
+
+/* Boxes of their own: the status wraps between them. */
+.groups .status > * {
+  display: inline-block;
 }
 
 .groups .status > * + * {
@@ -1047,14 +1052,8 @@ button[aria-pressed='true'] {
     width: 48px;
   }
 
-  .groups .status,
   .firing .since {
     white-space: normal;
-  }
-
-  /* Boxes of their own: the status may wrap between them. */
-  .groups .status > * {
-    display: inline-block;
   }
 
   .groups tbody th,
