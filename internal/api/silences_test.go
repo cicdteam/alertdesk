@@ -93,8 +93,11 @@ func serveSilenceCtx(t *testing.T, ctx context.Context, r *readerFake, st *silen
 	mux := http.NewServeMux()
 	api.Register(mux, &config.Config{
 		Sources: []config.Source{
-			{Name: "prod-1", ClusterLabels: []string{"cluster"}},
-			{Name: "prod-2"},
+			{
+				Name: "prod-1", Cluster: "main", ClusterLabels: []string{"cluster"},
+				Clusters: map[string]string{"prod-1": "prod-1", "prod-3": "prod-3"},
+			},
+			{Name: "prod-2", Cluster: "prod-2"},
 		},
 		AppLabels: []string{"app"},
 	}, r, api.Deps{
@@ -359,6 +362,38 @@ func TestListSilences(t *testing.T) {
 	w, _ = serveSilence(t, &readerFake{}, &silenceClientStub{}, "GET", "/api/v1/silences?source=prod-2", "")
 	if !strings.Contains(w.Body.String(), `"silences":[]`) || !strings.Contains(w.Body.String(), `"errors":[]`) {
 		t.Errorf("empty lists must not be null: %s", w.Body)
+	}
+}
+
+// TestListSilencesCluster checks that a silence names its cluster, and none
+// when its source has several and it is not limited to one.
+func TestListSilencesCluster(t *testing.T) {
+	alertname := silence.Matcher{Name: "alertname", Value: "HighCPU", IsEqual: true}
+	list := func(source, id string, ms ...silence.Matcher) silence.Silence {
+		return silence.Silence{Source: source, ID: id, StartsAt: silenceNow, EndsAt: silenceNow.Add(time.Hour), Matchers: ms}
+	}
+	st := &silenceClientStub{lists: map[string][]silence.Silence{
+		"prod-1": {
+			list("prod-1", "named", alertname, silence.Matcher{Name: "cluster", Value: "prod-3", IsEqual: true}),
+			list("prod-1", "whole", alertname),
+		},
+		"prod-2": {list("prod-2", "single", alertname)},
+	}}
+	w, _ := serveSilence(t, &readerFake{}, st, "GET", "/api/v1/silences", "")
+	var got struct {
+		Silences []map[string]any `json:"silences"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 {
+		t.Fatalf("status = %d body %s", w.Code, w.Body)
+	}
+	clusters := map[string]any{}
+	for _, s := range got.Silences {
+		if c, ok := s["cluster"]; ok {
+			clusters[s["id"].(string)] = c
+		}
+	}
+	if diff := cmp.Diff(map[string]any{"named": "prod-3", "single": "prod-2"}, clusters); diff != "" {
+		t.Errorf("clusters mismatch (-want +got):\n%s", diff)
 	}
 }
 

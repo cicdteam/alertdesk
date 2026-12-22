@@ -331,6 +331,7 @@ func matcherStrings(ms []silence.Matcher) []string {
 
 type silenceItem struct {
 	silence.Silence
+	Cluster      string `json:"cluster,omitempty"` // "": of several of its source
 	RuleDisabled bool   `json:"rule_disabled,omitempty"`
 	PairID       string `json:"pair_id,omitempty"` // of the other of the two silences of a deployment
 }
@@ -373,7 +374,8 @@ func (a *silenceAPI) list(w http.ResponseWriter, r *http.Request) {
 		pairs := silence.Pairs(lists[i], src)
 		for _, s := range lists[i] {
 			items = append(items, silenceItem{
-				Silence: s, RuleDisabled: s.EndsAt.Sub(s.StartsAt) > ruleDisabledAge, PairID: pairs[s.ID],
+				Silence: s, Cluster: silence.Cluster(s.Matchers, src),
+				RuleDisabled: s.EndsAt.Sub(s.StartsAt) > ruleDisabledAge, PairID: pairs[s.ID],
 			})
 		}
 	}

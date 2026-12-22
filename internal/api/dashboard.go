@@ -4,7 +4,6 @@
 package api
 
 import (
-	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -81,7 +80,7 @@ func refreshCluster(cfg *config.Config, d Deps) http.HandlerFunc {
 		cluster := r.PathValue("cluster")
 		var sources []string
 		for _, s := range cfg.Sources {
-			if s.Cluster == cluster || slices.Contains(slices.Collect(maps.Values(s.Clusters)), cluster) {
+			if slices.Contains(s.ClusterNames(), cluster) {
 				sources = append(sources, s.Name)
 			}
 		}

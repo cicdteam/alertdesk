@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cicdteam/alertdesk/internal/config"
+	"github.com/cicdteam/alertdesk/internal/ingest"
 	"github.com/cicdteam/alertdesk/internal/store"
 )
 
@@ -208,6 +209,32 @@ func deploymentMatchers(labels map[string]string, src config.Source, deployment 
 	scope := equalities(labels, append(clusterNames(labels, src), "namespace"))
 	own = append(slices.Clone(scope), Matcher{Name: "deployment", Value: deployment, IsEqual: true})
 	return own, append(scope, Matcher{Name: "pod", Value: podsOf(deployment), IsRegex: true, IsEqual: true})
+}
+
+// Cluster returns the cluster of every alert a silence of src with matchers ms
+// can mute, the one ingest gives an alert with these labels, or "" when they may
+// be of several: its cluster labels, in order until one has a value, all have to
+// be equalities, since the first that an alert has decides.
+func Cluster(ms []Matcher, src config.Source) string {
+	labels := make(map[string]string, len(ms))
+	for _, m := range ms {
+		if m.IsEqual && !m.IsRegex {
+			labels[m.Name] = m.Value
+		}
+	}
+	if len(src.ClusterNames()) > 1 {
+		for _, n := range src.ClusterLabels {
+			v, ok := labels[n]
+			if !ok {
+				return ""
+			}
+			if v != "" {
+				break
+			}
+		}
+	}
+	c, _ := ingest.ResolveCluster(src, labels)
+	return c
 }
 
 // Pairs finds the silences of a deployment among all, those of src: two active

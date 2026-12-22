@@ -113,7 +113,10 @@ func serveDeps(t *testing.T, r *readerFake, d api.Deps, method, target string) *
 	t.Helper()
 	mux := http.NewServeMux()
 	api.Register(mux, &config.Config{
-		Sources:       []config.Source{{Name: "prod-1"}, {Name: "prod-2"}},
+		Sources: []config.Source{
+			{Name: "prod-1", Cluster: "prod-1", Clusters: map[string]string{"prod-1": "prod-1", "prod-3": "prod-3"}},
+			{Name: "prod-2", Cluster: "prod-2"},
+		},
 		Clusters:      []config.Cluster{{Name: "prod-1", Kubernetes: &config.Kubernetes{}}, {Name: "prod-2"}},
 		SeverityLabel: "severity",
 		SeverityOrder: []string{"critical", "warning", "info"},
@@ -327,6 +330,9 @@ func TestListSources(t *testing.T) {
 	if diff := cmp.Diff(map[string]any{"prod-1": "2026-01-01T00:00:00Z"}, got[0]["heartbeats"]); diff != "" {
 		t.Errorf("prod-1 heartbeats mismatch (-want +got):\n%s", diff)
 	}
+	if diff := cmp.Diff([]any{"prod-1", "prod-3"}, got[0]["clusters"]); diff != "" {
+		t.Errorf("prod-1 clusters mismatch (-want +got):\n%s", diff)
+	}
 	if _, ok := got[1]["last_webhook_at"]; ok {
 		t.Errorf("prod-2 has times: %v", got[1])
 	}
@@ -424,28 +430,29 @@ func TestGetSettings(t *testing.T) {
 			name:      "heartbeat already ignored",
 			ignore:    []string{"Watchdog", "InfoInhibitor"},
 			heartbeat: "Watchdog",
-			want:      `{"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["Watchdog","InfoInhibitor"]}`,
+			want:      `{"app_labels":["app","deployment"],"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["Watchdog","InfoInhibitor"]}`,
 		},
 		{
 			name:      "heartbeat not ignored",
 			ignore:    []string{"InfoInhibitor"},
 			heartbeat: "DeadMansSwitch",
-			want:      `{"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["InfoInhibitor","DeadMansSwitch"]}`,
+			want:      `{"app_labels":["app","deployment"],"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["InfoInhibitor","DeadMansSwitch"]}`,
 		},
 		{
 			name:      "heartbeat off, nothing ignored",
 			heartbeat: "-",
-			want:      `{"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
+			want:      `{"app_labels":["app","deployment"],"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
 		},
 		{
 			name: "heartbeat empty, nothing ignored",
-			want: `{"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
+			want: `{"app_labels":["app","deployment"],"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mux := http.NewServeMux()
 			api.Register(mux, &config.Config{
+				AppLabels:          []string{"app", "deployment"},
 				SeverityOrder:      order,
 				IgnoreAlertnames:   tt.ignore,
 				HeartbeatAlertname: tt.heartbeat,

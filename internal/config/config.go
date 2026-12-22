@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"net/url"
 	"os"
@@ -156,6 +157,14 @@ type Source struct {
 	Receiver         string                     `yaml:"receiver"`
 	WebhookToken     string                     `yaml:"webhook_token"`
 	WebhookAuth      string                     `yaml:"webhook_auth"`
+}
+
+// ClusterNames lists the clusters the alerts of s may belong to: its own, then
+// those of its mapping in order, each once.
+func (s *Source) ClusterNames() []string {
+	names := slices.Compact(slices.Sorted(maps.Values(s.Clusters)))
+	names = slices.DeleteFunc(names, func(n string) bool { return n == s.Cluster })
+	return append([]string{s.Cluster}, names...)
 }
 
 // minRetention guards against a typo silently deleting resolved history.

@@ -238,8 +238,7 @@ func clusterNames(cfg *config.Config) []string {
 		add(c.Name)
 	}
 	for _, s := range cfg.Sources {
-		add(s.Cluster)
-		for _, c := range slices.Sorted(maps.Values(s.Clusters)) {
+		for _, c := range s.ClusterNames() {
 			add(c)
 		}
 	}
