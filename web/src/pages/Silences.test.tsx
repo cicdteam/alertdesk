@@ -150,6 +150,8 @@ test('Silences puts the rules switched off apart, in a table of the same columns
   expect(within(off).getByRole('rowheader', { name: /^CPUThrottlingHigh/ })).toBeTruthy();
   expect(off.closest('details')).toBe(null);
   expect(screen.getByText('2 silences')).toBeTruthy();
+  // The sources are not known here: the clusters are those of the silences.
+  expect(clusterButtons().map((b) => b.textContent)).toEqual(['All clusters 2', 'prod-1 1', 'prod-2 1']);
 
   await tick(15_000);
   expect(calls.list).toEqual(['', '']);
@@ -220,6 +222,10 @@ test('Silences claims no silences only when every source answered', async () => 
   expect(screen.getByText('No active silences')).toBeTruthy();
   cleanup();
   await open('/silences', { silences: [], errors: [{ source: 'am-prod-2', error: 'alertmanager_unavailable' }] });
+  expect(screen.queryByText('No active silences')).toBe(null);
+  cleanup();
+  await open('/silences', () => json(500, { error: 'internal error' }));
+  expect(screen.getByRole('alert').textContent).toBe('Could not load the data.');
   expect(screen.queryByText('No active silences')).toBe(null);
 });
 
@@ -305,13 +311,16 @@ test('Silences keeps a silence of a whole source while its clusters are not know
 test('Silences does not count what a source that failed may have', async () => {
   await open(
     '/silences',
-    { silences: [active, { ...ruleOff, source: 'am-prod-1' }], errors: [{ source: 'am-prod-2', error: 'internal error' }] },
+    {
+      silences: [active, { ...ruleOff, source: 'am-prod-1' }],
+      errors: ['am-prod-2', 'am-dev'].map((source) => ({ source, error: 'internal error' })),
+    },
     sources,
   );
   expect(clusterButtons().map((b) => b.textContent)).toEqual([
     'All clusters 2+?',
-    'dev-1 0',
-    'dev-2 0',
+    'dev-1 ?',
+    'dev-2 ?',
     'prod-1 1',
     'prod-2 1+?',
   ]);

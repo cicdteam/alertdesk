@@ -66,11 +66,14 @@ test('Clamp measures again once a font has loaded', () => {
   try {
     const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(40);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
-    render(<Clamp lines={2}>long text</Clamp>);
+    const off = vi.spyOn(fonts, 'removeEventListener');
+    const { unmount } = render(<Clamp lines={2}>long text</Clamp>);
     expect(screen.queryByRole('button')).toBe(null);
     height.mockReturnValue(100);
     act(() => void fonts.dispatchEvent(new Event('loadingdone')));
     expect(screen.getByRole('button', { name: 'more' })).toBeTruthy();
+    unmount();
+    expect(off).toHaveBeenCalledTimes(1);
   } finally {
     Reflect.deleteProperty(document, 'fonts');
   }

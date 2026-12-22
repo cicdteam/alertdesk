@@ -480,6 +480,7 @@ func TestCluster(t *testing.T) {
 		{"regex", []Matcher{alertname, regex}, shared, ""},
 		{"negated", []Matcher{alertname, not}, shared, ""},
 		{"first label decides", []Matcher{eq("k8s_cluster", "prod-2-dc1"), eq("cluster", "prod-1")}, twoLabels, "prod-1"},
+		{"first label alone", []Matcher{eq("cluster", "prod-1")}, twoLabels, "prod-1"},
 		{"first label may name another cluster", []Matcher{eq("k8s_cluster", "prod-1")}, twoLabels, ""},
 		{"first label a regex", []Matcher{regex, eq("k8s_cluster", "prod-2-dc1")}, twoLabels, ""},
 		{"first label empty", []Matcher{eq("cluster", ""), eq("k8s_cluster", "prod-2-dc1")}, twoLabels, "prod-2"},
