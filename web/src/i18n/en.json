@@ -521,7 +521,7 @@
     "author": "Author",
     "end": "Ends",
     "none": "No active silences",
-    "ruleOff": "Longer than 30 days: the rules are in effect switched off",
+    "ruleOff": "Longer than 30\u00a0days: the rules are in effect switched off",
     "conditions": "Conditions: {{n}}",
     "ofDeployment": "The silence of the deployment:",
     "ofPods": "The silence of its pods:",
