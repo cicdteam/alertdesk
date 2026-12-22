@@ -52,6 +52,17 @@ function summaryFor(h: Summary, { pods, pod }: Snap): { s: Summary; own: boolean
   return p ? { s: podSummary(p), own: true } : { s: h, own: false };
 }
 
+// ended are the reasons of the containers of pod, else of all the pods of the
+// snapshot, that ended in failure and stay so, as those of a job: no restart
+// counts them. Undefined until the pods load.
+function ended({ pods }: Snap, pod?: string): string[] | undefined {
+  const reasons = pods?.pods
+    .filter((p) => !pod || p.name === pod)
+    .flatMap((p) => p.containers ?? [])
+    .flatMap((c) => (c.state === 'terminated' && c.state_reason && c.state_reason !== 'Completed' ? [c.state_reason] : []));
+  return reasons && [...new Set(reasons)];
+}
+
 // waits tells that what the alert with the summary h is about waits to start
 // and never ran: it has no log.
 export function waits(h: Summary | undefined, snap: Snap): boolean {
@@ -98,13 +109,14 @@ export function findings(a: Alert, ctx: Context | undefined, t: TFunction, snap:
     // A cut list saw only its first pods: no claim about all of them.
     const first = !own && h.more_pods ? t('hint.firstPods') : undefined;
     const all = first ? [first] : !own && (h.pods ?? 0) > 1 ? [t('findings.allPods')] : [];
-    const crash = crashParts(s, t);
+    const restarts = crashParts(s, t);
+    const failed = ended(snap, own ? snap.pod : undefined);
+    const crash = restarts.length ? restarts : (failed ?? []);
+    // Without a crash the pods must have loaded to say so.
+    const none = first ?? (failed && t('findings.no'));
     const w = s.waiting;
     // A pod that waits to start has not crashed either, the wait tells it.
-    add(
-      'crash',
-      crash.length ? [...crash, ...all].join(', ') : found && !w ? (first ?? t('findings.no')) : undefined,
-    );
+    add('crash', crash.length ? [...crash, ...all].join(', ') : found && !w ? none : undefined);
     add(
       'waiting',
       w && [w.image ? t('findings.waiting', { reason: w.reason, image: w.image }) : w.reason, ...all].join(', '),
@@ -115,7 +127,8 @@ export function findings(a: Alert, ctx: Context | undefined, t: TFunction, snap:
       'deploy',
       d
         ? t(d.before ? 'findings.before' : 'findings.after', { min: d.min }) + (d.change ? ` (${d.change})` : '')
-        : found
+        : // A job rolls nothing out, and the rollouts of a workload may be unread.
+          h.rollout_at
           ? t('findings.noDeploy')
           : undefined,
     );

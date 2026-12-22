@@ -23,7 +23,7 @@ const alert = (p: Partial<Alert> = {}) =>
     starts_at: '2026-12-18T14:48:00Z',
     labels: { alertname: 'KubePodCrashLooping', namespace: 'shop', pod: 'checkout-1', team: 'team-checkout' },
     annotations: { summary: 'Pod is crash looping' },
-    hint: { pods: 2, restarts: 4, reasons: { OOMKilled: 4 } },
+    hint: { pods: 2, restarts: 4, reasons: { OOMKilled: 4 }, rollout_at: '2026-12-11T10:00:00Z' },
     ...p,
   });
 

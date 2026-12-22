@@ -36,6 +36,9 @@ function rows(a: Alert, ctx?: Context, pods?: PodsView): [string, string][] {
 // The rows that do not depend on the snapshot summary.
 const resolved = { status: 'resolved' as const, ends_at: '2026-12-18T14:58:00Z' };
 
+// The last rollout was long before the alert.
+const rollout_at = '2026-12-11T10:00:00Z';
+
 beforeEach(async () => {
   await initI18n('ru');
 });
@@ -93,14 +96,42 @@ test('findings keeps the order of the rows', () => {
 });
 
 test('findings says no restarts and no deploy for pods that did not restart', () => {
-  expect(rows(alert({ ...resolved, hint: { pods: 2 } }))).toEqual([
+  const pods: PodsView = {
+    total: 2,
+    pods: [pod('checkout-1', 0, { state: 'running' }), pod('checkout-2', 0, { state: 'terminated', state_reason: 'Completed' })],
+  };
+  expect(rows(alert({ ...resolved, hint: { pods: 2, rollout_at } }), undefined, pods)).toEqual([
     ['crash', 'нет'],
     ['deploy', 'не было за 1\u00a0ч'],
   ]);
 });
 
+// A Job has no rollouts, and those of a workload may be unread: no claim.
+test('findings says nothing of a deploy when no rollout is known', () => {
+  const keys = (hint: Alert['hint']) => rows(alert({ ...resolved, hint })).map(([key]) => key);
+  expect(keys({ pods: 2, restarts: 1 })).toEqual(['crash']);
+  expect(keys({ pods: 2, restarts: 1, rollout_at })).toEqual(['crash', 'deploy']);
+});
+
+// The container of a failed Job ended and is not restarted: the summary
+// counts no restart, but it did crash.
+test('findings tells the end of a container that no restart counts', () => {
+  const failed = { state: 'terminated', state_reason: 'Error' };
+  const pods: PodsView = {
+    total: 3,
+    pods: [pod('backup-1', 0, failed), pod('backup-2', 0, failed), pod('backup-3', 0, { state: 'running' })],
+  };
+  const of = (name: string, hint: Alert['hint'], p?: PodsView) =>
+    rows(alert({ ...resolved, labels: { pod: name }, hint }), undefined, p);
+  expect(of('', { pods: 3 }, pods)).toEqual([['crash', 'Error, по всем подам']]);
+  expect(of('backup-1', { pods: 3 }, pods)).toEqual([['crash', 'Error']]);
+  expect(of('backup-3', { pods: 3 }, pods)).toEqual([['crash', 'нет']]);
+  // Until the pods load it is not known that nothing crashed.
+  expect(of('', { pods: 3 })).toEqual([]);
+});
+
 test('findings claims nothing about all pods past a cut list', () => {
-  expect(rows(alert({ ...resolved, hint: { pods: 500, more_pods: true } }))).toEqual([
+  expect(rows(alert({ ...resolved, hint: { pods: 500, more_pods: true, rollout_at } }))).toEqual([
     ['crash', 'проверены первые 500 подов'],
     ['deploy', 'не было за 1\u00a0ч'],
   ]);
@@ -110,7 +141,7 @@ test('findings claims nothing about all pods past a cut list', () => {
 
 test('findings tells the wait of a pod instead of no crashes', () => {
   const got = findings(
-    alert({ ...resolved, hint: { pods: 1, waiting: { reason: 'ImagePullBackOff', image: 'r/x:0' } } }),
+    alert({ ...resolved, hint: { pods: 1, waiting: { reason: 'ImagePullBackOff', image: 'r/x:0' }, rollout_at } }),
     undefined,
     i18n.getFixedT('ru'),
   );
@@ -142,7 +173,7 @@ const checkout: PodsView = {
 };
 
 test("findings counts the crashes of the alert's own pod", () => {
-  const a = alert({ ...resolved, labels: { pod: 'checkout-1' }, hint: { pods: 2, restarts: 24 } });
+  const a = alert({ ...resolved, labels: { pod: 'checkout-1' }, hint: { pods: 2, restarts: 24, rollout_at } });
   expect(rows(a, undefined, checkout)).toEqual([
     ['crash', 'OOMKilled x12, код выхода 137'],
     ['limit', '32Mi'],
@@ -245,7 +276,7 @@ test('fromSnapshot tells the findings of the snapshot from those of now', () => 
   const of = (a: Alert) => fromSnapshot(findings(a, context(6, 60), i18n.getFixedT('ru')));
   expect(of(alert())).toBe(false);
   expect(of(alert({ hint: { no_target: 'not found' } }))).toBe(false);
-  expect(of(alert({ hint: { pods: 1 } }))).toBe(true);
+  expect(of(alert({ hint: { pods: 1, restarts: 1 } }))).toBe(true);
   expect(of(alert({ hint: { node_conditions: ['DiskPressure'] } }))).toBe(true);
 });
 
