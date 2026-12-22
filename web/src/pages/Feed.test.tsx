@@ -678,6 +678,13 @@ test('Feed names the alert and its pod, else node, else app in the Silence of a 
   ]);
 });
 
+test('Feed offers no Silence on a resolved row', async () => {
+  const items = [makeAlert({ id: 1 }), makeAlert({ id: 2, status: 'resolved', ends_at: '2026-12-18T14:20:00Z' })];
+  await load('/alerts?group=none', () => json(200, page(items)));
+  expect(within(row(1) as HTMLElement).queryByRole('button', { name: /^Silence/ })).toBeTruthy();
+  expect(within(row(2) as HTMLElement).queryByRole('button', { name: /^Silence/ })).toBe(null);
+});
+
 // The pods' alerts do not name the deployment: the snapshot does.
 test('Feed silences an app group of one deployment whole, of two by its rows', async () => {
   const of = (id: number, app: string, deployment: string, alertname: string) =>

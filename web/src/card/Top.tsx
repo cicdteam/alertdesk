@@ -102,7 +102,12 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
       </p>
       <div className="line">
         {can_silence && (
-          <button type="button" className="primary" onClick={() => setDialog({ kind: 'new' })}>
+          // A resolved alert may come back, but its silence is not the thing to do.
+          <button
+            type="button"
+            className={a.status === 'firing' ? 'primary' : undefined}
+            onClick={() => setDialog({ kind: 'new' })}
+          >
             {t('feed.silence')}
           </button>
         )}
