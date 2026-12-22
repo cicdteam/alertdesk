@@ -63,7 +63,6 @@
     "waiting": "ожидание {{reason}}",
     "deployBefore": "деплой за {{min}}\u00a0мин до начала",
     "deployAfter": "деплой через {{min}}\u00a0мин после начала",
-    "noDeploy": "деплоя за 1\u00a0ч не было",
     "endpoints": "эндпоинты: готово {{ready}}/{{total}}",
     "node": "нода: {{conditions}}"
   },
@@ -108,6 +107,10 @@
     "chronic": "Горят дольше суток",
     "resolved": "Закрылись за 12\u00a0ч:",
     "noisy": "Чаще всего начинались за 24\u00a0ч:",
+    "moreRows": "ещё {{count}}",
+    "unread": "правила не читаются",
+    "unreadSince": "правила не читаются с {{time}}",
+    "unreadFailed": "правила не читаются, ошибка в {{time}}",
     "brokenRules_one": "{{count}} правило с ошибкой",
     "brokenRules_few": "{{count}} правила с ошибками",
     "brokenRules_many": "{{count}} правил с ошибками",

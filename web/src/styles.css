@@ -662,6 +662,18 @@ button.more {
   margin: 0.75rem 0 0.25rem;
 }
 
+.dashboard summary h3 {
+  display: inline;
+}
+
+.dashboard details {
+  margin-top: 0.75rem;
+}
+
+.dashboard .more {
+  margin-top: 0.5rem;
+}
+
 .firing {
   width: 100%;
 }

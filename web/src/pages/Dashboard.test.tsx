@@ -346,12 +346,14 @@ test('Dashboard reports the broken rules on top and each unreadable rule source 
   expect(rules.closest('.banner')).toBeTruthy();
 
   const dev = clusterRow('dev');
-  const since = screen.getByRole('link', { name: 'Правила кластера dev (http://vmalert:8880) не читаются с 14:10' });
+  // The tile names the cluster already; the address is a hover away.
+  const since = screen.getByRole('link', { name: 'правила не читаются с 14:10' });
+  expect(since.title).toBe('http://vmalert:8880');
   expect(href(since)).toBe('/rules?cluster=dev');
   expect(since.closest('li')).toBe(dev);
   // Not a count of alerts or rules.
   expect(since.dataset.count).toBe(undefined);
-  const never = screen.getByRole('link', { name: 'Правила кластера dev не читаются, ошибка в 14:59' });
+  const never = screen.getByRole('link', { name: 'правила не читаются, ошибка в 14:59' });
   expect(href(never)).toBe('/rules?cluster=dev');
   expect(never.closest('li')).toBe(dev);
   const gone = screen.getByRole('link', { name: 'Правила кластера gone не читаются' });
@@ -459,6 +461,39 @@ test('Dashboard shows the firing rows in three tables of one panel', async () =>
   expect(container.querySelector('details')).toBe(null);
 });
 
+// many is n rows of apps of their own, the first one critical.
+const many = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    ...(fixture.chronic[0] as (typeof fixture.chronic)[0]),
+    app: `app-${i}`,
+    alert_id: 100 + i,
+    severity: i === 0 ? 'critical' : 'warning',
+  }));
+
+test('Dashboard shows the first 15 rows of a table and the rest on demand', async () => {
+  await load(() => json(200, { ...fixture, apps: many(47), infra: [], chronic: [] }));
+  const rows = () => screen.getAllByRole('rowheader').length;
+  expect(rows()).toBe(15);
+  fireEvent.click(screen.getByRole('button', { name: '32 more' }));
+  expect(rows()).toBe(47);
+  fireEvent.click(screen.getByRole('button', { name: 'less' }));
+  expect(rows()).toBe(15);
+});
+
+test('Dashboard asks for no more when the rows fit', async () => {
+  await load(() => json(200, { ...fixture, apps: many(15), infra: [], chronic: [] }));
+  expect(screen.getAllByRole('rowheader').length).toBe(15);
+  expect(screen.queryByRole('button', { name: /more$/ })).toBe(null);
+});
+
+test('Dashboard folds a long list of what fires over a day, telling its severities', async () => {
+  const { container } = await load(() => json(200, { ...fixture, chronic: many(6) }));
+  const details = container.querySelector('details');
+  expect(details?.open).toBe(false);
+  expect(details?.querySelector('summary')?.textContent?.trim()).toBe('Firing over a day critical 1 warning 5');
+  expect(details?.querySelectorAll('tbody tr').length).toBe(6);
+});
+
 // Phones lay the rows out as cards; the roles keep them a table to screen
 // readers, which WebKit would drop with the display change.
 test('Dashboard firing tables carry their roles', async () => {
@@ -538,7 +573,7 @@ test('Dashboard names a row on several nodes or on none by text and links only i
 
 test('Dashboard shows since when and why a row fires', async () => {
   await load(() => json(200, fixture));
-  expect(cells('shop/checkout').slice(4, 6)).toEqual(['13:50 (1h 10m)', 'OOMKilled x4 | no deploy in 1\u00a0h']);
+  expect(cells('shop/checkout').slice(4, 6)).toEqual(['13:50 (1h 10m)', 'OOMKilled x4']);
   // Over a day: the date comes with the time.
   expect(cells('batch')[4]).toBe('Dec 16, 10:00 (2d 5h)');
   // Without a namespace label the app stands alone.

@@ -40,18 +40,17 @@ test('hintParts in Russian', () => {
 });
 
 test('hintParts says what did not happen when pods were found', () => {
-  expect(parts({ pods: 2 })).toEqual(['no restarts', 'no deploy in 1\u00a0h']);
+  expect(parts({ pods: 2 })).toEqual(['no restarts']);
 });
 
 test('hintParts claims nothing about the pods past a cut list', () => {
-  expect(parts({ pods: 500, more_pods: true })).toEqual(['checked the first 500 pods', 'no deploy in 1\u00a0h']);
+  expect(parts({ pods: 500, more_pods: true })).toEqual(['checked the first 500 pods']);
   expect(parts({ pods: 500, more_pods: true }, 'ru')[0]).toBe('проверены первые 500 подов');
 });
 
 test('hintParts tells a wait instead of no restarts', () => {
   expect(parts({ pods: 1, waiting: { reason: 'ImagePullBackOff', image: 'r/x:0' } }, 'ru')).toEqual([
     'ожидание ImagePullBackOff',
-    'деплоя за 1\u00a0ч не было',
   ]);
 });
 
@@ -64,12 +63,20 @@ test('hintParts lists several reasons by count, then name', () => {
   expect(parts({ restarts: 2 })).toEqual(['restarts 2']);
 });
 
+// The limit explains a container killed, not one that failed by itself.
+test('hintParts tells the memory limit only of a killed container', () => {
+  const h = { restarts: 4, limit: '2Gi' };
+  expect(parts({ ...h, reasons: { Error: 4 }, exit_code: 1 })).toEqual(['Error x4, exit 1']);
+  expect(parts({ ...h, reasons: { Error: 4 }, exit_code: 137 })).toEqual(['Error x4, exit 137, limit 2Gi']);
+  expect(parts({ ...h, reasons: { OOMKilled: 4 } })).toEqual(['OOMKilled x4, limit 2Gi']);
+});
+
 test('hintParts with no target says only that', () => {
   expect(parts({ no_target: 'no access', restarts: 2 })).toEqual(['no target: no access to the cluster']);
 });
 
 test('hintParts counts a deploy within 1 h before or any time after', () => {
-  expect(parts({ pods: 1, rollout_at: at(-120) })).toEqual(['no restarts', 'no deploy in 1\u00a0h']);
+  expect(parts({ pods: 1, rollout_at: at(-120) })).toEqual(['no restarts']);
   expect(parts({ pods: 1, rollout_at: at(-60) })).toEqual(['no restarts', 'deploy 60\u00a0min before']);
   expect(parts({ pods: 1, rollout_at: at(3) })).toEqual(['no restarts', 'deploy 3\u00a0min after']);
   expect(parts({ rollout_at: at(3), images: ['app', 'registry.example.com:5000/app:1.43'] })).toEqual([
