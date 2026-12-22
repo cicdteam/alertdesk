@@ -1889,7 +1889,7 @@ func TestEarlierStats(t *testing.T) {
 	}
 	add("2m", 3*time.Hour, 2*time.Minute, "web")
 	sqlExec(t, s, "UPDATE alerts SET resolved_by='poll' WHERE id=$1", add("6m", 2*time.Hour, 6*time.Minute, "web"))
-	add("10m", time.Hour, 10*time.Minute, "web")
+	sqlExec(t, s, "UPDATE alerts SET resolved_by='superseded' WHERE id=$1", add("10m", time.Hour, 10*time.Minute, "web"))
 	add("other-app", time.Hour, time.Minute, "db")
 	add("later", -time.Hour, time.Minute, "web")
 	if diff := cmp.Diff(store.EarlierStats{Count: 3, MedianSeconds: 360, SelfResolved: 2}, stats()); diff != "" {

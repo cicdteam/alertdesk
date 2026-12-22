@@ -101,6 +101,7 @@ function CardBody({ id }: { id: string }) {
         valueLine={valueLine}
         logs={snapshot?.logs}
         pods={snapshot?.pods}
+        takenAt={snapshot?.takenAt}
         kibana={kibana}
       />
       {!ctx.data && ctx.error && <LoadFailed onRetry={ctx.reload} />}

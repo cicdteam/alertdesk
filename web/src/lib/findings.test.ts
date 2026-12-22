@@ -253,7 +253,7 @@ test('logTail keeps the last 10 lines of the first log', () => {
     {},
     i18n.getFixedT('ru'),
   );
-  expect(got).toEqual({ title: 'последние 10 строк лога payments-1/app, прошлый запуск', lines: lines.slice(20) });
+  expect(got).toEqual({ title: 'последние 10 строк лога payments-1/app, прошлый запуск', lines: lines.slice(20), own: false });
 });
 
 // The snapshot may hold the logs of other pods of the app, or of a sidecar.
@@ -276,6 +276,7 @@ test('logTail skips empty lines and counts the lines it keeps', () => {
   expect(logTail([log({ text: 'a\n\n  \nb\n' })], {}, i18n.getFixedT('ru'), 3)).toEqual({
     title: 'последние 2 строки лога payments-1/app',
     lines: ['a', 'b'],
+    own: false,
   });
 });
 
@@ -296,6 +297,12 @@ test.each([
     'the log of the pod of a reporter alert',
     log({ pod: 'checkout-1' }),
     { pod: 'ksm-1', exported_pod: 'checkout-1' },
+    'последние 2 строки лога checkout-1/app',
+  ],
+  [
+    'the log of an alert about a Deployment, with the pod of its reporter',
+    log({ pod: 'checkout-1' }),
+    { pod: 'ksm-1', deployment: 'checkout' },
     'последние 2 строки лога checkout-1/app',
   ],
 ])('logTail titles %s by its pod and container', (_, l, labels, want) => {

@@ -416,10 +416,18 @@ test("Card counts the crashes of the alert's pod from its snapshot", async () =>
   const container = await open('/a/7', {
     snapshot: snapshot('ok', { status: 'skipped' }, 'checkout-1', { status: 'ok', data: pods }),
   });
-  expect(facts(container).slice(0, 2)).toEqual([
-    ['Crashes', 'OOMKilled x3, exit 137'],
-    ['Limit', '32Mi'],
-  ]);
+  expect(facts(container)[0]).toEqual(['Crashes', expect.stringMatching(/^OOMKilled x3, exit 137 \(as of .*\d\d:\d\d\)$/)]);
+  expect(facts(container)[1]).toEqual(['Limit', '32Mi']);
+});
+
+// A pod that waits for its image has no log: a neighbor's tells nothing of it.
+test('Card leads with no log of a neighbor when the pod waits to start', async () => {
+  const container = await open('/a/7', {
+    alert: () => json(200, alert({ hint: { pods: 2, waiting: { reason: 'ImagePullBackOff' } } })),
+    snapshot: snapshot('ok', { status: 'ok', data: [{ pod: 'checkout-2', container: 'app', text: 'all is well' }] }),
+  });
+  expect(container.querySelector('#snapshot-logs')).toBeTruthy();
+  expect(container.querySelector('.findings figure')).toBe(null);
 });
 
 // Facts the card does not have leave no trace: no log box, no row without text.

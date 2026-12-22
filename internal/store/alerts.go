@@ -977,7 +977,7 @@ func (s *Store) Earlier(ctx context.Context, a Alert, limit int) ([]Alert, error
 type EarlierStats struct {
 	Count         int
 	MedianSeconds int64 // of the resolved ones, 0 when none
-	SelfResolved  int   // resolved_by = 'am'
+	SelfResolved  int   // by a webhook, a poll or the rules: not superseded, nor with their source removed
 }
 
 // EarlierStats sums up the alerts that started before a, matched as by Earlier.
@@ -985,7 +985,7 @@ func (s *Store) EarlierStats(ctx context.Context, a Alert) (EarlierStats, error)
 	where, args := earlierWhere(a)
 	var st EarlierStats
 	var median float64
-	err := s.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE a.resolved_by='am'),
+	err := s.pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE a.resolved_by IN ('am', 'poll', 'rules')),
 		COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM a.ends_at - a.starts_at)::float8)
 			FILTER (WHERE a.status='resolved'), 0)
 		FROM alerts a WHERE `+where, args...).Scan(&st.Count, &st.SelfResolved, &median)

@@ -17,11 +17,12 @@ export type Group = {
   resolved: number;
   worst: string; // bucket of the most severe row, of equal rank a known one
   latest: string; // newest starts_at of the rows
-  flap?: { count: number; usualMs: number }; // starts in 24 h, median duration
+  // of its alert that started most often in 24 h: the starts, their median duration
+  flap?: { count: number; usualMs: number };
 };
 
 const dayMs = 86_400_000;
-const flapStarts = 10;
+const flapStarts = 3;
 
 // appName is app in its namespace, "namespace/app": the same app name in
 // another namespace is another app. "" without app.
@@ -83,13 +84,20 @@ function group(key: string, rows: Alert[], mode: GroupMode, order: string[], now
     worst,
     latest: rows.map((a) => a.starts_at).reduce((l, s) => (Date.parse(s) > Date.parse(l) ? s : l)),
   };
-  const count = rows.filter((a) => now.getTime() - Date.parse(a.starts_at) <= dayMs).length;
-  if (count >= flapStarts) {
-    const lasted = rows
+  // Many alerts that started once each are no flapping: the same one must
+  // have started again.
+  const starts = new Map<string, Alert[]>();
+  for (const a of rows.filter((r) => now.getTime() - Date.parse(r.starts_at) <= dayMs)) {
+    const k = JSON.stringify([a.source, a.fingerprint]);
+    starts.set(k, [...(starts.get(k) ?? []), a]);
+  }
+  const most = [...starts.values()].reduce<Alert[]>((m, s) => (s.length > m.length ? s : m), []);
+  if (most.length >= flapStarts) {
+    const lasted = most
       .filter((a) => a.status === 'resolved' && a.ends_at)
       .map((a) => Date.parse(a.ends_at ?? '') - Date.parse(a.starts_at))
       .sort((x, y) => x - y);
-    g.flap = { count, usualMs: median(lasted) };
+    g.flap = { count: most.length, usualMs: median(lasted) };
   }
   return g;
 }
@@ -152,4 +160,11 @@ export function subject(a: Pick<Alert, 'labels' | 'node'>): [string, string] | u
     return ['pod', pod];
   }
   return a.node ? ['node', a.node] : undefined;
+}
+
+// ownPod is the pod the alert with labels is about, if it is about one: not
+// the reporter of its metric.
+export function ownPod(labels: Record<string, string>): string | undefined {
+  const [kind, name] = subject({ labels, node: '' }) ?? [];
+  return kind === 'pod' ? name : undefined;
 }

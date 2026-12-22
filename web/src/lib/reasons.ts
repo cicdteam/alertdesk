@@ -3,6 +3,7 @@
 
 import type { TFunction } from 'i18next';
 import type { OwnerView, TargetView } from '../api/types';
+import { ownPod } from './feed';
 
 // The reasons internal/snapshot gives for no target, a skipped or failed
 // snapshot and a part it could not read, and the statuses of such a part,
@@ -83,8 +84,7 @@ export function targetLine(
   }
   const name = [tg.namespace, tg.name].filter(Boolean).join('/');
   const pod = tg.focus || (tg.kind === 'pod' ? tg.name : undefined);
-  // The planner reads exported_pod first: the pod a reporter tells about.
-  const own = labels.exported_pod || labels.pod;
+  const own = ownPod(labels);
   if (pod && own && pod !== own) {
     const w = owner?.workload;
     const by = [tg.namespace, pod].filter(Boolean).join('/');

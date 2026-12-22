@@ -134,28 +134,36 @@ test('groupAlerts takes a known severity for the worst of equal rank', () => {
   expect(groupAlerts(rows, 'app', order, now).map((g) => g.worst)).toEqual(['warning']);
 });
 
-test('groupAlerts marks a group flapping at 10 starts in 24 h', () => {
+test('groupAlerts marks a group flapping when one alert started 3 times in 24 h', () => {
   const rows = [
-    resolved(1, 60, 1),
-    resolved(2, 120, 2),
-    resolved(3, 180, 3),
-    ...Array.from({ length: 9 }, (_, i) => makeAlert({ id: 10 + i, starts_at: ago(200 + i) })),
+    resolved(1, 60, 1, { fingerprint: 'same' }),
+    resolved(2, 120, 2, { fingerprint: 'same' }),
+    resolved(3, 180, 3, { fingerprint: 'same' }),
+    makeAlert({ id: 10, fingerprint: 'other', starts_at: ago(200) }),
   ];
-  expect(groupAlerts(rows, 'app', order, now)[0]?.flap).toEqual({ count: 12, usualMs: 120_000 });
+  expect(groupAlerts(rows, 'app', order, now)[0]?.flap).toEqual({ count: 3, usualMs: 120_000 });
+});
+
+// 31 deployments that broke once each are no flapping.
+test('groupAlerts does not count different alerts as flapping', () => {
+  const rows = Array.from({ length: 31 }, (_, i) =>
+    makeAlert({ id: i, fingerprint: `f${i}`, starts_at: ago(i) }),
+  );
+  expect(groupAlerts(rows, 'alert', order, now)[0]?.flap).toBe(undefined);
 });
 
 test('groupAlerts does not count starts older than 24 h as flapping', () => {
   const rows = [
-    ...Array.from({ length: 9 }, (_, i) => makeAlert({ id: 10 + i, starts_at: ago(10 + i) })),
-    resolved(1, 25 * 60, 5),
+    ...Array.from({ length: 2 }, (_, i) => makeAlert({ id: 10 + i, fingerprint: 'same', starts_at: ago(10 + i) })),
+    resolved(1, 25 * 60, 5, { fingerprint: 'same' }),
   ];
   const [g] = groupAlerts(rows, 'app', order, now);
-  expect(g?.rows).toHaveLength(10);
+  expect(g?.rows).toHaveLength(3);
   expect(g?.flap).toBe(undefined);
 });
 
 test('groupAlerts says usually 0 for a flapping group without resolved rows', () => {
-  const rows = Array.from({ length: 10 }, (_, i) => makeAlert({ id: i, starts_at: ago(i) }));
+  const rows = Array.from({ length: 10 }, (_, i) => makeAlert({ id: i, fingerprint: 'same', starts_at: ago(i) }));
   expect(groupAlerts(rows, 'app', order, now)[0]?.flap).toEqual({ count: 10, usualMs: 0 });
 });
 

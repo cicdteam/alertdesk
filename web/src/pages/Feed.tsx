@@ -79,8 +79,8 @@ const AlertRow = memo(function AlertRow({
         <StatusBadge alert={a} clusterState={state} />
         {a.status === 'resolved' &&
           a.ends_at &&
-          (a.resolved_by && a.resolved_by !== 'am' ? (
-            <span>{t('feed.resolvedBetween', { from: formatTime(a.last_seen_at), to: formatTime(a.ends_at) })}</span>
+          (a.resolved_by === 'superseded' || a.resolved_by === 'source_removed' ? (
+            <span>{t('feed.lastSeen', { time: formatTime(a.last_seen_at) })}</span>
           ) : (
             <span>
               {t('feed.lasted', { duration: formatDuration(Date.parse(a.ends_at) - Date.parse(a.starts_at)) })}

@@ -189,7 +189,7 @@
     "silenceRow": "Заглушить {{alertname}} {{where}}",
     "silenceGroup": "Заглушить {{title}}",
     "lasted": "длился {{duration}}",
-    "resolvedBetween": "закрыт между {{from}} (последнее подтверждение) и {{to}}",
+    "lastSeen": "последний раз виден в {{time}}",
     "loadMore": "Загрузить ещё закрытые",
     "more": "ещё {{n}}",
     "new_one": "{{count}} новый",
@@ -230,7 +230,7 @@
     "retry": "Повторить снимок",
     "retryFailed": "Не удалось поставить снимок в очередь",
     "taken": "Снят в {{time}}",
-    "takenBefore": "снят до начала алерта (при прошлом срабатывании)",
+    "takenBefore": "снят до начала этого алерта, по более раннему",
     "notTakenWhy": "Не снят: {{reason}}.",
     "target": "Цель: {{target}}",
     "byLabel": "по лейблу {{name}}",
@@ -450,10 +450,11 @@
     "tail_many": "последние {{count}} строк лога {{log}}",
     "tail_other": "последние {{count}} строки лога {{log}}",
     "previous": "прошлый запуск",
-    "otherPod": "соседний под"
+    "otherPod": "соседний под",
+    "asOf": "на {{time}}"
   },
   "resolve": {
-    "notYet": "Ещё не получен: alertdesk опрашивает Alertmanager раз в минуту",
+    "notYet": "Ещё не получен: появится после следующего опроса Alertmanager",
     "expired": "Удалён по сроку хранения",
     "bad": "Неверная ссылка"
   },

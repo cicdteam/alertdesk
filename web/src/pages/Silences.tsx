@@ -85,7 +85,7 @@ export function Silences() {
       <Freshness updatedAt={updatedAt} offline={offline} failed={!!error} onRetry={reload} />
       {errors.map((e) => (
         <p key={e.source} role="alert" className="notice banner text">
-          {`${e.source}: ${e.error === 'alertmanager_unavailable' ? t('silence.unavailable') : e.detail || e.error}`}
+          {`${e.source}: ${e.detail || t('silence.unavailable')}`}
         </p>
       ))}
       <p className="line">

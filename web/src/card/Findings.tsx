@@ -8,6 +8,8 @@ import type { Alert, Context, LogView, PodsView, SnapshotStatus } from '../api/t
 import { Clamp, ExtLink, Linkified } from '../components/Text';
 import { findings, logTail } from '../lib/findings';
 import { formatDuration, formatTime } from '../lib/format';
+import { crashParts } from '../lib/hint';
+import { LogText } from './LogText';
 
 // The snapshot statuses of an alert that has none.
 const notTaken: SnapshotStatus[] = ['received_resolved', 'suppressed', 'skipped'];
@@ -22,6 +24,7 @@ export function Findings({
   valueLine,
   logs,
   pods,
+  takenAt,
   kibana,
 }: {
   alert: Alert;
@@ -29,12 +32,13 @@ export function Findings({
   valueLine?: string; // the last value against the threshold, from the graph
   logs?: LogView[]; // of the snapshot
   pods?: PodsView; // of the snapshot
+  takenAt?: string; // when the snapshot was taken
   kibana?: string; // the logs link
 }) {
   const { t } = useTranslation();
   const rows = [
     ...(valueLine ? [{ key: 'value', label: t('findings.label.value'), text: valueLine }] : []),
-    ...findings(a, c, t, pods),
+    ...findings(a, c, t, pods, takenAt),
     // The top says how long it lasted; the times are here, so a resolved
     // alert without a snapshot still has facts.
     ...(a.ends_at
@@ -57,7 +61,9 @@ export function Findings({
   const summary = a.annotations.summary;
   // The summary is the title already.
   const text = a.annotations.description !== summary && a.annotations.description;
-  const tail = logTail(logs, a.labels, t);
+  // What waits to start has no log: one of a healthy neighbor would mislead.
+  const found = logTail(logs, a.labels, t);
+  const tail = found && !found.own && a.hint?.waiting && !crashParts(a.hint, t).length ? undefined : found;
   return (
     <section className="panel findings">
       <h2>{t('findings.title')}</h2>
@@ -83,7 +89,7 @@ export function Findings({
             {/* The logs block of the snapshot below. */}
             <a href="#snapshot-logs">{t('findings.wholeLog')}</a>
           </figcaption>
-          <pre className="log">{tail.lines.join('\n')}</pre>
+          <LogText text={tail.lines.join('\n')} />
         </figure>
       )}
       <p className="line">

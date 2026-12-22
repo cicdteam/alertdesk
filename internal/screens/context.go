@@ -85,7 +85,7 @@ type Brief struct {
 type Earlier struct {
 	Count         int     `json:"count"`          // over the retention
 	MedianSeconds int64   `json:"median_seconds"` // over resolved ones, 0 when none
-	SelfResolved  int     `json:"self_resolved"`  // resolved_by = 'am'
+	SelfResolved  int     `json:"self_resolved"`  // see store.EarlierStats
 	Last          []Brief `json:"last"`           // at most 5, newest first
 	// StartedTo is the alert's start less a microsecond, the precision of
 	// Postgres: as started_to of the feed it means "before the alert".

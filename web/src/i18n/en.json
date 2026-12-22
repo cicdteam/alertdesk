@@ -175,7 +175,7 @@
     "silenceRow": "Silence {{alertname}} {{where}}",
     "silenceGroup": "Silence {{title}}",
     "lasted": "lasted {{duration}}",
-    "resolvedBetween": "resolved between {{from}} (last confirmation) and {{to}}",
+    "lastSeen": "last seen at {{time}}",
     "loadMore": "Load more resolved",
     "more": "{{n}} more",
     "new_one": "{{count}} new",
@@ -214,7 +214,7 @@
     "retry": "Retry snapshot",
     "retryFailed": "Could not queue the snapshot",
     "taken": "Taken at {{time}}",
-    "takenBefore": "taken before the alert started (at an earlier firing)",
+    "takenBefore": "taken before this alert started, for an earlier one",
     "notTakenWhy": "Not taken: {{reason}}.",
     "target": "Target: {{target}}",
     "byLabel": "by label {{name}}",
@@ -412,10 +412,11 @@
     "tail_one": "last {{count}} log line of {{log}}",
     "tail_other": "last {{count}} log lines of {{log}}",
     "previous": "previous run",
-    "otherPod": "another pod"
+    "otherPod": "another pod",
+    "asOf": "as of {{time}}"
   },
   "resolve": {
-    "notYet": "Not received yet: alertdesk polls Alertmanager every minute",
+    "notYet": "Not received yet: it will appear after the next poll of Alertmanager",
     "expired": "Deleted by the retention period",
     "bad": "Bad link"
   },

@@ -202,7 +202,11 @@ test('SnapshotSection waits in the queue, then shows the document', async () => 
   expect(reported.at(-1)).toBe(undefined);
 
   await tick(5000);
-  expect(reported.at(-1)).toEqual({ logs: doc().logs.data, pods: doc().pods.data });
+  expect(reported.at(-1)).toEqual({
+    logs: doc().logs.data,
+    pods: doc().pods.data,
+    takenAt: '2026-12-18T14:49:00Z',
+  });
   expect(screen.getByText('Taken at 14:49:00')).toBeTruthy();
   expect(
     screen.getByText(
@@ -337,6 +341,13 @@ test('SnapshotSection names the workload target of an alert without a pod', asyn
   expect(screen.getByText(/^Target: Deployment shop\/checkout/)).toBeTruthy();
 });
 
+// The pod label of such an alert is the reporter of the metric.
+test('SnapshotSection names the workload target of an alert with the pod of its reporter', async () => {
+  answers(withDoc('ok', doc({ target: { ...doc().target, focus: 'checkout-7d9f-x2' } })));
+  await show({ namespace: 'shop', deployment: 'checkout', pod: 'ksm-1' });
+  expect(screen.queryByText(/Snapshot shared/)).toBe(null);
+});
+
 test('SnapshotSection tells a workload snapshot shared with another pod of it', async () => {
   answers(withDoc('ok', doc({ target: { ...doc().target, focus: 'checkout-7d9f-x2' } })));
   await show({ namespace: 'shop', pod: 'checkout-7d9f-q1' });
@@ -431,6 +442,13 @@ test('SnapshotSection tells the owner in one line with its current revision', as
   expect(screen.queryByText(/#13/)).toBe(null);
 });
 
+test('SnapshotSection says of no Job that its rollout is not finished', async () => {
+  const job = { ...(doc().owner.data as OwnerView).workload, kind: 'Job', generation: 1, observed_generation: 0 };
+  await target(podTarget('p1'), ownLabels, { status: 'ok', data: { workload: job } });
+  expect(screen.getByText((_, el) => el?.tagName === 'P' && !!el.textContent?.startsWith('Job checkout: '))).toBeTruthy();
+  expect(screen.queryByText(/раскатка/)).toBe(null);
+});
+
 test('SnapshotSection says which parts it could not get, in words', async () => {
   answers(
     withDoc(
@@ -464,7 +482,7 @@ test('SnapshotSection says a snapshot was taken before the alert started', async
   answers({ status: 'ok', queue_position: 0, snapshot: { id: 3, status: 'ok', taken_at: '2026-12-18T14:22:32Z', data: doc() } });
   await show(ownLabels, '2026-12-18T14:30:00Z');
   expect(
-    screen.getByText('Taken at 14:22:32, taken before the alert started (at an earlier firing)'),
+    screen.getByText('Taken at 14:22:32, taken before this alert started, for an earlier one'),
   ).toBeTruthy();
 });
 
@@ -497,14 +515,18 @@ test('SnapshotSection reports the logs and the pods of the snapshot it shows', a
   // Taken again: the old snapshot shows while the new one is queued.
   answers({ ...withDoc('partial'), status: 'pending' });
   const { reported } = await show();
-  expect(reported.at(-1)).toEqual({ logs: doc().logs.data, pods: doc().pods.data });
+  expect(reported.at(-1)).toEqual({
+    logs: doc().logs.data,
+    pods: doc().pods.data,
+    takenAt: '2026-12-18T14:49:00Z',
+  });
 });
 
 // A part that failed may still carry data; the findings trust only one read whole.
 test('SnapshotSection reports no pods of a pods part that is not ok', async () => {
   answers(withDoc('partial', doc({ pods: { status: 'error', error: 'timeout', data: doc().pods.data } })));
   const { reported } = await show();
-  expect(reported.at(-1)).toEqual({ logs: doc().logs.data });
+  expect(reported.at(-1)).toEqual({ logs: doc().logs.data, takenAt: '2026-12-18T14:49:00Z' });
 });
 
 test('SnapshotSection says why a skipped snapshot is empty', async () => {

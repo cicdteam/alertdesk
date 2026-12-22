@@ -3,11 +3,11 @@
 
 // The parts of a snapshot document, each shown when it was read.
 
-import { useLayoutEffect, useRef } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { Condition, Container, EventGroup, LogView, NodeView, OwnerView, PodsView, ServiceView } from '../../api/types';
 import { formatTime } from '../../lib/format';
 import { reasonText } from '../../lib/reasons';
+import { LogText } from '../LogText';
 
 // podCols are the columns of the pods table.
 const podCols = ['pod', 'phase', 'node', 'container', 'state', 'restarts', 'lastRun', 'limits'];
@@ -208,6 +208,8 @@ export function Events({ v }: { v: EventGroup[] }) {
   );
 }
 
+const rollsOut = ['Deployment', 'StatefulSet', 'DaemonSet'];
+
 // Owner shows in one line the workload, whether its rollout is done, and its
 // current revision, the newest: when it rolled out and with which images.
 export function Owner({ v }: { v: OwnerView }) {
@@ -223,7 +225,8 @@ export function Owner({ v }: { v: OwnerView }) {
         values={{ kind: w.kind, name: w.name, ready: w.ready_replicas, replicas: w.replicas }}
         components={val}
       />
-      {w.observed_generation < w.generation && `, ${t('snapshot.rollout')}`}
+      {/* A Job and the like roll nothing out and observe no generation. */}
+      {rollsOut.includes(w.kind) && w.observed_generation < w.generation && `, ${t('snapshot.rollout')}`}
       {r && (
         <>
           {' | '}
@@ -246,25 +249,15 @@ export function Owner({ v }: { v: OwnerView }) {
   );
 }
 
-// SnapshotLog is the log of one container run, scrolled to its end, where
-// the reason it stopped usually is.
+// SnapshotLog is the log of one container run.
 export function SnapshotLog({ l }: { l: LogView }) {
   const { t } = useTranslation();
-  const ref = useRef<HTMLPreElement>(null);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, []);
   // Its pod, container and run.
   const title = `${l.pod}/${l.container} ${t(l.previous ? 'snapshot.previous' : 'snapshot.current')}`;
   return (
     <figure>
       <figcaption>{[title, l.truncated && t('snapshot.cut')].filter(Boolean).join(' | ')}</figcaption>
-      <pre ref={ref} className="log">
-        {l.text}
-      </pre>
+      <LogText text={l.text} />
     </figure>
   );
 }

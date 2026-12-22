@@ -428,12 +428,13 @@ test('Feed loads more resolved rows with the cursor', async () => {
   expect(head('web')).toBeTruthy();
 });
 
-test('Feed says when a resolved row was closed by a poll', async () => {
+test('Feed tells how long a resolved row lasted, closed by a poll or a webhook, and when one that lost its source was last seen', async () => {
   await load('/alerts', () =>
     json(
       200,
       page([
-        resolved(1, '13:00', '14:05', { resolved_by: 'poll', last_seen_at: '2026-12-18T14:02:00Z' }),
+        resolved(1, '13:00', '14:05', { resolved_by: 'poll', last_seen_at: '2026-12-18T14:05:00Z' }),
+        resolved(3, '11:00', '11:30', { resolved_by: 'source_removed', last_seen_at: '2026-12-18T11:30:00Z' }),
         resolved(2, '12:00', '12:06', { app: 'shop' }),
       ]),
     ),
@@ -441,7 +442,8 @@ test('Feed says when a resolved row was closed by a poll', async () => {
   for (const toggle of screen.getAllByRole('button', { name: /^Alerts of the group/ })) {
     fireEvent.click(toggle);
   }
-  expect(row(1)?.textContent).toContain('resolved between 14:02 (last confirmation) and 14:05');
+  expect(row(1)?.textContent).toContain('lasted 1h 5m');
+  expect(row(3)?.textContent).toContain('last seen at 11:30');
   expect(row(2)?.textContent).toContain('lasted 6m');
 });
 
@@ -791,7 +793,7 @@ test('Feed heads a group with its worst severity, a link to it, its cluster, ale
         resolved(2, '13:00', '13:06', shop),
         resolved(3, '12:00', '12:10', { alertname: 'HighErrorRate', ...shop }),
         ...Array.from({ length: 10 }, (_, i) =>
-          resolved(10 + i, `0${i}:00`, `0${i}:05`, { app: 'web', alertname: 'TargetDown' }),
+          resolved(10 + i, `0${i}:00`, `0${i}:05`, { app: 'web', alertname: 'TargetDown', fingerprint: 'same' }),
         ),
         makeAlert({ id: 30, app: '', node: 'worker-1' }),
       ]),
