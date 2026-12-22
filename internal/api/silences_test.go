@@ -321,6 +321,7 @@ func TestPresetsEndpoint(t *testing.T) {
 	}
 	// The deployment comes from the snapshot's summary.
 	r.alert.Hint = json.RawMessage(`{"pods":1,"deployment":"web-42"}`)
+	r.alert.Labels["pod"] = "web-42-7b54ff8f8d-tjdmh"
 	w, _ = serveSilence(t, r, &silenceClientStub{}, "GET", "/api/v1/alerts/7/silence", "")
 	if got := w.Body.String(); w.Code != 200 || !strings.Contains(got, `"kind":"deployment"`) || !strings.Contains(got, `"value":"web-42"`) {
 		t.Errorf("with a deployment: status = %d body %s, want its preset", w.Code, got)

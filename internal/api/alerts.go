@@ -19,6 +19,7 @@ import (
 
 	"github.com/cicdteam/alertdesk/internal/config"
 	"github.com/cicdteam/alertdesk/internal/series"
+	"github.com/cicdteam/alertdesk/internal/silence"
 	"github.com/cicdteam/alertdesk/internal/store"
 )
 
@@ -148,6 +149,10 @@ func listAlerts(cfg *config.Config, rd Reader) http.HandlerFunc {
 		}
 		if page.Items == nil {
 			page.Items = []store.Alert{}
+		}
+		for i := range page.Items {
+			a := &page.Items[i]
+			a.Deployment = silence.Deployment(a.Labels, a.Hint)
 		}
 		writeJSON(w, http.StatusOK, page)
 	}

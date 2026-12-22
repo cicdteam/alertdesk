@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cicdteam/alertdesk/internal/config"
+	"github.com/cicdteam/alertdesk/internal/silence"
 	"github.com/cicdteam/alertdesk/internal/store"
 )
 
@@ -110,6 +111,7 @@ type Row struct {
 	Since      time.Time       `json:"since"`
 	AlertID    int64           `json:"alert_id"` // worst, then oldest alert of the row
 	Hint       json.RawMessage `json:"hint,omitempty"`
+	Deployment string          `json:"deployment,omitempty"` // whose silence mutes that alert
 	Count      int             `json:"count"`
 }
 
@@ -350,7 +352,7 @@ func row(cfg *config.Config, k rowKey, alerts []store.Alert) Row {
 	worst := alerts[0]
 	r := Row{
 		Cluster: k.cluster, Namespace: k.namespace, App: k.app, Severity: bucket(cfg, worst.Severity), Since: worst.StartsAt,
-		AlertID: worst.ID, Hint: worst.Hint, Count: len(alerts),
+		AlertID: worst.ID, Hint: worst.Hint, Deployment: silence.Deployment(worst.Labels, worst.Hint), Count: len(alerts),
 	}
 	names := map[string]int{}
 	nodes := map[string]bool{}

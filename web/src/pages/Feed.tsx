@@ -155,8 +155,8 @@ function GroupView({
   const link = groupLink(f, g, mode);
   // An app group whose firing rows are of one deployment, as their snapshots
   // found it, is silenced whole.
-  const ofDeployment = mode === 'app' ? g.rows.filter((a) => a.status === 'firing' && a.labels.namespace && a.hint?.deployment) : [];
-  const [whole] = new Set(ofDeployment.map((a) => a.hint?.deployment)).size === 1 ? ofDeployment : [];
+  const ofDeployment = mode === 'app' ? g.rows.filter((a) => a.status === 'firing' && a.deployment) : [];
+  const [whole] = new Set(ofDeployment.map((a) => a.deployment)).size === 1 ? ofDeployment : [];
   // Else the app or node preset of a row is the group key when the group holds
   // one alertname; with more it would silence only one of them. The app
   // preset matches the namespace too: an app without one has none. A group
@@ -201,7 +201,7 @@ function GroupView({
           {can_silence && whole && (
             <SilenceButton
               end
-              label={t('dashboard.silenceDeployment', { name: whole.hint?.deployment })}
+              label={t('dashboard.silenceDeployment', { name: whole.deployment })}
               onClick={() => onSilence({ alert: whole, preset: 'deployment' })}
             />
           )}
