@@ -178,6 +178,7 @@ function ClusterTile({
       {c.burst && (
         <div className="muted">
           {/* data-count is the number of alerts the link leads to, read by e2e/crawl.spec.ts. */}
+          {t('dashboard.burstLast')}{' '}
           <Link
             to={feedUrl({ cluster: c.name, status: 'firing', started_from: c.burst.since, started_to: c.burst.until })}
             data-count={c.burst.count}
