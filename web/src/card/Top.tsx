@@ -7,10 +7,11 @@ import { Link } from 'react-router';
 import type { Alert, ClusterRow, Silence } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { CopyLink, ShareButton } from '../components/ShareButton';
-import { LabelPair, Linkified, plain } from '../components/Text';
+import { LabelPair, Linkified } from '../components/Text';
 import { appName, flapping, subject, titled } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
+import { plain } from '../lib/marks';
 import { endText, shareAlertText } from '../lib/share';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
@@ -29,7 +30,8 @@ export type TopProps = {
 type Dialog = { kind: 'new' } | { kind: 'extend' | 'remove'; s: Silence };
 
 // Top is the head of the card: the path to it in the feed, its status, how
-// long it fires or fired and whether it flaps, its summary, where it fires with each part named, its
+// long it fires or fired and whether it flaps, what fires where as the title
+// (the browser tab takes a shorter one), its other parts each named, its
 // silences and what to do with it: silence actions only with the right.
 export function Top({ alert: a, now, clusterState, order, silences, onSilencesChanged }: TopProps) {
   const { t } = useTranslation();
@@ -42,14 +44,14 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
   const owner = a.labels.team || a.labels.owner;
   // What fires where, each part named: " | " between groups, " / " inside.
   const where: [string, string][] = [['cluster', a.cluster]];
-  // The title names the app.
+  // The title names the app, or the node of an alert without one.
   if (!app && ns) {
     where.push(['namespace', ns]);
   }
   // Without a summary the alertname is the title already.
   const meta = a.annotations.summary ? [[['alert', a.alertname]], where] : [where];
   const about = subject(a, settings.reporter_containers);
-  if (about) {
+  if (about && (app || about[0] !== 'node')) {
     meta.push([about]);
   }
   if (owner) {

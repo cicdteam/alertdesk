@@ -9,11 +9,11 @@ import type { ClusterRow, Dashboard as DashboardData, Row, RuleSource } from '..
 import { SeverityBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { SilenceButton } from '../components/SilenceButton';
-import { plain } from '../components/Text';
 import { appName, titled } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
+import { plain } from '../lib/marks';
 import { usePoll } from '../lib/usePoll';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
@@ -132,6 +132,15 @@ function ClusterTile({
   const firing = noData ? [] : nonZero(c.counts, order);
   const worst = firing[0];
   const total = firing.reduce((sum, b) => sum + (c.counts[b] ?? 0), 0);
+  const { burst } = c;
+  // What the first alert of the burst is about, then what it says.
+  const first =
+    burst &&
+    titled(
+      plain(burst.first_title),
+      appName(burst.first_app, burst.first_namespace) || burst.first_node,
+      burst.first_app || burst.first_node,
+    );
   const bar = unheard ? 'state-gray' : worst ? `sev-${worst === '?' ? 'unknown' : worst}` : 'state-ok';
   return (
     <li className="panel tile">
@@ -190,9 +199,7 @@ function ClusterTile({
             {t('dashboard.burst', { time: formatTime(c.burst.since, at), count: c.burst.count })}
           </Link>
           <br />
-          {t('dashboard.burstFirst')} <Link to={`/a/${c.burst.first_id}`}>
-            {titled(plain(c.burst.first_title), appName(c.burst.first_app, c.burst.first_namespace), c.burst.first_app)}
-          </Link>
+          {t('dashboard.burstFirst')} <Link to={`/a/${c.burst.first_id}`}>{first}</Link>
         </div>
       )}
       {sources.map((s) => (

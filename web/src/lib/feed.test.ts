@@ -259,6 +259,17 @@ test('own is the pod and the container of the alert, not of the reporter', () =>
 
 test('titled puts the app before a title that does not name it', () => {
   expect(titled('Pod is crash looping', 'shop/api', 'api')).toBe('shop/api: Pod is crash looping');
-  expect(titled('Pod shop/api-1 is crash looping', 'shop/api', 'api')).toBe('Pod shop/api-1 is crash looping');
   expect(titled('TargetDown', '')).toBe('TargetDown');
+});
+
+// "api" is in "rapid" and in the name of another app.
+test('titled looks for the app as a whole name', () => {
+  for (const title of ['Error rate rises rapidly at api2', 'api-gateway is slow', 'web-api is slow']) {
+    expect(titled(title, 'shop/api', 'api')).toBe(`shop/api: ${title}`);
+  }
+  for (const title of ['api is slow', 'Pod "shop/api" is slow', 'Too many errors of api.']) {
+    expect(titled(title, 'shop/api', 'api')).toBe(title);
+  }
+  // The dot of a name is a dot.
+  expect(titled('Node 10x0.0.1 is down', '10.0.0.1')).toBe('10.0.0.1: Node 10x0.0.1 is down');
 });

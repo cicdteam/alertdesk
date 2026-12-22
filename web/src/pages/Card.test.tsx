@@ -205,12 +205,34 @@ test('Card leads with the path, the summary and where the alert fires, each part
   );
 });
 
+// The title has the node: the line under it does not say it again.
 test('Card names the node of an alert without an app or a pod', async () => {
   const container = await open('/a/7', { alert: () => json(200, alert({ app: '', node: 'node-3', labels: {} })) });
   expect(href('node-3')).toBe('/alerts?cluster=prod-1&node=node-3');
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('node-3: Pod is crash looping');
+  expect(document.title).toBe('node-3: KubePodCrashLooping, prod-1');
+  expect(container.querySelector('.meta')?.textContent).toBe('alert KubePodCrashLooping | cluster prod-1');
+});
+
+// With an app the title has no room for the node.
+test('Card names the node of an alert of an app on a node', async () => {
+  const container = await open('/a/7', {
+    alert: () => json(200, alert({ node: 'node-3', labels: { namespace: 'shop' } })),
+  });
   expect(container.querySelector('.meta')?.textContent).toBe(
     'alert KubePodCrashLooping | cluster prod-1 | node node-3',
   );
+});
+
+test('Card shows the marks of a rule as bold and code, and none in a title', async () => {
+  const container = await open('/a/7', {
+    alert: () =>
+      json(200, alert({ annotations: { summary: 'Pod of **checkout** is down', description: 'See `kubectl get pods`' } })),
+    context: context({ nearby: [brief(3, '14:40', 'TargetDown', { title: '`api` is **down**' })] }),
+  });
+  expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Pod of checkout is down');
+  expect(container.querySelector('.findings code')?.textContent).toBe('kubectl get pods');
+  expect(container.querySelector('.nearby .row b')?.textContent).toBe('api is down');
 });
 
 // A reporter's alert names its target in exported_pod, as the snapshot does.

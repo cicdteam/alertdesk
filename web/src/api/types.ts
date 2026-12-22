@@ -176,6 +176,7 @@ export type Burst = {
   first_title: string;
   first_app?: string;
   first_namespace?: string; // of the app
+  first_node?: string;
 };
 
 export type Row = {

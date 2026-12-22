@@ -4,6 +4,8 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { safeHref } from '../lib/links';
+import { inner, marks, urls } from '../lib/marks';
+import { CopyButton } from './ShareButton';
 
 // ExtLink links to href in a new tab when safeHref accepts it, else shows
 // children as plain text.
@@ -19,38 +21,10 @@ export function ExtLink({ href, children }: { href?: string; children: ReactNode
   );
 }
 
-// marks finds **bold** and `code`, all the markup rule authors use that is
-// read here; the rest stays text.
-const marks = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/;
-
-// plain is text without its marks, for a title.
-export function plain(text: string): string {
-  return text.replace(/\*\*([^*\n]+)\*\*|`([^`\n]+)`/g, '$1$2');
-}
-
-// Linkified shows untrusted text as text, its marks as elements and its
-// http(s) URLs as links. A
-// URL ends at whitespace, without the punctuation it ends with: "(see
-// https://example.com/r)." links https://example.com/r.
-export function Linkified({ text }: { text: string }) {
-  // split with a group: odd items are the matches.
-  return (
-    <span className="text">
-      {text.split(marks).map((p, i) =>
-        i % 2 === 0 ? (
-          <Fragment key={i}>{links(p)}</Fragment>
-        ) : p.startsWith('`') ? (
-          <code key={i}>{p.slice(1, -1)}</code>
-        ) : (
-          <b key={i}>{links(p.slice(2, -2))}</b>
-        ),
-      )}
-    </span>
-  );
-}
-
-function links(text: string): ReactNode[] {
-  return text.split(/(https?:\/\/\S*[^\s.,;:!?)\]*`])/).map((p, i) =>
+// linked is text with its URLs as links.
+function linked(text: string): ReactNode[] {
+  // split with a group: odd items are the URLs.
+  return text.split(urls).map((p, i) =>
     i % 2 ? (
       <ExtLink key={i} href={p}>
         {p}
@@ -58,6 +32,40 @@ function links(text: string): ReactNode[] {
     ) : (
       p
     ),
+  );
+}
+
+// Linkified shows untrusted text as text, with its http(s) URLs as links.
+export function Linkified({ text }: { text: string }) {
+  return <span className="text">{linked(text)}</span>;
+}
+
+// RuleText is Linkified for the text of a rule, untrusted too: its marks show
+// as elements, a command among them (code of several words) with a button
+// that copies it.
+export function RuleText({ text }: { text: string }) {
+  return (
+    <span className="text">
+      {text.split(marks).map((p, i) => {
+        if (i % 2 === 0 || p.startsWith('http')) {
+          return <Fragment key={i}>{linked(p)}</Fragment>;
+        }
+        const shown = inner(p);
+        return p.startsWith('*') ? (
+          <b key={i}>{linked(shown)}</b>
+        ) : (
+          <Fragment key={i}>
+            <code>{shown}</code>
+            {/\s/.test(shown) && (
+              <>
+                {' '}
+                <CopyButton className="more" make={() => shown} label="text.copy" what="text.command" />
+              </>
+            )}
+          </Fragment>
+        );
+      })}
+    </span>
   );
 }
 

@@ -389,13 +389,17 @@ func TestDashboardRowsByNamespace(t *testing.T) {
 	}
 }
 
-func TestBurstNamesTheAppOfItsFirstAlert(t *testing.T) {
+func TestBurstNamesWhatItsFirstAlertIsAbout(t *testing.T) {
 	first := fire(1, "prod-1", "payments", "HighErrorRate", "critical", now.Add(-20*time.Minute))
 	first.Labels = map[string]string{"namespace": "shop"}
+	first.Node = "node-3"
 	d := build([]store.Alert{first, fire(2, "prod-1", "web", "TargetDown", "warning", now.Add(-10*time.Minute))}, healthy("prod-1"))
-	b := d.Clusters[0].Burst
-	if b == nil || b.FirstApp != "payments" || b.FirstNS != "shop" {
-		t.Errorf("Burst = %+v, want FirstApp payments of namespace shop", b)
+	want := &screens.Burst{
+		Since: now.Add(-20 * time.Minute), Until: now.Add(-10 * time.Minute), Count: 2,
+		FirstID: 1, FirstTitle: "HighErrorRate", FirstApp: "payments", FirstNamespace: "shop", FirstNode: "node-3",
+	}
+	if diff := cmp.Diff(want, d.Clusters[0].Burst); diff != "" {
+		t.Errorf("Burst mismatch (-want +got):\n%s", diff)
 	}
 }
 

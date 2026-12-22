@@ -72,7 +72,9 @@
   },
   "text": {
     "more": "more",
-    "less": "less"
+    "less": "less",
+    "copy": "copy",
+    "command": "Command to copy"
   },
   "poll": {
     "failed": "Could not load the data.",
@@ -372,7 +374,6 @@
       "alert": "alert",
       "cluster": "cluster",
       "namespace": "namespace",
-      "app": "app",
       "pod": "pod",
       "node": "node",
       "owner": "owner",

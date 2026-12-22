@@ -23,9 +23,10 @@ const fixture: Dashboard = {
         until: '2026-12-18T01:40:00Z',
         count: 4,
         first_id: 42,
-        first_title: 'etcd commit p99',
-        first_app: 'etcd',
-        first_namespace: 'kube-system',
+        first_title: 'Pod is **crash looping**',
+        first_app: 'checkout',
+        first_namespace: 'shop',
+        first_node: 'node-3',
       },
     },
     {
@@ -266,8 +267,10 @@ test('Dashboard links the tiles, the burst and the noisy rows to the feed', asyn
 
   expect(href(screen.getByRole('link', { name: 'prod-1' }))).toBe('/alerts?cluster=prod-1&status=firing');
 
-  expect(clusterRow('prod-1')?.textContent).toContain('Latest wave: 4 alerts since 01:05First: etcd commit p99');
-  expect(href(screen.getByRole('link', { name: 'etcd commit p99' }))).toBe('/a/42');
+  expect(clusterRow('prod-1')?.textContent).toContain(
+    'Latest wave: 4 alerts since 01:05First: shop/checkout: Pod is crash looping',
+  );
+  expect(href(screen.getByRole('link', { name: 'shop/checkout: Pod is crash looping' }))).toBe('/a/42');
   expect(href(screen.getByRole('link', { name: /^\d+ alerts since / }))).toBe(
     '/alerts?cluster=prod-1&status=firing&started_from=2026-12-18T01%3A05%3A00Z&started_to=2026-12-18T01%3A40%3A00Z',
   );
@@ -287,10 +290,12 @@ test('Dashboard links the burst to the firing alerts that started in it, with th
     until: '2026-12-18T14:20:00.5Z',
     count: 2,
     first_id: 42,
-    first_title: 'etcd commit p99',
+    first_title: 'Node is not ready',
+    first_node: 'node-3',
   };
   const clusters = fixture.clusters.map((c) => (c.name === 'prod-1' ? { ...c, burst } : c));
   await load(() => json(200, { ...fixture, clusters }));
+  expect(href(screen.getByRole('link', { name: 'node-3: Node is not ready' }))).toBe('/a/42');
   const link = screen.getByRole('link', { name: /^\d+ alerts since / });
   expect(link.dataset.count).toBe('2');
   expect(href(link)).toBe(
