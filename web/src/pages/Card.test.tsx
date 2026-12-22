@@ -882,7 +882,8 @@ test('Card shows the share text when the clipboard is missing', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Chat text' }));
   await tick(0);
   expect((screen.getByLabelText('Text to share') as HTMLInputElement).value).toBe(
-    `[critical] KubePodCrashLooping prod-1/shop/checkout, firing since 14:48, OOMKilled x4: ${window.location.origin}/a/7`,
+    '[critical] shop/checkout (prod-1): Pod is crash looping, firing since Dec 18, 14:48 UTC. ' +
+      `OOMKilled x4. ${window.location.origin}/a/7`,
   );
 });
 

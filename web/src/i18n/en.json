@@ -131,8 +131,8 @@
     "refresh": "Refresh {{cluster}}"
   },
   "share": {
-    "firing": "[{{severity}}] {{alertname}} {{where}}, firing since {{time}}{{why}}: {{url}}",
-    "resolved": "[{{severity}}] {{alertname}} {{where}}, resolved, lasted {{duration}}: {{url}}",
+    "firing": "firing since {{time}}",
+    "resolved": "resolved, {{end}}",
     "feed": "Alerts {{filters}} from {{from}} to {{to}}: {{url}}",
     "feedAll": "Alerts from {{from}} to {{to}}: {{url}}",
     "feedNoWindow": "Alerts {{filters}}: {{url}}",

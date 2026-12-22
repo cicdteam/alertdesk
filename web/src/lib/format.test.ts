@@ -5,7 +5,7 @@
 
 import { beforeEach, expect, test } from 'vitest';
 import { initI18n } from '../i18n';
-import { formatDuration, formatTime, goDuration, since } from './format';
+import { formatDuration, formatStamp, formatTime, goDuration, since } from './format';
 
 const now = new Date('2026-12-18T15:00:00Z');
 
@@ -27,6 +27,12 @@ test('formatTime adds the date before today', () => {
 test('formatTime adds the year of another year', () => {
   expect(formatTime('2049-01-10T09:00:00Z', now)).toContain('2049');
   expect(formatTime('2026-12-17T13:50:00Z', now)).not.toContain('2026');
+});
+
+// Read elsewhere and later "14:48" says neither which day nor whose clock.
+test('formatStamp has the date and the time zone, today too', () => {
+  expect(formatStamp(new Date().toISOString())).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d\d:\d\d UTC$/);
+  expect(formatStamp('2049-01-10T09:00:00Z')).toBe('Jan 10, 2049, 09:00 UTC');
 });
 
 test('goDuration reads the duration text of Go', () => {

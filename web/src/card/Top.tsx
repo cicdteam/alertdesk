@@ -83,7 +83,7 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
         <StatusBadge alert={a} clusterState={clusterState} />
         <SeverityBadge severity={a.severity} order={order} />
         <span className="mono">
-          {a.status === 'firing' ? since(a.starts_at, now) : endText(a, t, now)}
+          {a.status === 'firing' ? since(a.starts_at, now) : endText(a, t, (iso) => formatTime(iso, now))}
         </span>
         <span className="mono muted">{t('card.started', { time: formatTime(a.starts_at, now) })}</span>
         {flapping(a) > 0 && <span className="badge notice">{t('feed.flap', { n: flapping(a) })}</span>}
@@ -114,7 +114,7 @@ export function Top({ alert: a, now, clusterState, order, silences, onSilencesCh
           </button>
         )}
         <CopyLink make={() => url} />
-        <ShareButton make={() => shareAlertText(a, url, new Date(), t)} />
+        <ShareButton make={() => shareAlertText(a, url, t)} />
       </div>
       {silences.map((s) => (
         <div key={s.id} className="line">

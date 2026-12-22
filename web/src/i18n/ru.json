@@ -145,8 +145,8 @@
     "refresh": "Обновить {{cluster}}"
   },
   "share": {
-    "firing": "[{{severity}}] {{alertname}} {{where}}, firing с {{time}}{{why}}: {{url}}",
-    "resolved": "[{{severity}}] {{alertname}} {{where}}, закрыт, длился {{duration}}: {{url}}",
+    "firing": "firing с {{time}}",
+    "resolved": "resolved, {{end}}",
     "feed": "Алерты {{filters}} с {{from}} по {{to}}: {{url}}",
     "feedAll": "Алерты с {{from}} по {{to}}: {{url}}",
     "feedNoWindow": "Алерты {{filters}}: {{url}}",
