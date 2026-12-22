@@ -988,10 +988,7 @@ button[aria-pressed='true'] {
 /* Boxes of their own: the status wraps between them. */
 .groups .status > * {
   display: inline-block;
-}
-
-.groups .status > * + * {
-  margin-left: 0.375rem;
+  margin-right: 0.375rem;
 }
 
 /* Above 900 px each feed group and each firing list of the dashboard is a

@@ -174,8 +174,8 @@
     "silence": "Silence",
     "silenceRow": "Silence {{alertname}} {{where}}",
     "silenceGroup": "Silence {{title}}",
-    "lasted": "lasted {{duration}}",
-    "lastSeen": "last seen at {{time}}",
+    "lasted": "lasted {{duration}}, until {{time}}",
+    "lastSeen": "last seen {{time}}",
     "loadMore": "Load more resolved",
     "more": "{{n}} more",
     "new_one": "{{count}} new",
@@ -283,7 +283,8 @@
     "image": "image <v>{{images}}</v>",
     "previous": "(previous run)",
     "current": "(current)",
-    "cut": "older lines cut"
+    "cut": "older lines cut",
+    "emptyLog": "the log is empty"
   },
   "graph": {
     "title": "Graph",
@@ -357,8 +358,8 @@
     "earlierTitleNode": "History of this alert on node {{node}}",
     "times_one": "{{count}} time over the retention",
     "times_other": "{{count}} times over the retention",
-    "selfResolved_one": "{{count}} resolved by itself",
-    "selfResolved_other": "{{count}} resolved by themselves",
+    "resolved_one": "{{count}} resolved",
+    "resolved_other": "{{count}} resolved",
     "silencedBy": "silenced by {{who}} until {{time}}",
     "otherClusters": "in other clusters:",
     "started": "started {{time}}",
@@ -413,10 +414,11 @@
     "tail_other": "last {{count}} log lines of {{log}}",
     "previous": "previous run",
     "otherPod": "another pod",
-    "asOf": "as of {{time}}"
+    "asOf": "from the snapshot taken at {{time}}",
+    "asOfAgo": "from the snapshot taken at {{time}} ({{ago}} ago)"
   },
   "resolve": {
-    "notYet": "Not received yet: it will appear after the next poll of Alertmanager",
+    "notYet": "alertdesk has not received this alert yet. The page keeps checking and opens it once it arrives.",
     "expired": "Deleted by the retention period",
     "bad": "Bad link"
   },

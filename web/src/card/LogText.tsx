@@ -4,7 +4,7 @@
 import { useLayoutEffect, useRef } from 'react';
 
 // LogText is a log in its box, scrolled to its end, where the reason it
-// stopped usually is.
+// stopped usually is; a new text scrolls there again.
 export function LogText({ text }: { text: string }) {
   const ref = useRef<HTMLPreElement>(null);
   useLayoutEffect(() => {
@@ -12,7 +12,7 @@ export function LogText({ text }: { text: string }) {
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, []);
+  }, [text]);
   return (
     <pre ref={ref} className="log">
       {text}

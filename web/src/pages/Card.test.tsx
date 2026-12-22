@@ -52,8 +52,8 @@ const context = (p: Partial<Context> = {}): Context => ({
   other_clusters: [{ cluster: 'prod-2', count: 5 }],
   earlier: {
     count: 3,
+    resolved: 3,
     median_seconds: 360,
-    self_resolved: 2,
     started_to: '2026-12-18T14:47:59.999999Z',
     last: [brief(5, '09:00', 'KubePodCrashLooping', { status: 'resolved', ends_at: '2026-12-18T09:06:00Z' })],
   },
@@ -63,8 +63,8 @@ const context = (p: Partial<Context> = {}): Context => ({
 
 const noEarlier = {
   count: 0,
+  resolved: 0,
   median_seconds: 0,
-  self_resolved: 0,
   started_to: '2026-12-18T14:47:59.999999Z',
   last: [],
 };
@@ -312,7 +312,7 @@ test('Card tells the value of an alert without a target', async () => {
 // snapshot is a snapshot answer of status with logs and pods as its parts,
 // taken by pod.
 const snapshot =
-  (status: 'ok' | 'failed', logs: Part<LogView[]>, pod = 'checkout-1', pods: Part<PodsView> = { status: 'skipped' }) =>
+  (status: 'ok' | 'failed' | 'no_target', logs: Part<LogView[]>, pod = 'checkout-1', pods: Part<PodsView> = { status: 'skipped' }) =>
   () =>
     json(200, {
       status,
@@ -416,8 +416,78 @@ test("Card counts the crashes of the alert's pod from its snapshot", async () =>
   const container = await open('/a/7', {
     snapshot: snapshot('ok', { status: 'skipped' }, 'checkout-1', { status: 'ok', data: pods }),
   });
-  expect(facts(container)[0]).toEqual(['Crashes', expect.stringMatching(/^OOMKilled x3, exit 137 \(as of .*\d\d:\d\d\)$/)]);
-  expect(facts(container)[1]).toEqual(['Limit', '32Mi']);
+  expect(facts(container).slice(0, 2)).toEqual([
+    ['Crashes', 'OOMKilled x3, exit 137'],
+    ['Limit', '32Mi'],
+  ]);
+});
+
+// The restarts went on since the snapshot: its findings say of when they are.
+test('Card tells of when the findings of the snapshot are', async () => {
+  const container = await open('/a/7', { snapshot: snapshot('ok', { status: 'skipped' }) });
+  expect(container.querySelector('.findings h2 + p')?.textContent).toBe(
+    'from the snapshot taken at 14:49 (11m ago)',
+  );
+});
+
+// It is fetched once: how long ago would freeze on an open page.
+test('Card dates the findings of a resolved alert without how long ago', async () => {
+  const container = await open('/a/7', {
+    alert: () => json(200, alert({ status: 'resolved', ends_at: '2026-12-18T14:54:00Z', resolved_by: 'am' })),
+    snapshot: snapshot('ok', { status: 'skipped' }),
+  });
+  expect(container.querySelector('.findings h2 + p')?.textContent).toBe('from the snapshot taken at 14:49');
+});
+
+test('Card dates no findings that are not of the snapshot', async () => {
+  const container = await open('/a/7', {
+    alert: () => json(200, alert({ hint: { no_target: 'not found' } })),
+    snapshot: snapshot('no_target', { status: 'skipped' }),
+  });
+  expect(facts(container).map(([label]) => label)).toEqual(['Earlier', 'Silenced']);
+  expect(container.querySelector('.findings')?.textContent).not.toContain('snapshot');
+});
+
+// Its source left the config: ends_at is when it was last seen.
+test('Card does not say how long an alert lasted whose end is not known', async () => {
+  const container = await open('/a/7', {
+    alert: () =>
+      json(200, alert({ status: 'resolved', ends_at: '2026-12-18T14:54:00Z', resolved_by: 'source_removed' })),
+  });
+  expect(screen.getByText('last seen 14:54')).toBeTruthy();
+  expect(facts(container).map(([label]) => label)).not.toContain('Fired');
+  expect(container.textContent).not.toContain('lasted');
+});
+
+test('Card marks a flapping alert', async () => {
+  const container = await open('/a/7', { alert: () => json(200, alert({ starts_24h: 4 })) });
+  expect(container.querySelector('.top .badge.notice')?.textContent).toBe('flapping: 4 in 24\u00a0h');
+  cleanup();
+  await open('/a/7', { alert: () => json(200, alert({ starts_24h: 2 })) });
+  expect(document.querySelector('.top .badge.notice')).toBe(null);
+});
+
+// The container label of a reporter's alert is of the reporter (its settings
+// list it), and so is the pod.
+test('Card takes the exporter of a metric for no pod of the alert', async () => {
+  const labels = {
+    alertname: 'KubeDeploymentReplicasMismatch',
+    namespace: 'shop',
+    container: 'kube-state-metrics',
+    pod: 'kube-state-metrics-0',
+    deployment: 'checkout',
+  };
+  const container = await open('/a/7', {
+    alert: () => json(200, alert({ labels })),
+    snapshot: snapshot('ok', { status: 'ok', data: [{ pod: 'checkout-1', container: 'app', text: 'boot' }] }),
+    routes: {
+      'GET /api/v1/settings': () =>
+        json(200, { severity_order: ['critical', 'warning', 'info'], reporter_containers: ['kube-state-metrics'] }),
+    },
+  });
+  expect(container.querySelector('.meta')?.textContent).toContain('| Deployment checkout');
+  expect(container.querySelector('.findings figcaption span')?.textContent).toBe('last 1 log line of checkout-1/app');
+  expect(screen.queryByText(/^Shared snapshot|^Snapshot shared/)).toBe(null);
 });
 
 // A pod that waits for its image has no log: a neighbor's tells nothing of it.
@@ -656,7 +726,7 @@ test('Card says nothing else started nearby but links the other clusters that ha
 
 test('Card sums up the earlier firings', async () => {
   await open('/a/7');
-  expect(screen.getByText('3 times over the retention, usually 6m, 2 resolved by themselves', { exact: false })).toBeTruthy();
+  expect(screen.getByText('3 times over the retention, usually 6m, 3 resolved', { exact: false })).toBeTruthy();
   const earlier = screen.getByRole('heading', { name: 'History of this alert in app shop/checkout' }).parentElement;
   expect([...(earlier?.querySelectorAll('ul a') ?? [])].map((a) => a.getAttribute('href'))).toEqual(['/a/5']);
 });
@@ -724,7 +794,7 @@ test('Card fetches a resolved alert once', async () => {
   await open('/a/7', {
     alert: () => json(200, alert({ status: 'resolved', ends_at: '2026-12-18T14:54:00Z', resolved_by: 'am' })),
   });
-  expect(screen.getByText('lasted 6m')).toBeTruthy();
+  expect(screen.getByText('lasted 6m, until 14:54')).toBeTruthy();
   await tick(15_000);
   expect(calls).toEqual({ alert: 1, context: 1 });
 });

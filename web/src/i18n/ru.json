@@ -188,8 +188,8 @@
     "silence": "Заглушить",
     "silenceRow": "Заглушить {{alertname}} {{where}}",
     "silenceGroup": "Заглушить {{title}}",
-    "lasted": "длился {{duration}}",
-    "lastSeen": "последний раз виден в {{time}}",
+    "lasted": "длился {{duration}}, до {{time}}",
+    "lastSeen": "последний раз виден {{time}}",
     "loadMore": "Загрузить ещё закрытые",
     "more": "ещё {{n}}",
     "new_one": "{{count}} новый",
@@ -303,7 +303,8 @@
     "image": "образ <v>{{images}}</v>",
     "previous": "(прошлый запуск)",
     "current": "(текущий)",
-    "cut": "старые строки обрезаны"
+    "cut": "старые строки обрезаны",
+    "emptyLog": "лог пуст"
   },
   "graph": {
     "title": "График",
@@ -389,10 +390,10 @@
     "times_few": "{{count}} раза за срок хранения",
     "times_many": "{{count}} раз за срок хранения",
     "times_other": "{{count}} раза за срок хранения",
-    "selfResolved_one": "{{count}} закрылся сам",
-    "selfResolved_few": "{{count}} закрылись сами",
-    "selfResolved_many": "{{count}} закрылись сами",
-    "selfResolved_other": "{{count}} закрылись сами",
+    "resolved_one": "{{count}} закрылся",
+    "resolved_few": "{{count}} закрылись",
+    "resolved_many": "{{count}} закрылись",
+    "resolved_other": "{{count}} закрылись",
     "silencedBy": "заглушил {{who}} до {{time}}",
     "otherClusters": "в других кластерах:",
     "started": "начало {{time}}",
@@ -451,10 +452,11 @@
     "tail_other": "последние {{count}} строки лога {{log}}",
     "previous": "прошлый запуск",
     "otherPod": "соседний под",
-    "asOf": "на {{time}}"
+    "asOf": "по снимку от {{time}}",
+    "asOfAgo": "по снимку от {{time}} ({{ago}} назад)"
   },
   "resolve": {
-    "notYet": "Ещё не получен: появится после следующего опроса Alertmanager",
+    "notYet": "alertdesk ещё не получил этот алерт. Страница проверяет сама и откроет его, как только он придёт.",
     "expired": "Удалён по сроку хранения",
     "bad": "Неверная ссылка"
   },

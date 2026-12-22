@@ -6,8 +6,7 @@ import { Link } from 'react-router';
 import type { Alert, ClusterRow, Earlier as EarlierData } from '../api/types';
 import { allKey } from '../i18n';
 import { type FeedFilters, feedUrl } from '../lib/feedUrl';
-import { usualFrom } from '../lib/findings';
-import { formatDuration } from '../lib/format';
+import { usually } from '../lib/findings';
 import { BriefRow } from './Nearby';
 
 // Earlier is the history of alert a: its earlier firings summed up, linked
@@ -26,8 +25,9 @@ export function Earlier({
   const { t } = useTranslation();
   const sum = [
     t('card.times', { count: e.count }),
-    ...(e.median_seconds && e.count >= usualFrom ? [t('card.usually', { duration: formatDuration(e.median_seconds * 1000) })] : []),
-    t('card.selfResolved', { count: e.self_resolved }),
+    ...usually(e, t),
+    // Whether by themselves or by somebody's hand is not known.
+    t('card.resolved', { count: e.resolved }),
   ];
   // Matched as the store's earlierWhere: the app in its namespace, else the
   // node, else the alert itself; started before it, in any state.

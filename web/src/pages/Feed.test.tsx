@@ -436,15 +436,19 @@ test('Feed tells how long a resolved row lasted, closed by a poll or a webhook, 
         resolved(1, '13:00', '14:05', { resolved_by: 'poll', last_seen_at: '2026-12-18T14:05:00Z' }),
         resolved(3, '11:00', '11:30', { resolved_by: 'source_removed', last_seen_at: '2026-12-18T11:30:00Z' }),
         resolved(2, '12:00', '12:06', { app: 'shop' }),
+        resolved(4, '10:00', '10:20', { resolved_by: 'superseded', last_seen_at: '2026-12-18T10:20:00Z' }),
       ]),
     ),
   );
   for (const toggle of screen.getAllByRole('button', { name: /^Alerts of the group/ })) {
     fireEvent.click(toggle);
   }
-  expect(row(1)?.textContent).toContain('lasted 1h 5m');
-  expect(row(3)?.textContent).toContain('last seen at 11:30');
-  expect(row(2)?.textContent).toContain('lasted 6m');
+  expect(row(1)?.textContent).toContain('lasted 1h 5m, until 14:05');
+  expect(row(3)?.textContent).toContain('last seen 11:30');
+  expect(row(3)?.textContent).not.toContain('lasted');
+  expect(row(2)?.textContent).toContain('lasted 6m, until 12:06');
+  // Ended unseen between two polls, a new start in its place: as good as a poll.
+  expect(row(4)?.textContent).toContain('lasted 20m, until 10:20');
 });
 
 test('Feed offers a retry when the first load fails', async () => {
@@ -793,7 +797,12 @@ test('Feed heads a group with its worst severity, a link to it, its cluster, ale
         resolved(2, '13:00', '13:06', shop),
         resolved(3, '12:00', '12:10', { alertname: 'HighErrorRate', ...shop }),
         ...Array.from({ length: 10 }, (_, i) =>
-          resolved(10 + i, `0${i}:00`, `0${i}:05`, { app: 'web', alertname: 'TargetDown', fingerprint: 'same' }),
+          resolved(10 + i, `0${i}:00`, `0${i}:05`, {
+            app: 'web',
+            alertname: 'TargetDown',
+            fingerprint: 'same',
+            starts_24h: 10,
+          }),
         ),
         makeAlert({ id: 30, app: '', node: 'worker-1' }),
       ]),
@@ -817,6 +826,33 @@ test('Feed heads a group with its worst severity, a link to it, its cluster, ale
   expect(within(head('TargetDown')).getByRole('link', { name: 'TargetDown' }).getAttribute('href')).toBe(
     '/alerts?alertname=TargetDown&status=firing&group=alert',
   );
+});
+
+// The header tells that something in the group flaps, the row what: once, not
+// at each of its starts.
+test('Feed marks the newest row of a flapping alert in its group', async () => {
+  const flaps = { fingerprint: 'same', starts_24h: 3 };
+  await load('/alerts', () =>
+    json(
+      200,
+      page([
+        makeAlert({ id: 1, starts_at: '2026-12-18T14:50:00Z', ...flaps }),
+        makeAlert({ id: 4 }),
+        resolved(2, '13:00', '13:05', flaps),
+        resolved(3, '12:00', '12:05', flaps),
+      ]),
+    ),
+  );
+  expect([1, 2, 3, 4].filter((id) => row(id)?.querySelector('.badge.notice'))).toEqual([1]);
+});
+
+// Without grouping no header says it.
+test('Feed marks the rows of a flapping alert without grouping', async () => {
+  await load('/alerts?status=firing&group=none', () =>
+    json(200, page([makeAlert({ id: 1, starts_24h: 4 }), makeAlert({ id: 2, starts_24h: 2 })])),
+  );
+  expect(row(1)?.querySelector('.badge.notice')?.textContent).toBe('flapping: 4 in 24\u00a0h');
+  expect(row(2)?.querySelector('.badge.notice')).toBe(null);
 });
 
 test('Feed keeps a reason for no target it has no words for in the title', async () => {

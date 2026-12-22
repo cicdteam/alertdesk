@@ -249,7 +249,7 @@ export function Owner({ v }: { v: OwnerView }) {
   );
 }
 
-// SnapshotLog is the log of one container run.
+// SnapshotLog is the log of one container run, or that it wrote nothing.
 export function SnapshotLog({ l }: { l: LogView }) {
   const { t } = useTranslation();
   // Its pod, container and run.
@@ -257,7 +257,7 @@ export function SnapshotLog({ l }: { l: LogView }) {
   return (
     <figure>
       <figcaption>{[title, l.truncated && t('snapshot.cut')].filter(Boolean).join(' | ')}</figcaption>
-      <LogText text={l.text} />
+      {l.text.trim() ? <LogText text={l.text} /> : <p className="muted">{t('snapshot.emptyLog')}</p>}
     </figure>
   );
 }

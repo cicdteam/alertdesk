@@ -14,6 +14,7 @@ import { SnapshotSection, type SnapshotLine } from '../card/SnapshotSection';
 import { Top } from '../card/Top';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { allKey } from '../i18n';
+import { own } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
 import { useClusterStates } from '../lib/useClusterStates';
 import { usePoll } from '../lib/usePoll';
@@ -63,6 +64,7 @@ function CardBody({ id }: { id: string }) {
   const order = settings.severity_order;
   const now = alert.updatedAt ?? new Date();
   const state = states[a.cluster];
+  const about = own(a.labels, settings.reporter_containers);
   const silences = sil.data?.silences.filter((s) => a.silenced_by.includes(s.id)) ?? [];
   return (
     <div className="card">
@@ -97,16 +99,22 @@ function CardBody({ id }: { id: string }) {
       />
       <Findings
         alert={a}
+        now={now}
         context={ctx.data}
         valueLine={valueLine}
-        logs={snapshot?.logs}
-        pods={snapshot?.pods}
-        takenAt={snapshot?.takenAt}
+        own={about}
+        snapshot={snapshot}
         kibana={kibana}
       />
       {!ctx.data && ctx.error && <LoadFailed onRetry={ctx.reload} />}
       <GraphSection id={a.id} labels={a.labels} onValueLine={setValueLine} />
-      <SnapshotSection id={a.id} labels={a.labels} startsAt={a.starts_at} onSnapshot={setSnapshot} />
+      <SnapshotSection
+        id={a.id}
+        labels={a.labels}
+        pod={about.pod}
+        startsAt={a.starts_at}
+        onSnapshot={setSnapshot}
+      />
       <LogsSection id={a.id} onLink={setKibana} />
       {ctx.data && (
         <>

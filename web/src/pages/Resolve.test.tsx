@@ -93,7 +93,7 @@ test('Resolve takes label.<name> over a plain <name> and no plain fingerprint or
 test('Resolve asks again every 15 s while the alert is not received', async () => {
   let r: Resolution = { kind: 'not_yet', source: '' };
   await open('/f/am-prod-1/0123456789abcdef', () => json(200, r));
-  expect(screen.getByText('Not received yet: it will appear after the next poll of Alertmanager')).toBeTruthy();
+  expect(screen.getByText(/^alertdesk has not received this alert yet/)).toBeTruthy();
 
   r = { kind: 'alert', id: 7, source: 'am-prod-1' };
   await tick(15_000);
