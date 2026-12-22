@@ -274,6 +274,7 @@ func TestPairs(t *testing.T) {
 	own, pods := pair(at, src, "api")
 	active := func(id string, ms []Matcher) Silence { return Silence{ID: id, State: "active", Matchers: ms} }
 	in := func(state string, s Silence) Silence { s.State = state; return s }
+	by := func(author, comment string, s Silence) Silence { s.CreatedBy, s.Comment = author, comment; return s }
 	// with is ms with m in the place of the matcher of its name, or added.
 	with := func(ms []Matcher, m Matcher) []Matcher {
 		out := slices.DeleteFunc(slices.Clone(ms), func(x Matcher) bool { return x.Name == m.Name })
@@ -310,6 +311,16 @@ func TestPairs(t *testing.T) {
 			map[string]string{"a": "b", "b": "a", "c": "d", "d": "c"},
 		},
 		{"a third that is not active yet", []Silence{active("a", own), active("b", pods), in("pending", active("c", pods))}, src, both},
+		{"a statefulset of that name", []Silence{active("a", own), active("b", pods), active("c", with(without(own, "deployment"), eq("statefulset", "api")))}, src, both},
+		{
+			"two people silence one deployment",
+			[]Silence{
+				by("alice", "deploy", active("a", own)), by("bob", "deploy", active("c", own)),
+				by("bob", "deploy", active("d", pods)), by("alice", "deploy", active("b", pods)),
+			},
+			src,
+			map[string]string{"a": "b", "b": "a", "c": "d", "d": "c"},
+		},
 
 		{"one alone", []Silence{active("a", own)}, src, nil},
 		{"the pods of another deployment", []Silence{active("a", own), active("b", workerPods)}, src, nil},
@@ -330,6 +341,8 @@ func TestPairs(t *testing.T) {
 		{"the dot of a name left a regex", []Silence{active("a", dotted), active("b", unescaped)}, src, nil},
 		{"a name that the dot would match", []Silence{active("a", lookalike), active("b", dottedPods)}, src, nil},
 		{"a name too long for its pods", []Silence{active("a", with(own, eq("deployment", long))), active("b", with(pods, longPods))}, src, nil},
+		{"a half of somebody else", []Silence{by("dana", "noise", active("a", own)), by("alice", "noise", active("b", pods))}, src, nil},
+		{"a half with a reason of its own", []Silence{by("alice", "moving out", active("a", own)), by("alice", "noise", active("b", pods))}, src, nil},
 		{"an expired half", []Silence{active("a", own), in("expired", active("b", pods))}, src, nil},
 		{"a half that is not active yet", []Silence{in("pending", active("a", own)), active("b", pods)}, src, nil},
 		{"two of the deployment", []Silence{active("a", own), active("b", pods), active("c", own)}, src, nil},

@@ -211,15 +211,19 @@ func deploymentMatchers(labels map[string]string, src config.Source, deployment 
 }
 
 // Pairs finds the silences of a deployment among all, those of src: two active
-// ones with exactly the matchers of its preset, whoever wrote them. It returns
-// the id of the other half by the id of each. Where one of the two is there
-// twice, as when two people silence the same deployment, no half is certain to
-// belong to the other and none is returned.
+// ones with exactly the matchers of its preset, by one person with one comment,
+// so that nobody removes or extends what somebody else silenced as half of
+// their own. It returns the id of the other half by the id of each. Where one
+// of the two is there twice, as when a person silences the same deployment
+// twice, no half is certain to belong to the other and none is returned.
 func Pairs(all []Silence, src config.Source) map[string]string {
-	active := make(map[string][]string) // ids by matchers
+	key := func(s Silence, ms []Matcher) string {
+		return fmt.Sprintf("%s %q %q", matchersKey(ms), s.CreatedBy, s.Comment)
+	}
+	active := make(map[string][]string) // ids by key
 	for _, s := range all {
 		if s.State == "active" {
-			k := matchersKey(s.Matchers)
+			k := key(s, s.Matchers)
 			active[k] = append(active[k], s.ID)
 		}
 	}
@@ -234,7 +238,7 @@ func Pairs(all []Silence, src config.Source) map[string]string {
 			continue
 		}
 		ownMatchers, podMatchers := deploymentMatchers(labels, src, d)
-		own, pods := active[matchersKey(ownMatchers)], active[matchersKey(podMatchers)]
+		own, pods := active[key(s, ownMatchers)], active[key(s, podMatchers)]
 		if len(own) == 1 && len(pods) == 1 {
 			pairs[own[0]], pairs[pods[0]] = pods[0], own[0]
 		}
