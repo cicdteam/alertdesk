@@ -647,7 +647,7 @@ test('Dashboard offers Silence on a firing row of one alertname, with the preset
 // Its pods' alerts do not name the deployment: the snapshot does.
 test('Dashboard offers to silence the whole deployment of a row of several alertnames', async () => {
   const [app] = fixture.apps;
-  const row = { ...app, hint: { deployment: 'checkout-42' } };
+  const row = { ...app, deployment: 'checkout-42' };
   await load(() => json(200, { ...fixture, apps: [row] }));
   const button = within(firingRow('shop/checkout')).getByRole('button');
   expect(button.title).toBe('Silence the deployment checkout-42 and its pods');

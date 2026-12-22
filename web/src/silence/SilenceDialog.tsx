@@ -45,12 +45,16 @@ function localInput(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-// merged is the preview of several silences created together.
+// merged is the preview of several silences created together. An alert that
+// more than one of them matches counts once.
+// ponytail: found among the first 20 of each, all that a preview lists.
 function merged(all: PreviewResponse[]): PreviewResponse {
+  const listed = all.flatMap((p) => p.alerts);
+  const alerts = [...new Map(listed.map((a) => [JSON.stringify(a), a])).values()];
   return {
-    matched: all.reduce((n, p) => n + p.matched, 0),
+    matched: all.reduce((n, p) => n + p.matched, 0) - (listed.length - alerts.length),
     unanswered_peers: Math.max(...all.map((p) => p.unanswered_peers)),
-    alerts: all.flatMap((p) => p.alerts),
+    alerts,
     confirm_reasons: [...new Set(all.flatMap((p) => p.confirm_reasons))],
   };
 }
@@ -293,9 +297,11 @@ export function SilenceDialog({
       ) : (
         <>
           {missing && (
-            <p className="notice banner">{t('silence.noPreset', { preset: t(`silence.preset.${preset}`) })}</p>
+            <p className="notice banner">
+              {t('silence.noPreset', { preset: t(`silence.preset.${preset}`, { name: alert.deployment }) })}
+            </p>
           )}
-          {half && !sending && <p className="notice banner">{t('silence.half')}</p>}
+          {half && !sending && !mayExist && <p className="notice banner">{t('silence.half')}</p>}
           {!extend && !half && ps.presets.length > 0 && (
             <fieldset>
               {ps.presets.map((x) => (
@@ -374,7 +380,8 @@ export function SilenceDialog({
       {/* It is the reason the button is off: the button points at it. */}
       {mayExist && (
         <p id={blockedId} role="alert">
-          {t('silence.mayExist')} <Link to="/silences">{t('nav.silences')}</Link>
+          {t('silence.mayExist')} {(pods || half) && `${t('silence.two')} `}
+          <Link to="/silences">{t('nav.silences')}</Link>
         </p>
       )}
       {blocked && !mayExist && (

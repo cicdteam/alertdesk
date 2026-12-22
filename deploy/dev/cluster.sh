@@ -82,7 +82,7 @@ names() {
 
 # up renders the config from the clusters' fragments and (re)starts alertdesk.
 up() {
-  local all n
+  local all n db
   all=$(names)
   if [ -z "$all" ]; then
     compose rm -sf alertdesk-clusters >/dev/null 2>&1
@@ -97,9 +97,9 @@ up() {
   } >clusters/alertdesk.yaml
 
   compose up -d --wait postgres
-  compose exec -T postgres psql -U postgres -tAc \
-    "SELECT 1 FROM pg_database WHERE datname = 'alertdesk_clusters'" | grep -q 1 ||
-    compose exec -T postgres createdb -U postgres alertdesk_clusters
+  db=$(compose exec -T postgres psql -U postgres -tAc \
+    "SELECT 1 FROM pg_database WHERE datname = 'alertdesk_clusters'")
+  [ "$db" = 1 ] || compose exec -T postgres createdb -U postgres alertdesk_clusters
   echo "building alertdesk (the first time takes a few minutes)"
   compose build alertdesk-clusters
   compose up -d --no-deps --force-recreate alertdesk-clusters
@@ -135,6 +135,9 @@ add() {
   [ ${#ams[@]} -gt 0 ] || die "--alertmanager is required"
   [ -n "$rules" ] || die "--rules is required"
   [ -n "$metrics" ] || die "--metrics is required"
+  # The probes would pass, but alertdesk refuses such a config as a whole: the
+  # clusters added before would stop too.
+  [[ $rules$metrics != *@* ]] || die "--rules and --metrics take no user or password in the URL"
 
   # Said out loud: the wrong context would give this cluster another's snapshots.
   [ -n "$ctx" ] || ctx=$(kubectl config current-context) || die "no current context: pass --context"

@@ -38,7 +38,6 @@ export type Summary = {
   endpoints?: { ready: number; total: number };
   node_conditions?: string[];
   no_target?: string;
-  deployment?: string; // that owns the pods
 };
 
 export type SnapshotStatus =
@@ -75,6 +74,7 @@ export type Alert = {
   snapshot_status: SnapshotStatus;
   snapshot_id?: number;
   hint?: Summary;
+  deployment?: string; // whose silence mutes the alert, in the feed only
   received_at: string;
   updated_at: string;
   starts_24h: number; // how many times it started in the last 24 h
@@ -190,6 +190,7 @@ export type Row = {
   since: string;
   alert_id: number;
   hint?: Summary;
+  deployment?: string; // whose silence mutes that alert
   count: number;
 };
 

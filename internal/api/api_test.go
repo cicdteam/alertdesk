@@ -158,6 +158,27 @@ func TestListAlerts(t *testing.T) {
 	}
 }
 
+// The feed offers to silence the deployment of an alert only when that would
+// mute the alert: not the one its shared snapshot names for another workload.
+func TestListAlertsDeployment(t *testing.T) {
+	hint := json.RawMessage(`{"deployment":"api"}`)
+	r := &readerFake{page: store.Page{Items: []store.Alert{
+		{ID: 1, Hint: hint, Labels: map[string]string{"namespace": "shop", "pod": "api-7b54ff8f8d-tjdmh"}},
+		{ID: 2, Hint: hint, Labels: map[string]string{"namespace": "shop", "pod": "api-0"}},
+	}}}
+	var got struct {
+		Items []struct {
+			Deployment string `json:"deployment"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(serve(t, r, "GET", "/api/v1/alerts").Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Items) != 2 || got.Items[0].Deployment != "api" || got.Items[1].Deployment != "" {
+		t.Errorf("deployments = %+v, want api and none", got.Items)
+	}
+}
+
 func TestListAlertsDefaultWindow(t *testing.T) {
 	r := &readerFake{}
 	before := time.Now()
