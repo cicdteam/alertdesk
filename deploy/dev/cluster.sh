@@ -14,15 +14,16 @@ export CLUSTERS_USER
 usage() {
   cat <<'USAGE'
 Usage:
-  cluster.sh add NAME --context CTX --alertmanager URL --rules URL --metrics URL
-                 [--ca-file PEM] [--api-url URL]
+  cluster.sh add NAME --alertmanager URL --rules URL --metrics URL
+                 [--context CTX] [--ca-file PEM] [--api-url URL]
   cluster.sh rbac          print the read-only access to apply in a cluster, once:
-                           cluster.sh rbac | kubectl --context CTX apply -f -
+                           cluster.sh rbac | kubectl apply -f -
   cluster.sh list
   cluster.sh remove NAME
   cluster.sh up            start alertdesk-clusters again (make dev-up does it)
 
-  --context       kubectl context, used once to read the Secret alertdesk-token
+  --context       kubectl context, used once to read the Secret alertdesk-token;
+                  the current one by default
   --alertmanager  base URL; repeat it for every peer of an HA pair
   --rules         base URL of vmalert, vmauth or Prometheus (/api/v1/rules)
   --metrics       base URL of VictoriaMetrics or Prometheus (/api/v1/query)
@@ -130,10 +131,13 @@ add() {
     esac
     shift 2
   done
-  [ -n "$ctx" ] || die "--context is required: snapshots need the Kubernetes API"
   [ ${#ams[@]} -gt 0 ] || die "--alertmanager is required"
   [ -n "$rules" ] || die "--rules is required"
   [ -n "$metrics" ] || die "--metrics is required"
+
+  # Said out loud: the wrong context would give this cluster another's snapshots.
+  [ -n "$ctx" ] || ctx=$(kubectl config current-context) || die "no current context: pass --context"
+  echo "$name: kubectl context $ctx"
 
   if [ -z "$api" ]; then
     api=$(kubectl config view --minify --context "$ctx" -o jsonpath='{.clusters[0].cluster.server}')
