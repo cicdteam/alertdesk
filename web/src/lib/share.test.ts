@@ -43,6 +43,8 @@ test('shareAlertText of a resolved alert says how long it lasted, or when it was
     resolved_by: 'am',
     starts_at: '2026-12-18T13:00:00Z',
     ends_at: '2026-12-18T13:06:00Z',
+    // Why it fired is no news once it does not.
+    hint: { node_conditions: ['NetworkUnavailable'] },
   });
   expect(shareAlertText(a, url, t())).toBe(
     `[warning] worker-1 (prod-1): NodeNetworkDown, resolved, lasted 6m, until Dec 18, 13:06 UTC. ${url}`,

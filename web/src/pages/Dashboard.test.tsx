@@ -499,6 +499,11 @@ test('Dashboard folds a long list of what fires over a day, telling its severiti
   expect(details?.open).toBe(false);
   expect(details?.querySelector('summary')?.textContent?.trim()).toBe('Firing over a day 6 objects critical 1 warning 5');
   expect(details?.querySelectorAll('tbody tr').length).toBe(6);
+  cleanup();
+  // The number of the objects is that of the one severity too.
+  const same = many(6).map((r) => ({ ...r, severity: 'warning' }));
+  await load(() => json(200, { ...fixture, chronic: same }));
+  expect(document.querySelector('details > summary')?.textContent?.trim()).toBe('Firing over a day 6 objects warning');
 });
 
 // Phones lay the rows out as cards; the roles keep them a table to screen

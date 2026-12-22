@@ -119,6 +119,14 @@ test('GraphSection draws a chart per window once the graph is collected', async 
   expect(calls()).toBe(2);
 });
 
+test('GraphSection labels the value axis in short numbers', async () => {
+  answers(graph([win('14:18', '15:00', [own])]));
+  await show();
+  const u = UPlotFake.made[0];
+  const values = u?.opts.axes?.[1]?.values as unknown as (u: unknown, splits: number[]) => string[];
+  expect(values(u, [0, 0.1 + 0.2, 2_500_000])).toEqual(['0', '0.3', '2.5M']);
+});
+
 // Over 6 h the graph is the first hour and the last one: each says which,
 // the last how long lies between them.
 test('GraphSection names the start and the last hour of a long firing', async () => {
