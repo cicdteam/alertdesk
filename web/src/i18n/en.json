@@ -237,7 +237,7 @@
     "node": "node {{node}}",
     "nodeVia": "node {{node}} (from {{via}})",
     "podGone": "original pod is gone",
-    "reporter": "reporter {{pod}}, {{ready}}, restarts {{restarts}}",
+    "reporter": "exporter {{pod}}, {{ready}}, restarts {{restarts}}",
     "ready": "ready",
     "notReady": "not ready",
     "none": "none",

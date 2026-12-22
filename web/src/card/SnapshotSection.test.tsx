@@ -221,7 +221,7 @@ test('SnapshotSection waits in the queue, then shows the document', async () => 
       'Target: Deployment shop/checkout (by labels namespace and deployment) | node worker-1 (from pod)',
     ),
   ).toBeTruthy();
-  expect(screen.getByText('reporter ingress/ingress-1, ready, restarts 0')).toBeTruthy();
+  expect(screen.getByText('exporter ingress/ingress-1, ready, restarts 0')).toBeTruthy();
   // The problem pods in a table, the healthy one by name.
   expect(cells(screen.getByRole('table', { name: 'Pods' }))).toEqual([
     ['Pod', 'Phase', 'Node', 'Container', 'State', 'Restarts', 'Last run', 'Limits'],
