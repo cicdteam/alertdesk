@@ -623,15 +623,15 @@ const ofDeployment = {
       { kind: 'deployment', matchers: deployMatchers, pod_matchers: podMatchers },
     ],
   }),
-  // One alert of the deployment, two of its pods.
-  preview: (body: unknown) =>
-    json(
-      200,
-      preview({
-        matched: (body as { matchers: Matcher[] }).matchers[2]?.name === 'pod' ? 2 : 1,
-        confirm_reasons: ['no_alertname'],
-      }),
-    ),
+  // One alert of the deployment, two of its pods, one that names both.
+  preview: (body: unknown) => {
+    const pods = (body as { matchers: Matcher[] }).matchers[2]?.name === 'pod';
+    const both = { alertname: 'HighMemory', deployment: 'checkout', pod: 'checkout-1' };
+    const alerts = pods
+      ? [both, { alertname: 'KubePodCrashLooping', pod: 'checkout-1' }, { alertname: 'KubePodCrashLooping', pod: 'checkout-2' }]
+      : [{ alertname: 'KubeDeploymentRolloutStuck', deployment: 'checkout' }, both];
+    return json(200, preview({ matched: alerts.length, alerts, confirm_reasons: ['no_alertname'] }));
+  },
 };
 const matchersOf = (bodies: unknown[]) => bodies.map((b) => (b as { matchers: Matcher[] }).matchers);
 const agree = () => fireEvent.click(screen.getByRole('checkbox', { name: /^I understand/ }));
@@ -642,7 +642,9 @@ test('Silence of a deployment creates one for it and one for its pods, previewed
     true,
   );
   expect(matchersOf(sent.preview)).toEqual([deployMatchers, podMatchers]);
-  expect(screen.getByText('Matches 3 active alerts')).toBeTruthy();
+  // The alert both silences match counts once.
+  expect(screen.getByText('Matches 4 active alerts')).toBeTruthy();
+  expect(document.querySelectorAll('dialog .matched li')).toHaveLength(4);
   expect(screen.queryByText('Edit matchers')).toBe(null);
   comment('known');
   agree();
@@ -688,4 +690,30 @@ test('Silence of a deployment left half done still tells the caller', async () =
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(onDone).toHaveBeenCalledTimes(1);
+});
+
+// The Silences page shows one of the two: that is not the whole deployment.
+test.each<[string, Answer[]]>([
+  ['the deployment', [() => json(503, { error: 'alertmanager_unavailable', may_exist: true })]],
+  ['its pods', [() => json(201, { id: 'a' }), () => json(503, { error: 'alertmanager_unavailable', may_exist: true })]],
+])('Silence of a deployment not confirmed for %s says that it takes two', async (_, creates) => {
+  await show({ ...ofDeployment, creates });
+  comment('known');
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create).toHaveLength(creates.length);
+  expect(screen.getByRole('alert').textContent).toContain(
+    'check the Silences page before trying again. A deployment takes two silences: one for itself and one for its pods.',
+  );
+  // Whether the pods are silenced is not known.
+  expect(screen.queryByText('The deployment is silenced, its pods are not yet.')).toBe(null);
+});
+
+// The snapshot changed since the list was read, and with it the deployment.
+test('SilenceDialog leaves no placeholder in the name of a missing deployment preset', async () => {
+  await show({ preset: 'deployment' });
+  expect(
+    screen.getByText('This alert has no preset "the whole deployment with its pods": pick one or edit the matchers.'),
+  ).toBeTruthy();
 });
