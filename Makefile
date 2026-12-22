@@ -156,9 +156,10 @@ dev-up: $(TEST_CERTS) ## Start the dev stack (2 alertdesk and the tests' one, 2 
 	@# A running Alertmanager keeps its config: SIGHUP reloads an edited deploy/dev/alertmanager*.yml.
 	$(DEV_COMPOSE) kill -s SIGHUP am-a am-b am-e2e
 	@echo "alertdesk: http://127.0.0.1:$${ALERTDESK_PORT:-8080}, login oncall / Onc4ll-Passw0rd! (alerts start within about 3 minutes)"
+	@deploy/dev/cluster.sh up
 
 dev-down: ## Stop the dev stack and drop its data
-	$(DEV_COMPOSE) down -v --remove-orphans
+	$(DEV_COMPOSE) --profile '*' down -v --remove-orphans
 
 $(TEST_CERTS):
 	sh internal/auth/testdata/gen.sh

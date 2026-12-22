@@ -24,4 +24,20 @@ Run `make web` before `make build`: the binary embeds whatever `web/dist` holds,
 
 Open http://127.0.0.1:8080 (or the other replica on 8081) and log in as `oncall`, password `Onc4ll-Passw0rd!`, who may silence, or as `viewer`, password `V1ewer-Passw0rd!`, who sees alerts and silences but may not silence (only `oncall-team` is in `silence_groups`, see [Silences](silences.md)). Both are test fixtures, in Samba AD over LDAPS with the test certificate of `internal/auth/testdata`. Also on 127.0.0.1: alertdesk-e2e on 8082, vmui on http://127.0.0.1:8428/vmui, vmalert on 8880, Alertmanager am-a on 9093, am-e2e on 9095. A port taken on the host moves with its variable, for `make dev-up` and `make e2e` alike: `ALERTDESK_PORT` (8080), `ALERTDESK_B_PORT` (8081), `ALERTDESK_E2E_PORT` (8082), `AM_PORT` (9093), `AM_E2E_PORT` (9095), `VM_PORT` (8428), `VMALERT_PORT` (8880), e.g. `VM_PORT=18428 make dev-up`. `docker compose -f deploy/dev/compose.yaml exec k3s kubectl get pods -A` looks into the cluster. The card's container logs come from k3s; there is no log backend (`logs:` is unset).
 
+### Real clusters
+
+To try alertdesk on your own clusters before installing it anywhere, add them to the dev stack:
+
+    deploy/dev/cluster.sh rbac | kubectl --context prod-1 apply -f -   # once per cluster
+    deploy/dev/cluster.sh add prod-1 --context prod-1 \
+      --alertmanager https://alertmanager.prod-1.example.com \
+      --rules https://vm.prod-1.example.com \
+      --metrics https://vm.prod-1.example.com
+
+They get an alertdesk of their own, alertdesk-clusters on http://127.0.0.1:8083 (`ALERTDESK_CLUSTERS_PORT`), with its own database `alertdesk_clusters`, so the demo and the browser tests stay apart from them. It has no login, as the port is published on 127.0.0.1 only. **Silences made there are real**: they go to the cluster's own Alertmanager.
+
+`rbac` prints the read-only access of `deploy/kubernetes/rbac.yaml` for the namespace `default`; the snapshots use its token, not your kubeconfig. `add` checks every address with a GET from a container, where alertdesk runs too, and changes nothing if one fails. Give `--ca-file` when the three URLs have certificates of an internal CA, and `--api-url` when the context's server is an address only the host can reach, such as a tunnel on 127.0.0.1. `cluster.sh list` and `cluster.sh remove prod-1` do the rest.
+
+The clusters, with their tokens, are kept in `deploy/dev/clusters/`, which git ignores. `make dev-down` drops the database, which holds the snapshots with pod logs and events, but keeps the clusters: the next `make dev-up` starts them again. To take the access back, `deploy/dev/cluster.sh rbac | kubectl --context prod-1 delete -f -`.
+
 `make e2e` drives the UI in Chromium through alertdesk-e2e, so it runs under the real CSP, API and LDAP login: it logs in once as `oncall` and reuses the session; `web/e2e/rights.spec.ts` logs in once as `viewer` and checks that the UI offers no silence action and the API refuses one. Before each run it recreates the database `alertdesk_e2e` empty and restarts alertdesk-e2e on it; the demo's database is never touched. Each run posts its own alerts to am-e2e (cluster `e2e`) under a fresh `e2e_run` label, looks only at those and resolves them at the end. The image embeds the UI: after changing it, run `make dev-up` again before `make e2e`.

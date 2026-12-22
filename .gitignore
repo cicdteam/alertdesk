@@ -1,6 +1,7 @@
 bin/
 coverage.out
 go.work*
+deploy/dev/clusters/
 internal/auth/testdata/*.pem
 web/dist/*
 !web/dist/.keep
