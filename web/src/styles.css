@@ -1294,6 +1294,19 @@ button[aria-pressed='true'] {
   min-width: 16rem;
 }
 
+/* The pods table has the most columns: on a screen wide enough its names
+   wrap at their hyphens and the state takes only the width it needs, so the
+   limits at its end stay in view. */
+@media (width > 600px) {
+  .card .pods :is(th, td):not(.msg) {
+    white-space: normal;
+  }
+
+  .card .pods .msg {
+    min-width: 0;
+  }
+}
+
 /* On a phone a message would wrap out of sight to the right and leave
    blank height under the cells in view: it keeps to one line, and the
    table scrolls in its box. */

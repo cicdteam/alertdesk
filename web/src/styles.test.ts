@@ -356,6 +356,10 @@ describe.each(['light', 'dark'] as const)('styles.css in the %s theme', (theme) 
   });
 
   // A pod of several container rows is a row group with one line under it.
+  test('the names of the pods table wrap on a wide screen', () => {
+    expect(css).toMatch(/@media \(width > 600px\) \{\s*\.card \.pods :is\(th, td\):not\(\.msg\) \{\s*white-space: normal;/);
+  });
+
   test('the pods table draws one line between pods', () => {
     const table =
       '<table class="t pods"><tbody><tr><th rowspan="2">a</th><td>1</td></tr><tr><td>2</td></tr></tbody>' +
