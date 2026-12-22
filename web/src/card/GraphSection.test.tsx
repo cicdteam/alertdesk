@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type uPlot from 'uplot';
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { GraphResponse, Series, WindowData } from '../api/types';
@@ -295,4 +295,32 @@ test('GraphSection keeps the digits that tell the value from the threshold', asy
   answers({ ...g, graph: g.graph && { ...g.graph, threshold: 99.95 } });
   const { lines } = await show();
   expect(lines.at(-1)).toBe('99.97 > 99.95 at 14:50');
+});
+
+// The graph goes on past the end of an alert: "0 > 0" would be no fact.
+test('GraphSection compares a value back within the threshold as it is', async () => {
+  const line = async (v: number, op: string) => {
+    const g = graph([win('14:18', '15:00', [{ labels: { pod: 'checkout-2' }, points: [[sec('14:50'), v]] }])]);
+    answers({ ...g, graph: g.graph && { ...g.graph, op, threshold: 5 } });
+    const { lines } = await show();
+    cleanup();
+    return lines.at(-1);
+  };
+  const cases: [number, string, string][] = [
+    [6, '>', '6 > 5'],
+    [5, '>', '5 <= 5'],
+    [4, '<', '4 < 5'],
+    [5, '<', '5 >= 5'],
+    [5, '>=', '5 >= 5'],
+    [4, '>=', '4 < 5'],
+    [5, '<=', '5 <= 5'],
+    [6, '<=', '6 > 5'],
+    [5, '==', '5 == 5'],
+    [4, '==', '4 != 5'],
+    [4, '!=', '4 != 5'],
+    [5, '!=', '5 == 5'],
+  ];
+  for (const [v, op, want] of cases) {
+    expect([v, op, await line(v, op)]).toEqual([v, op, `${want} at 14:50`]);
+  }
 });

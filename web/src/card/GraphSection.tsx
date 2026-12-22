@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
-import type { GraphResponse, Series, WindowData } from '../api/types';
+import type { Graph, GraphResponse, Series, WindowData } from '../api/types';
 import { formatDuration, formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
 import { graphTip, timeTicks } from './graphTip';
@@ -45,6 +45,27 @@ function num(v: number): string {
     maximumSignificantDigits: 6,
     notation: Math.abs(v) >= 1e4 ? 'compact' : 'standard',
   }).format(v);
+}
+
+// relations are the operators of a rule, each with what it tells and the
+// operator that tells the opposite.
+const relations: Record<string, [holds: (v: number, bound: number) => boolean, opposite: string]> = {
+  '>': [(v, b) => v > b, '<='],
+  '>=': [(v, b) => v >= b, '<'],
+  '<': [(v, b) => v < b, '>='],
+  '<=': [(v, b) => v <= b, '>'],
+  '==': [(v, b) => v === b, '!='],
+  '!=': [(v, b) => v !== b, '=='],
+};
+
+// compared is v against the threshold of g as it stands: a value back within
+// it, as after the alert, is "0 <= 0", not the "0 > 0" of the rule.
+function compared(v: number, g: Graph): string {
+  if (!g.op || g.threshold === undefined) {
+    return num(v);
+  }
+  const [holds, opposite] = relations[g.op] ?? [];
+  return `${num(v)} ${holds && opposite && !holds(v, g.threshold) ? opposite : g.op} ${num(g.threshold)}`;
 }
 
 // subscribeTheme calls back when the theme of the page changes.
@@ -223,10 +244,10 @@ export function GraphSection({
   const trend = last && prev && last[1] !== prev[1] ? t(last[1] > prev[1] ? 'graph.rising' : 'graph.falling') : '';
   // With its time, not "now": the graph is asked for once, and that of a
   // resolved alert ends with it.
-  const line = last
+  const line = g && last
     ? [
         t('graph.at', {
-          value: [num(last[1]), bound].filter(Boolean).join(' '),
+          value: compared(last[1], g),
           time: formatTime(new Date(last[0] * 1000).toISOString()),
         }),
         trend,
