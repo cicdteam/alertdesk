@@ -565,6 +565,7 @@ export type Silence = {
   comment: string;
   state: string; // active | pending
   rule_disabled?: boolean;
+  pair_id?: string; // of the other of the two silences of a deployment
 };
 
 export type SilencesResponse = {

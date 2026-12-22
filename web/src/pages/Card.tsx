@@ -101,6 +101,7 @@ function CardBody({ id }: { id: string }) {
         clusterState={state}
         order={order}
         silences={silences}
+        listed={sil.data?.silences ?? []}
         onSilencesChanged={() => {
           alert.reload();
           sil.reload();

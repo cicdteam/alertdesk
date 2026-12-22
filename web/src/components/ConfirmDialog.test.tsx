@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { initI18n } from '../i18n';
 import { ConfirmDialog, Modal } from './ConfirmDialog';
 
@@ -13,6 +13,24 @@ test('ConfirmDialog marks the confirming button as primary', async () => {
   render(<ConfirmDialog text="Remove?" confirmLabel="Remove" onConfirm={() => {}} onClose={() => {}} />);
   expect(screen.getByRole('button', { name: 'Remove' }).classList.contains('primary')).toBe(true);
   expect(screen.getByRole('button', { name: 'Cancel' }).classList.contains('primary')).toBe(false);
+});
+
+test('ConfirmDialog is named by its question and closes only when it is not busy', async () => {
+  await initI18n('en');
+  const onClose = vi.fn();
+  const ask = (busy: boolean) => (
+    <ConfirmDialog text="Remove?" confirmLabel="Remove" onConfirm={() => {}} onClose={onClose} busy={busy} />
+  );
+  const { rerender } = render(ask(true));
+  const dialog = screen.getByRole('dialog', { name: 'Remove?' });
+  const cancel = screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' });
+  // Esc: a cancel that is prevented closes nothing.
+  const esc = () => fireEvent(dialog, new Event('cancel', { cancelable: true }));
+  expect([esc(), cancel.disabled]).toEqual([false, true]);
+  rerender(ask(false));
+  expect([esc(), cancel.disabled]).toEqual([true, false]);
+  fireEvent.click(cancel);
+  expect(onClose).toHaveBeenCalledTimes(1);
 });
 
 // view is a page with a button, unless it is gone, and the dialog open, if any.

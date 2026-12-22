@@ -489,6 +489,12 @@
     "mayExist": "Alertmanager did not confirm. The silence may have been created: check the Silences page before trying again.",
     "half": "The deployment is silenced, its pods are not yet.",
     "two": "A deployment takes two silences: one for itself and one for its pods.",
+    "extendBoth": "This extends both silences of the deployment {{name}}, the one for itself and the one for its pods, to the same end.",
+    "halfExtended": "The silence of the deployment is extended, that of its pods is not yet.",
+    "extended": {
+      "noneUnknown": "It is not known whether the silence of the deployment is extended. That of its pods is not.",
+      "halfUnknown": "The silence of the deployment is extended. It is not known whether that of its pods is."
+    },
     "noPreset": "This alert has no preset \"{{preset}}\": pick one or edit the matchers.",
     "refused": "Refused: check the matchers, the time and the comment",
     "amRefused": "Alertmanager refused the request",
@@ -497,7 +503,14 @@
     "failed": "The request failed.",
     "extend": "Extend",
     "remove": "Remove",
-    "removeAsk": "Remove the silence {{matchers}}?"
+    "removeAsk": "Remove the silence {{matchers}}?",
+    "removeBoth": "Remove both silences of the deployment {{name}}, the one for itself and the one for its pods?",
+    "removed": {
+      "none": "Nothing is removed: both silences still mute.",
+      "noneUnknown": "It is not known whether the silence of the deployment is removed. That of its pods still mutes.",
+      "half": "The silence of the deployment is removed, that of its pods still mutes.",
+      "halfUnknown": "The silence of the deployment is removed. It is not known whether that of its pods is."
+    }
   },
   "silences": {
     "source": "Source",

@@ -331,7 +331,8 @@ func matcherStrings(ms []silence.Matcher) []string {
 
 type silenceItem struct {
 	silence.Silence
-	RuleDisabled bool `json:"rule_disabled,omitempty"`
+	RuleDisabled bool   `json:"rule_disabled,omitempty"`
+	PairID       string `json:"pair_id,omitempty"` // of the other of the two silences of a deployment
 }
 
 type sourceError struct {
@@ -368,8 +369,12 @@ func (a *silenceAPI) list(w http.ResponseWriter, r *http.Request) {
 			failed = append(failed, listError(n, err))
 			continue
 		}
+		src, _ := a.source(n)
+		pairs := silence.Pairs(lists[i], src)
 		for _, s := range lists[i] {
-			items = append(items, silenceItem{Silence: s, RuleDisabled: s.EndsAt.Sub(s.StartsAt) > ruleDisabledAge})
+			items = append(items, silenceItem{
+				Silence: s, RuleDisabled: s.EndsAt.Sub(s.StartsAt) > ruleDisabledAge, PairID: pairs[s.ID],
+			})
 		}
 	}
 	slices.SortStableFunc(items, func(x, y silenceItem) int { return x.EndsAt.Compare(y.EndsAt) })

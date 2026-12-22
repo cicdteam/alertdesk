@@ -71,7 +71,7 @@ async function show(
     presets?: PresetsResponse;
     preview?: Answer;
     creates?: Answer[];
-    extend?: Silence;
+    extend?: Silence | Silence[];
     preset?: 'alert' | 'app' | 'deployment' | 'node';
   } = {},
 ) {
@@ -96,7 +96,7 @@ async function show(
     <MemoryRouter>
       <SilenceDialog
         alert={makeAlert({ id: 7, source: 'am-prod-1' })}
-        extend={opts.extend}
+        extend={opts.extend && [opts.extend].flat()}
         preset={opts.preset}
         onClose={onClose}
         onDone={onDone}
@@ -274,6 +274,9 @@ test('Silence may_exist is not retried', async () => {
 test.each([
   ['no answer', () => Promise.reject(new TypeError('Failed to fetch'))],
   ['500', () => json(500, { error: 'internal' })],
+  // A proxy in front of alertdesk may have passed the request on.
+  ['the 502 page of a proxy', () => new Response('<h1>nginx</h1>', { status: 502 })],
+  ['the 503 page of a proxy', () => new Response('<h1>nginx</h1>', { status: 503 })],
 ])('Silence after %s is not retried', async (_, answer: Answer) => {
   const { onClose, onDone } = await show({ creates: [answer] });
   comment('deploy of checkout');
@@ -717,4 +720,124 @@ test('SilenceDialog leaves no placeholder in the name of a missing deployment pr
   expect(
     screen.getByText('This alert has no preset "the whole deployment with its pods": pick one or edit the matchers.'),
   ).toBeTruthy();
+});
+
+// The two silences that ofDeployment makes, that of the pods ending an hour
+// later.
+const ownSilence: Silence = { ...existing, id: 'a', matchers: deployMatchers, pair_id: 'b' };
+const podsSilence: Silence = {
+  ...existing,
+  id: 'b',
+  matchers: podMatchers,
+  ends_at: '2026-12-18T17:00:00Z',
+  pair_id: 'a',
+};
+const extendBoth = { extend: [ownSilence, podsSilence], preview: ofDeployment.preview };
+const idsOf = (bodies: unknown[]) => bodies.map((b) => (b as { id: string }).id);
+const endsOf = (bodies: unknown[]) => bodies.map((b) => (b as { ends_at: string }).ends_at);
+const bothText =
+  'This extends both silences of the deployment checkout, the one for itself and the one for its pods, to the same end.';
+
+test('SilenceDialog extends both silences of a deployment to one end, previewed together', async () => {
+  const { onClose, onDone } = await show(extendBoth);
+  expect(screen.getByText(bothText)).toBeTruthy();
+  expect([...document.querySelectorAll('dialog .labels')].map((l) => l.textContent)).toEqual([
+    'cluster=prod-1namespace=shopdeployment=checkout',
+    'cluster=prod-1namespace=shoppod=~checkout-[a-z0-9]+',
+  ]);
+  expect(matchersOf(sent.preview)).toEqual([deployMatchers, podMatchers]);
+  // The alert both silences match counts once.
+  expect(screen.getByText('Matches 4 active alerts')).toBeTruthy();
+  // An hour past the later of the two ends: neither gets shorter.
+  expect(screen.getByText('ends 18:00')).toBeTruthy();
+  expect(why()).toBe('Check "I understand"');
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create).toEqual(
+    [ownSilence, podsSilence].map(({ id, matchers }) => ({
+      source: 'am-prod-1',
+      id,
+      matchers,
+      ends_at: '2026-12-18T18:00:00.000Z',
+      comment: 'deploy of checkout',
+      confirmed: true,
+    })),
+  );
+  expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);
+});
+
+test('SilenceDialog takes no end before the later one of the two silences it extends', async () => {
+  await show(extendBoth);
+  fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
+  expect((screen.getByLabelText('Until') as HTMLInputElement).min).toBe('2026-12-18T17:00');
+  fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2026-12-18T16:30' } });
+  expect(why()).toBe('The end is no earlier than 17:00');
+});
+
+// Alertmanager gives an updated silence a new id and makes a second one of an
+// update to the old id: what is extended is never sent again.
+test('SilenceDialog extends only the pods again when the deployment is extended already', async () => {
+  const { onClose, onDone } = await show({
+    ...extendBoth,
+    creates: [
+      () => json(201, { id: 'a2' }),
+      () => json(502, { error: 'alertmanager', detail: 'x' }),
+      () => json(201, { id: 'b2' }),
+    ],
+  });
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(screen.getByText('The silence of the deployment is extended, that of its pods is not yet.')).toBeTruthy();
+  expect(screen.getByText('Alertmanager refused the request')).toBeTruthy();
+  expect(screen.queryByText(bothText)).toBe(null);
+  expect(document.querySelectorAll('dialog .labels')).toHaveLength(1);
+  expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([0, 0]);
+  fireEvent.click(submit());
+  await tick(0);
+  expect(idsOf(sent.create)).toEqual(['a', 'b', 'b']);
+  expect(matchersOf(sent.create)).toEqual([deployMatchers, podMatchers, podMatchers]);
+  expect(new Set(endsOf(sent.create))).toEqual(new Set(['2026-12-18T18:00:00.000Z']));
+  expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);
+});
+
+test('SilenceDialog extends nothing of a deployment without the right', async () => {
+  const { onDone } = await show({ ...extendBoth, creates: [() => json(403, { error: 'silence_forbidden' })] });
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(idsOf(sent.create)).toEqual(['a']);
+  expect(screen.getByText('You may not silence alerts. The groups in auth.ldap.silence_groups grant it.')).toBeTruthy();
+  expect(screen.getByText(bothText)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(onDone).not.toHaveBeenCalled();
+});
+
+// The ids the caller holds may be of silences that are replaced by now: it
+// reads them anew before anybody can extend them again.
+test.each<[string, Answer[], string]>([
+  [
+    'the deployment',
+    [() => json(503, { error: 'alertmanager_unavailable', may_exist: true })],
+    'It is not known whether the silence of the deployment is extended. That of its pods is not.',
+  ],
+  [
+    'its pods',
+    [() => json(201, { id: 'a2' }), () => Promise.reject(new TypeError('Failed to fetch'))],
+    'The silence of the deployment is extended. It is not known whether that of its pods is.',
+  ],
+])('SilenceDialog does not retry an extension not confirmed for %s', async (_, creates, known) => {
+  const { onClose, onDone } = await show({ ...extendBoth, creates });
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(screen.getByRole('alert').textContent).toContain(`check the Silences page before trying again. ${known}`);
+  expect(screen.queryByText('The silence of the deployment is extended, that of its pods is not yet.')).toBe(null);
+  expect(submit().disabled).toBe(true);
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create).toHaveLength(creates.length);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);
 });

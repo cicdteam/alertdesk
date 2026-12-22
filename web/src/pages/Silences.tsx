@@ -13,6 +13,7 @@ import { usePoll } from '../lib/usePoll';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { Chips } from '../silence/Matchers';
+import { halves } from '../silence/pair';
 import { RemoveSilence } from '../silence/RemoveSilence';
 
 // SilenceRow is a silence; a user with the right may remove it.
@@ -74,7 +75,7 @@ export function Silences() {
   );
   // The configured sources, once: the filter offers one with no silences too.
   const configured = usePoll<SourceStatus[]>('/api/v1/sources', { until: () => true }).data ?? [];
-  const [removing, setRemoving] = useState<Silence>();
+  const [removing, setRemoving] = useState<Silence[]>();
   const now = updatedAt ?? new Date();
   // Empty while another source loads: the heading and the filter stay, and
   // keep the focus.
@@ -91,7 +92,7 @@ export function Silences() {
     .filter(Boolean)
     .sort();
   const row = (s: Silence) => (
-    <SilenceRow key={`${s.source}/${s.id}`} s={s} now={now} onRemove={() => setRemoving(s)} />
+    <SilenceRow key={`${s.source}/${s.id}`} s={s} now={now} onRemove={() => setRemoving(halves(s, silences))} />
   );
   const active = silences.filter((s) => !s.rule_disabled);
   const off = silences.filter((s) => s.rule_disabled);
@@ -139,7 +140,7 @@ export function Silences() {
           )}
         </>
       )}
-      {removing && <RemoveSilence silence={removing} onClose={() => setRemoving(undefined)} onDone={reload} />}
+      {removing && <RemoveSilence silences={removing} onClose={() => setRemoving(undefined)} onDone={reload} />}
     </div>
   );
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/cicdteam/alertdesk/internal/config"
 	"github.com/cicdteam/alertdesk/internal/store"
@@ -253,6 +254,105 @@ func TestDeployment(t *testing.T) {
 	}
 	if got := Deployment(cfg, map[string]string{"namespace": "shop", "deployment": "api"}, nil); got != "" {
 		t.Errorf("Deployment(no snapshot) = %q, want none", got)
+	}
+}
+
+// The two silences that the preset of a deployment makes are one to the person
+// who made them. Remove and extend act on both, so nothing else may pass for
+// one of them.
+func TestPairs(t *testing.T) {
+	src := config.Source{ClusterLabels: []string{"cluster"}}
+	at := map[string]string{"alertname": "KubePodNotReady", "cluster": "prod-1", "namespace": "shop"}
+	// pair is what the preset of deployment makes for an alert with labels.
+	pair := func(labels map[string]string, src config.Source, deployment string) (own, pods []Matcher) {
+		p := findPreset(Presets(labels, src, nil, deployment), "deployment")
+		if p == nil {
+			t.Fatalf("Presets(%v, %q) has no deployment preset", labels, deployment)
+		}
+		return p.Matchers, p.PodMatchers
+	}
+	own, pods := pair(at, src, "api")
+	active := func(id string, ms []Matcher) Silence { return Silence{ID: id, State: "active", Matchers: ms} }
+	in := func(state string, s Silence) Silence { s.State = state; return s }
+	by := func(author, comment string, s Silence) Silence { s.CreatedBy, s.Comment = author, comment; return s }
+	// with is ms with m in the place of the matcher of its name, or added.
+	with := func(ms []Matcher, m Matcher) []Matcher {
+		out := slices.DeleteFunc(slices.Clone(ms), func(x Matcher) bool { return x.Name == m.Name })
+		return append(out, m)
+	}
+	without := func(ms []Matcher, name string) []Matcher {
+		return slices.DeleteFunc(slices.Clone(ms), func(x Matcher) bool { return x.Name == name })
+	}
+	reversed := slices.Clone(pods)
+	slices.Reverse(reversed)
+	noCluster, noClusterPods := pair(map[string]string{"namespace": "shop"}, src, "api")
+	dotted, dottedPods := pair(at, src, "api.v1")
+	lookalike := with(own, eq("deployment", "apixv1"))
+	unescaped := with(dottedPods, Matcher{Name: "pod", Value: strings.ReplaceAll(podsOf("api.v1"), `\.`, "."), IsRegex: true, IsEqual: true})
+	worker, workerPods := pair(at, src, "api-worker")
+	long := strings.Repeat("a", maxDeployment+1)
+	longPods := Matcher{Name: "pod", Value: podsOf(long), IsRegex: true, IsEqual: true}
+	both := map[string]string{"a": "b", "b": "a"}
+
+	tests := []struct {
+		name string
+		all  []Silence
+		src  config.Source
+		want map[string]string // by id, the other half
+	}{
+		{"the two of a deployment", []Silence{active("a", own), active("b", pods)}, src, both},
+		{"in another order", []Silence{active("b", reversed), active("a", own)}, src, both},
+		{"without a cluster label", []Silence{active("a", noCluster), active("b", noClusterPods)}, src, both},
+		{"a name with a dot", []Silence{active("a", dotted), active("b", dottedPods)}, src, both},
+		{
+			"two deployments",
+			[]Silence{active("a", own), active("c", worker), active("b", pods), active("d", workerPods)},
+			src,
+			map[string]string{"a": "b", "b": "a", "c": "d", "d": "c"},
+		},
+		{"a third that is not active yet", []Silence{active("a", own), active("b", pods), in("pending", active("c", pods))}, src, both},
+		{"a statefulset of that name", []Silence{active("a", own), active("b", pods), active("c", with(without(own, "deployment"), eq("statefulset", "api")))}, src, both},
+		{
+			"two people silence one deployment",
+			[]Silence{
+				by("alice", "deploy", active("a", own)), by("bob", "deploy", active("c", own)),
+				by("bob", "deploy", active("d", pods)), by("alice", "deploy", active("b", pods)),
+			},
+			src,
+			map[string]string{"a": "b", "b": "a", "c": "d", "d": "c"},
+		},
+
+		{"one alone", []Silence{active("a", own)}, src, nil},
+		{"the pods of another deployment", []Silence{active("a", own), active("b", workerPods)}, src, nil},
+		{"another namespace", []Silence{active("a", own), active("b", with(pods, eq("namespace", "billing")))}, src, nil},
+		{"another cluster", []Silence{active("a", own), active("b", with(pods, eq("cluster", "prod-2")))}, src, nil},
+		{"a cluster on one side only", []Silence{active("a", own), active("b", without(pods, "cluster"))}, src, nil},
+		{"no namespace", []Silence{active("a", without(own, "namespace")), active("b", without(pods, "namespace"))}, src, nil},
+		{"an empty namespace", []Silence{active("a", with(own, eq("namespace", ""))), active("b", with(pods, eq("namespace", "")))}, src, nil},
+		{"an extra matcher", []Silence{active("a", own), active("b", with(pods, eq("severity", "critical")))}, src, nil},
+		{"the same extra matcher", []Silence{active("a", with(own, eq("alertname", "A"))), active("b", with(pods, eq("alertname", "A")))}, src, nil},
+		{"two namespaces in one", []Silence{active("a", own), active("b", append(slices.Clone(pods), eq("namespace", "billing")))}, src, nil},
+		{"not that deployment", []Silence{active("a", with(own, Matcher{Name: "deployment", Value: "api"})), active("b", pods)}, src, nil},
+		{"a regex of deployments", []Silence{active("a", with(own, Matcher{Name: "deployment", Value: "api", IsRegex: true, IsEqual: true})), active("b", pods)}, src, nil},
+		{"all but its pods", []Silence{active("a", own), active("b", with(pods, Matcher{Name: "pod", Value: podsOf("api"), IsRegex: true}))}, src, nil},
+		{"all but that namespace", []Silence{active("a", with(own, Matcher{Name: "namespace", Value: "shop"})), active("b", with(pods, Matcher{Name: "namespace", Value: "shop"}))}, src, nil},
+		{"one pod", []Silence{active("a", own), active("b", with(pods, eq("pod", "api-7b54ff8f8d-tjdmh")))}, src, nil},
+		{"a wider regex of pods", []Silence{active("a", own), active("b", with(pods, Matcher{Name: "pod", Value: "api-.*", IsRegex: true, IsEqual: true}))}, src, nil},
+		{"the dot of a name left a regex", []Silence{active("a", dotted), active("b", unescaped)}, src, nil},
+		{"a name that the dot would match", []Silence{active("a", lookalike), active("b", dottedPods)}, src, nil},
+		{"a name too long for its pods", []Silence{active("a", with(own, eq("deployment", long))), active("b", with(pods, longPods))}, src, nil},
+		{"a half of somebody else", []Silence{by("dana", "noise", active("a", own)), by("alice", "noise", active("b", pods))}, src, nil},
+		{"a half with a reason of its own", []Silence{by("alice", "moving out", active("a", own)), by("alice", "noise", active("b", pods))}, src, nil},
+		{"an expired half", []Silence{active("a", own), in("expired", active("b", pods))}, src, nil},
+		{"a half that is not active yet", []Silence{in("pending", active("a", own)), active("b", pods)}, src, nil},
+		{"two of the deployment", []Silence{active("a", own), active("b", pods), active("c", own)}, src, nil},
+		{"two of the pods", []Silence{active("a", own), active("b", pods), active("c", pods)}, src, nil},
+		{"a label that is not of the cluster here", []Silence{active("a", own), active("b", pods)}, config.Source{}, nil},
+	}
+	for _, tt := range tests {
+		if diff := cmp.Diff(tt.want, Pairs(tt.all, tt.src), cmpopts.EquateEmpty()); diff != "" {
+			t.Errorf("Pairs(%s) mismatch (-want +got):\n%s", tt.name, diff)
+		}
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"net/http/httptrace"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,8 +124,12 @@ type amSilence struct {
 	} `json:"status,omitempty"`
 }
 
-// Create creates a silence, or updates the one with s.ID. It returns the id.
+// Create creates a silence, or updates the one with s.ID: ErrNotFound when
+// another has replaced that already. It returns the id.
 func (c *Client) Create(ctx context.Context, source string, s Silence) (string, error) {
+	if s.ID != "" && c.replaced(ctx, source, s) {
+		return "", ErrNotFound
+	}
 	body := amSilence{ID: s.ID, StartsAt: s.StartsAt, EndsAt: s.EndsAt, CreatedBy: s.CreatedBy, Comment: s.Comment}
 	body.Matchers = make([]amMatcher, len(s.Matchers))
 	for i, m := range s.Matchers {
@@ -141,6 +146,21 @@ func (c *Client) Create(ctx context.Context, source string, s Silence) (string, 
 		return "", err
 	}
 	return out.SilenceID, nil
+}
+
+// replaced reports whether the silence s.ID has ended and another one has its
+// matchers, as after an extension by somebody else. Alertmanager takes an
+// update of the old id all the same and then keeps both. A list that does not
+// come in time tells nothing and does not hold up the update.
+func (c *Client) replaced(ctx context.Context, source string, s Silence) bool {
+	ctx, cancel := context.WithTimeout(ctx, matchTimeout)
+	defer cancel()
+	all, err := c.List(ctx, source)
+	if err != nil || slices.ContainsFunc(all, func(x Silence) bool { return x.ID == s.ID }) {
+		return false
+	}
+	key := matchersKey(s.Matchers)
+	return slices.ContainsFunc(all, func(x Silence) bool { return matchersKey(x.Matchers) == key })
 }
 
 // Expire expires the silence with the given id.
