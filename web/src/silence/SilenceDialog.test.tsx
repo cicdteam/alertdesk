@@ -815,17 +815,23 @@ test('SilenceDialog extends nothing of a deployment without the right', async ()
 
 // The ids the caller holds may be of silences that are replaced by now: it
 // reads them anew before anybody can extend them again.
-test.each<[string, Answer[]]>([
-  ['the deployment', [() => json(503, { error: 'alertmanager_unavailable', may_exist: true })]],
-  ['its pods', [() => json(201, { id: 'a2' }), () => Promise.reject(new TypeError('Failed to fetch'))]],
-])('SilenceDialog does not retry an extension not confirmed for %s', async (_, creates) => {
+test.each<[string, Answer[], string]>([
+  [
+    'the deployment',
+    [() => json(503, { error: 'alertmanager_unavailable', may_exist: true })],
+    'It is not known whether the silence of the deployment is extended. That of its pods is not.',
+  ],
+  [
+    'its pods',
+    [() => json(201, { id: 'a2' }), () => Promise.reject(new TypeError('Failed to fetch'))],
+    'The silence of the deployment is extended. It is not known whether that of its pods is.',
+  ],
+])('SilenceDialog does not retry an extension not confirmed for %s', async (_, creates, known) => {
   const { onClose, onDone } = await show({ ...extendBoth, creates });
   agree();
   fireEvent.click(submit());
   await tick(0);
-  expect(screen.getByRole('alert').textContent).toContain(
-    'A deployment takes two silences: one for itself and one for its pods.',
-  );
+  expect(screen.getByRole('alert').textContent).toContain(`check the Silences page before trying again. ${known}`);
   expect(screen.queryByText('The silence of the deployment is extended, that of its pods is not yet.')).toBe(null);
   expect(submit().disabled).toBe(true);
   fireEvent.click(submit());

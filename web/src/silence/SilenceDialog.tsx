@@ -392,7 +392,8 @@ export function SilenceDialog({
       {/* It is the reason the button is off: the button points at it. */}
       {mayExist && (
         <p id={blockedId} role="alert">
-          {t('silence.mayExist')} {(pods || half) && `${t('silence.two')} `}
+          {t('silence.mayExist')}{' '}
+          {(pods || half) && `${t(extend ? `silence.extended.${half ? 'half' : 'none'}Unknown` : 'silence.two')} `}
           <Link to="/silences">{t('nav.silences')}</Link>
         </p>
       )}

@@ -481,6 +481,10 @@
     "two": "A deployment takes two silences: one for itself and one for its pods.",
     "extendBoth": "This extends both silences of the deployment {{name}}, the one for itself and the one for its pods, to the same end.",
     "halfExtended": "The silence of the deployment is extended, that of its pods is not yet.",
+    "extended": {
+      "noneUnknown": "It is not known whether the silence of the deployment is extended. That of its pods is not.",
+      "halfUnknown": "The silence of the deployment is extended. It is not known whether that of its pods is."
+    },
     "noPreset": "This alert has no preset \"{{preset}}\": pick one or edit the matchers.",
     "refused": "Refused: check the matchers, the time and the comment",
     "amRefused": "Alertmanager refused the request",
