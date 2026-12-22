@@ -526,6 +526,33 @@ button.more {
   text-decoration: none;
 }
 
+/* The silence of a firing row: an icon of the height of a line, so that rows
+   with it are no taller than those without; a finger gets 40 px. */
+.firing button.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  margin: -4px 0;
+  vertical-align: middle;
+  color: var(--muted);
+}
+
+.firing button.icon:hover {
+  color: var(--fg);
+}
+
+@media (max-width: 600px) {
+  .firing button.icon {
+    width: 40px;
+    height: 40px;
+    margin: 0;
+  }
+}
+
 /* The refresh: a 32 px icon target in the top-right corner, under the bar.
    The ring is drawn inside, since the tile clips what overflows. It spins
    while it waits for the poll. */
@@ -1013,7 +1040,7 @@ button[aria-pressed='true'] {
   }
 
   .firing thead th:nth-child(4) {
-    width: 19%;
+    width: 26%;
   }
 
   .firing thead th:nth-child(5) {
@@ -1021,7 +1048,7 @@ button[aria-pressed='true'] {
   }
 
   .firing thead th:nth-child(7) {
-    width: 11%;
+    width: 48px;
   }
 
   .groups .status,

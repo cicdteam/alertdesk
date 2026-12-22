@@ -639,6 +639,15 @@ test('Dashboard offers no Silence on an app row without a namespace', async () =
   expect(within(firingRow('batch')).queryByRole('button')).toBe(null);
 });
 
+// An icon has no text: its name is also its tooltip.
+test('Dashboard silences a row by an icon that names itself', async () => {
+  await load(() => json(200, batchIn));
+  const button = screen.getByRole('button', { name: 'Silence JobFailed for jobs/batch' });
+  expect(button.title).toBe('Silence JobFailed for jobs/batch');
+  expect(button.textContent).toBe('');
+  expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+});
+
 test('Dashboard offers no Silence to a user without the right', async () => {
   await load(() => json(200, batchIn), cannotSilence);
   expect(firingRow('jobs/batch')).toBeTruthy();
