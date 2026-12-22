@@ -192,6 +192,8 @@ test('subject is what an alert is about, not the reporter of its metric', () => 
     [{ job_name: 'backup', pod: ksm }, 'worker-1', ['job_name', 'backup']],
     [{ deployment: 'api', pod: 'api-7b54ff8f8d-tjdmh' }, '', ['pod', 'api-7b54ff8f8d-tjdmh']],
     [{}, 'worker-1', ['node', 'worker-1']],
+    [{ node: 'worker-1', pod: ksm }, 'worker-1', ['node', 'worker-1']],
+    [{ node: 'worker-1', pod: 'api-1' }, 'worker-1', ['pod', 'api-1']],
     [{}, '', undefined],
   ];
   for (const [labels, node, want] of cases) {
