@@ -158,6 +158,23 @@ services:
       ldap: {condition: service_healthy}
     ports: ["127.0.0.1:${ALERTDESK_E2E_PORT:-8082}:8080"]
 
+  # alertdesk on real clusters, started only by cluster.sh; clusters/ is kept
+  # out of git.
+  alertdesk-clusters:
+    <<: *alertdesk
+    profiles: [clusters]
+    user: "${CLUSTERS_USER:-65532:65532}"
+    command: ["-config", "/clusters/alertdesk.yaml"]
+    volumes: ["./clusters:/clusters:ro"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    ports: ["127.0.0.1:${ALERTDESK_CLUSTERS_PORT:-8083}:8080"]
+  # What cluster.sh checks a cluster's addresses with.
+  probe:
+    image: curlimages/curl:8.24.0
+    profiles: [probe]
+    volumes: ["./clusters:/clusters:ro"]
+
 volumes:
   kube:
   kube-alertdesk:

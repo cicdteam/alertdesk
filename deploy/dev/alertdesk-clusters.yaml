@@ -1,0 +1,13 @@
+# Dev stack only: the head of the config of alertdesk-clusters, the alertdesk
+# on real clusters. cluster.sh appends the sources and the clusters and writes
+# the result to clusters/alertdesk.yaml.
+listen: ":8080"
+database_url: "postgres://postgres:postgres@postgres:5432/alertdesk_clusters?sslmode=disable"
+# No login: the port is published on 127.0.0.1 only.
+auth:
+  mode: none
+  # A silence made here is a real one, in the cluster's own Alertmanager.
+  none_can_silence: true
+poll_interval: 30s
+poll_grace: 30s
+rules_interval: 30s
