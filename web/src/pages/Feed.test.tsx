@@ -688,7 +688,7 @@ test('Feed offers no Silence on a resolved row', async () => {
 // The pods' alerts do not name the deployment: the snapshot does.
 test('Feed silences an app group of one deployment whole, of two by its rows', async () => {
   const of = (id: number, app: string, deployment: string, alertname: string) =>
-    inShop({ id, app, alertname, hint: { deployment } });
+    inShop({ id, app, alertname, deployment });
   const items = [
     of(1, 'api', 'api-42', 'KubePodCrashLooping'),
     of(2, 'api', 'api-42', 'KubeDeploymentRolloutStuck'),

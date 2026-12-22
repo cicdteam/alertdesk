@@ -478,6 +478,7 @@
     "unavailable": "Alertmanager is unavailable",
     "mayExist": "Alertmanager did not confirm. The silence may have been created: check the Silences page before trying again.",
     "half": "The deployment is silenced, its pods are not yet.",
+    "two": "A deployment takes two silences: one for itself and one for its pods.",
     "noPreset": "This alert has no preset \"{{preset}}\": pick one or edit the matchers.",
     "refused": "Refused: check the matchers, the time and the comment",
     "amRefused": "Alertmanager refused the request",

@@ -137,7 +137,7 @@ const workloadLabels = ['deployment', 'statefulset', 'daemonset', 'job_name', 'h
 
 // subject is the label and the name of what a is about: its pod, workload or
 // node. A pod next to a workload that is not its own is the reporter of the
-// metric, such as kube-state-metrics.
+// metric, such as kube-state-metrics; next to a node only its name tells.
 export function subject(a: Pick<Alert, 'labels' | 'node'>): [string, string] | undefined {
   const { exported_pod, pod } = a.labels;
   if (exported_pod) {
@@ -148,7 +148,7 @@ export function subject(a: Pick<Alert, 'labels' | 'node'>): [string, string] | u
   if (kind && workload && !pod?.startsWith(`${workload}-`)) {
     return [kind, workload];
   }
-  if (pod) {
+  if (pod && !(a.labels.node && pod.includes('kube-state-metrics'))) {
     return ['pod', pod];
   }
   return a.node ? ['node', a.node] : undefined;

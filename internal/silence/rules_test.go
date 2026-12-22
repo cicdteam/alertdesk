@@ -4,6 +4,7 @@
 package silence
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -122,61 +123,136 @@ func TestPresets(t *testing.T) {
 	}
 }
 
+// findPreset is the preset of kind among ps, nil for none.
+func findPreset(ps []Preset, kind string) *Preset {
+	if i := slices.IndexFunc(ps, func(p Preset) bool { return p.Kind == kind }); i >= 0 {
+		return &ps[i]
+	}
+	return nil
+}
+
 // Alerts of a deployment's pods do not name it, so the preset holds a second
 // set of matchers for them.
 func TestDeploymentPreset(t *testing.T) {
 	src := config.Source{ClusterLabels: []string{"cluster"}}
 	labels := map[string]string{"alertname": "KubePodNotReady", "cluster": "prod-1", "namespace": "shop", "pod": "api.v1-7b54ff8f8d-tjdmh"}
-	find := func(ps []Preset) *Preset {
-		for i := range ps {
-			if ps[i].Kind == "deployment" {
-				return &ps[i]
-			}
-		}
-		return nil
-	}
-	p := find(Presets(labels, src, nil, "api.v1"))
+	p := findPreset(Presets(labels, src, nil, "api.v1"), "deployment")
 	if p == nil {
 		t.Fatal("Presets(deployment api.v1) has no deployment preset")
 	}
 	if diff := cmp.Diff([]Matcher{eq("cluster", "prod-1"), eq("namespace", "shop"), eq("deployment", "api.v1")}, p.Matchers); diff != "" {
 		t.Errorf("Matchers mismatch (-want +got):\n%s", diff)
 	}
-	if len(p.PodMatchers) != 3 {
-		t.Fatalf("PodMatchers = %v, want cluster, namespace and pod", p.PodMatchers)
-	}
-	if diff := cmp.Diff(p.Matchers[:2], p.PodMatchers[:2]); diff != "" {
-		t.Errorf("PodMatchers scope mismatch (-want +got):\n%s", diff)
+	pod := Matcher{Name: "pod", Value: podsOf("api.v1"), IsRegex: true, IsEqual: true}
+	if diff := cmp.Diff([]Matcher{eq("cluster", "prod-1"), eq("namespace", "shop"), pod}, p.PodMatchers); diff != "" {
+		t.Errorf("PodMatchers mismatch (-want +got):\n%s", diff)
 	}
 	for _, ms := range [][]Matcher{p.Matchers, p.PodMatchers} {
 		if err := Validate(ms); err != nil {
 			t.Errorf("Validate(%v) = %v, want nil", ms, err)
 		}
 	}
-	pod := p.PodMatchers[2]
-	if pod.Name != "pod" || !pod.IsRegex || !pod.IsEqual {
-		t.Fatalf("pod matcher = %+v, want pod=~", pod)
-	}
-	re := regexp.MustCompile("^(?:" + pod.Value + ")$") // as Alertmanager anchors it
-	for name, want := range map[string]bool{
-		"api.v1-7b54ff8f8d-tjdmh":        true,
-		"api.v1-dbbrjb9":                 true,  // a long name cut into its hash
-		"apixv1-7b54ff8f8d-tjdmh":        false, // the dot is a dot
-		"api.v1-worker-7b54ff8f8d-tjdmh": false, // a neighbor
-		"api.v1-worker-tjdmh":            false, // a DaemonSet neighbor
-		"api.v1-0":                       false,
-		"api.v1":                         false,
-	} {
-		if got := re.MatchString(name); got != want {
-			t.Errorf("%s matches pod %q = %v, want %v", pod.Value, name, got, want)
-		}
-	}
-
-	if p := find(Presets(labels, src, nil, "")); p != nil {
+	if p := findPreset(Presets(labels, src, nil, ""), "deployment"); p != nil {
 		t.Errorf("Presets(no deployment) = %+v, want no deployment preset", p)
 	}
-	if p := find(Presets(map[string]string{"alertname": "A"}, src, nil, "api")); p != nil {
-		t.Errorf("Presets(no namespace) = %+v, want no deployment preset", p)
+}
+
+// A silence of a deployment mutes every pod Kubernetes may name after it and
+// no pod of a neighbor, of any kind.
+func TestPodsOf(t *testing.T) {
+	// generated is the name of a pod as the API server makes it of the name
+	// its owner asks for (k8s.io/apiserver/pkg/storage/names).
+	generated := func(base string) string { return base[:min(len(base), 58)] + "tjdmh" }
+	matches := func(deployment, pod string) bool {
+		return regexp.MustCompile("^(?:" + podsOf(deployment) + ")$").MatchString(pod) // as Alertmanager anchors it
+	}
+	long := strings.Repeat("a", 253)
+	for n := 1; n <= maxDeployment; n++ {
+		d := long[:n]
+		for _, hash := range []string{"7b54ff8f8d", "8d94c7b56", "5b8c9fd6", "5b8c9f"} {
+			if pod := generated(d + "-" + hash + "-"); !matches(d, pod) {
+				t.Errorf("podsOf(%d characters) = %s does not match its pod %s", n, podsOf(d), pod)
+			}
+		}
+		for _, neighbor := range []string{
+			d,               // a DaemonSet or a Job of the same name
+			d + "-https",    // one whose name has the letters of generated names only
+			d + "-29964952", // a Job of a CronJob: the minute it was due
+			d + "-worker-7b54ff8f8d",
+			d + "-https-7b54ff8f8d",
+			d + "b-7b54ff8f8d",
+		} {
+			if pod := generated(neighbor + "-"); matches(d, pod) {
+				t.Errorf("podsOf(%d characters) = %s matches %s, a pod of %s", n, podsOf(d), pod, neighbor)
+			}
+		}
+		for _, pod := range []string{d, d + "-0", d + "-12345", d + "-https"} {
+			if matches(d, pod) {
+				t.Errorf("podsOf(%d characters) = %s matches the pod %s", n, podsOf(d), pod)
+			}
+		}
+	}
+	if pod := "apixv1-7b54ff8f8d-tjdmh"; matches("api.v1", pod) {
+		t.Errorf("podsOf(api.v1) = %s matches %s: the dot is a dot", podsOf("api.v1"), pod)
+	}
+}
+
+// The preset of a deployment is for the alerts it mutes: the snapshot is
+// shared by the alerts about one name and may name a deployment that is not
+// the alert's own.
+func TestDeployment(t *testing.T) {
+	cfg := &config.Config{Snapshot: config.Snapshot{ReporterContainers: []string{"kube-state-metrics", "ingress/controller"}}}
+	mutes := func(ms []Matcher, labels map[string]string) bool {
+		return !slices.ContainsFunc(ms, func(m Matcher) bool {
+			if m.IsRegex {
+				return !regexp.MustCompile("^(?:" + m.Value + ")$").MatchString(labels[m.Name])
+			}
+			return labels[m.Name] != m.Value
+		})
+	}
+	long := strings.Repeat("a", maxDeployment+1)
+	tests := []struct {
+		name       string
+		labels     map[string]string
+		deployment string // of the snapshot
+		want       string
+	}{
+		{"its pod", map[string]string{"namespace": "shop", "pod": "api-7b54ff8f8d-tjdmh"}, "api", "api"},
+		{"its label", map[string]string{"namespace": "shop", "deployment": "api", "pod": "kube-state-metrics-0"}, "api", "api"},
+		{"a pod of a StatefulSet of that name", map[string]string{"namespace": "shop", "pod": "api-0"}, "api", ""},
+		{"a pod of a DaemonSet of that name", map[string]string{"namespace": "shop", "pod": "api-tjdmh"}, "api", ""},
+		{"the autoscaler of the deployment", map[string]string{"namespace": "shop", "horizontalpodautoscaler": "api"}, "api", ""},
+		{"no namespace", map[string]string{"deployment": "api"}, "api", ""},
+		{
+			"the namespace is the exporter's",
+			map[string]string{"namespace": "monitoring", "exported_namespace": "shop", "deployment": "api"},
+			"api", "",
+		},
+		{"an exporter", map[string]string{"namespace": "monitoring", "pod": "kube-state-metrics-7b54ff8f8d-tjdmh"}, "kube-state-metrics", ""},
+		{"an exporter in its namespace", map[string]string{"namespace": "ingress", "deployment": "nginx-controller"}, "nginx-controller", ""},
+		{"the name of that one elsewhere", map[string]string{"namespace": "shop", "deployment": "nginx-controller"}, "nginx-controller", "nginx-controller"},
+		{"pods that a long name leaves no hash", map[string]string{"namespace": "shop", "deployment": long}, long, ""},
+		{"none found", map[string]string{"namespace": "shop", "deployment": "api"}, "", ""},
+	}
+	for _, tt := range tests {
+		hint, err := json.Marshal(map[string]any{"pods": 1, "deployment": tt.deployment})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := Deployment(cfg, tt.labels, hint)
+		if got != tt.want {
+			t.Errorf("Deployment(%s) = %q, want %q", tt.name, got, tt.want)
+		}
+		if got == "" {
+			continue
+		}
+		p := findPreset(Presets(tt.labels, config.Source{}, nil, got), "deployment")
+		if p == nil || !mutes(p.Matchers, tt.labels) && !mutes(p.PodMatchers, tt.labels) {
+			t.Errorf("the silences of the preset %+v do not mute the alert about %s", p, tt.name)
+		}
+	}
+	if got := Deployment(cfg, map[string]string{"namespace": "shop", "deployment": "api"}, nil); got != "" {
+		t.Errorf("Deployment(no snapshot) = %q, want none", got)
 	}
 }
 

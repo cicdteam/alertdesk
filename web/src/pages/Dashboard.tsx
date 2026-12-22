@@ -277,11 +277,10 @@ export function FiringTable({
                 ? { node: r.node }
                 : {};
             // The app preset matches the namespace too: an app without one has none.
-            const deployment = r.namespace && r.hint?.deployment;
             const preset = r.app ? (r.namespace ? ('app' as const) : undefined) : r.node ? ('node' as const) : undefined;
             const [only] = r.alertnames.length === 1 ? r.alertnames : [];
-            const silence = deployment
-              ? { preset: 'deployment' as const, label: t('dashboard.silenceDeployment', { name: deployment }) }
+            const silence = r.deployment
+              ? { preset: 'deployment' as const, label: t('dashboard.silenceDeployment', { name: r.deployment }) }
               : only && preset && { preset, label: t('dashboard.silenceRow', { alertname: only.name, object }) };
             return (
               <tr key={r.alert_id} role="row">
