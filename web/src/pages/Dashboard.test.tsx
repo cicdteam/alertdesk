@@ -264,9 +264,9 @@ test('Dashboard links the tiles, the burst and the noisy rows to the feed', asyn
 
   expect(href(screen.getByRole('link', { name: 'prod-1' }))).toBe('/alerts?cluster=prod-1&status=firing');
 
-  expect(clusterRow('prod-1')?.textContent).toContain('since 01:05 started 4, first: etcd commit p99');
+  expect(clusterRow('prod-1')?.textContent).toContain('Latest wave: 4 alerts since 01:05First: etcd commit p99');
   expect(href(screen.getByRole('link', { name: 'etcd commit p99' }))).toBe('/a/42');
-  expect(href(screen.getByRole('link', { name: 'window' }))).toBe(
+  expect(href(screen.getByRole('link', { name: /^Latest wave: \d+ alerts since / }))).toBe(
     '/alerts?cluster=prod-1&status=firing&started_from=2026-12-18T01%3A05%3A00Z&started_to=2026-12-18T01%3A40%3A00Z',
   );
 
@@ -289,7 +289,7 @@ test('Dashboard links the burst to the firing alerts that started in it, with th
   };
   const clusters = fixture.clusters.map((c) => (c.name === 'prod-1' ? { ...c, burst } : c));
   await load(() => json(200, { ...fixture, clusters }));
-  const link = screen.getByRole('link', { name: 'window' });
+  const link = screen.getByRole('link', { name: /^Latest wave: \d+ alerts since / });
   expect(link.dataset.count).toBe('2');
   expect(href(link)).toBe(
     '/alerts?cluster=prod-1&status=firing&started_from=2026-12-18T14%3A12%3A00.123456Z&started_to=2026-12-18T14%3A20%3A00.5Z',

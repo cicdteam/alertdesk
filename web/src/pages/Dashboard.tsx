@@ -177,15 +177,16 @@ function ClusterTile({
       )}
       {c.burst && (
         <div className="muted">
-          {t('dashboard.burst', { time: formatTime(c.burst.since, at), n: c.burst.count })}{' '}
-          <Link to={`/a/${c.burst.first_id}`}>{c.burst.first_title}</Link>{' '}
           {/* data-count is the number of alerts the link leads to, read by e2e/crawl.spec.ts. */}
           <Link
             to={feedUrl({ cluster: c.name, status: 'firing', started_from: c.burst.since, started_to: c.burst.until })}
             data-count={c.burst.count}
+            title={t('dashboard.burstTitle')}
           >
-            {t('dashboard.window')}
+            {t('dashboard.burst', { time: formatTime(c.burst.since, at), count: c.burst.count })}
           </Link>
+          <br />
+          {t('dashboard.burstFirst')} <Link to={`/a/${c.burst.first_id}`}>{c.burst.first_title}</Link>
         </div>
       )}
       {sources.map((s) => (
