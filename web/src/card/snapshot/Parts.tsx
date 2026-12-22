@@ -7,7 +7,6 @@ import { Trans, useTranslation } from 'react-i18next';
 import type { Condition, Container, EventGroup, LogView, NodeView, OwnerView, PodsView, ServiceView } from '../../api/types';
 import { formatTime } from '../../lib/format';
 import { reasonText } from '../../lib/reasons';
-import { LogText } from '../LogText';
 
 // podCols are the columns of the pods table.
 const podCols = ['pod', 'phase', 'node', 'container', 'state', 'restarts', 'lastRun', 'limits'];
@@ -257,7 +256,7 @@ export function SnapshotLog({ l }: { l: LogView }) {
   return (
     <figure>
       <figcaption>{[title, l.truncated && t('snapshot.cut')].filter(Boolean).join(' | ')}</figcaption>
-      {l.text.trim() ? <LogText text={l.text} /> : <p className="muted">{t('snapshot.emptyLog')}</p>}
+      {l.text.trim() ? <pre className="log">{l.text}</pre> : <p className="muted">{t('snapshot.emptyLog')}</p>}
     </figure>
   );
 }

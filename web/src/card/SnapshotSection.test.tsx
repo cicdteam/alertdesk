@@ -464,20 +464,6 @@ test('SnapshotSection says that a log is empty', async () => {
   expect(container.querySelector('pre')).toBe(null);
 });
 
-// jsdom has no layout: the box is given its height.
-test('SnapshotSection scrolls a log to its end, and again when another text comes', async () => {
-  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
-    return this.textContent?.length ?? 0;
-  });
-  const log = (text: string) => doc({ logs: { status: 'ok', data: [{ pod: 'p', container: 'app', text }] } });
-  answers(withDoc('partial', log('12345')), withDoc('ok', log('123456789')));
-  const { container } = await show();
-  expect(container.querySelector('pre')?.scrollTop).toBe(5);
-  fireEvent.click(screen.getByRole('button', { name: 'Retry snapshot' }));
-  await tick(0);
-  expect(container.querySelector('pre')?.scrollTop).toBe(9);
-});
-
 test('SnapshotSection says which parts it could not get, in words', async () => {
   answers(
     withDoc(

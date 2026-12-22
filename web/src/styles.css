@@ -1357,7 +1357,11 @@ pre,
   font-size: 12px;
 }
 
+/* Reversed, the box opens at its end, where the reason a log stopped usually
+   is, and stays there when a late font wraps its lines anew. */
 .log {
+  display: flex;
+  flex-direction: column-reverse;
   max-height: 20rem;
   overflow: auto;
   white-space: pre-wrap;

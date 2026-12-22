@@ -9,7 +9,6 @@ import { Clamp, ExtLink, Linkified } from '../components/Text';
 import { endKnown } from '../lib/feed';
 import { findings, fromSnapshot, logTail, waits } from '../lib/findings';
 import { formatDuration, formatTime, since } from '../lib/format';
-import { LogText } from './LogText';
 import type { SnapshotLine } from './SnapshotSection';
 
 // The snapshot statuses of an alert that has none.
@@ -102,7 +101,7 @@ export function Findings({
             {/* The logs block of the snapshot below. */}
             <a href="#snapshot-logs">{t('findings.wholeLog')}</a>
           </figcaption>
-          <LogText text={tail.lines.join('\n')} />
+          <pre className="log">{tail.lines.join('\n')}</pre>
         </figure>
       )}
       <p className="line">
