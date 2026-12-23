@@ -42,6 +42,14 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+          {{- if .Values.postgres.enabled }}
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "postgres.secretName" .Subcharts.postgres }}
+                  key: {{ include "postgres.adminPasswordKey" .Subcharts.postgres }}
+          {{- end }}
           {{- if or .Values.existingSecret .Values.secretEnv }}
           envFrom:
             {{- with .Values.existingSecret }}

@@ -1,6 +1,14 @@
 {{- if not .Values.config }}
 {{- fail "set config: the alertdesk configuration (see docs/install.md)" }}
 {{- end }}
+{{- with .Values.postgres }}
+{{- if and .enabled (not .auth.password) (not .auth.existingSecret) }}
+{{- fail "postgres.enabled needs postgres.auth.password or postgres.auth.existingSecret" }}
+{{- end }}
+{{- if and .enabled $.Values.config.database_url }}
+{{- fail "postgres.enabled sets config.database_url itself: leave one of them" }}
+{{- end }}
+{{- end }}
 {{- range $k := list "serviceMonitor" "vmServiceScrape" }}
 {{- if and (index $.Values.metrics $k).enabled (not $.Values.metrics.enabled) }}
 {{- fail (printf "metrics.%s.enabled needs metrics.enabled" $k) }}
@@ -16,5 +24,13 @@ data:
   # The chart owns metrics_listen: metrics.enabled opens the port or not.
   {{- $config := deepCopy .Values.config }}
   {{- $_ := set $config "metrics_listen" (ternary ":9090" "" .Values.metrics.enabled) }}
+  {{- if .Values.postgres.enabled }}
+  # The password is in PGPASSWORD. A pool of 10: the default grows with the
+  # CPUs of the node, past the 100 connections of the server.
+  {{- with .Subcharts.postgres }}
+  {{- $url := printf "postgres://%s@%s:%v/%s?sslmode=disable&pool_max_conns=10" .Values.auth.username (include "postgres.fullname" .) .Values.service.port .Values.auth.database }}
+  {{- $_ := set $config "database_url" $url }}
+  {{- end }}
+  {{- end }}
   config.yaml: |
     {{- toYaml $config | nindent 4 }}

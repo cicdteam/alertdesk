@@ -44,6 +44,7 @@ CHART := deploy/helm/alertdesk
 CRD_SCHEMAS := https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
 
 chart-lint: ## Lint the Helm chart and check its manifests (needs helm, kubeconform)
+	helm dependency build $(CHART)
 	helm lint $(CHART) -f $(CHART)/ci/full-values.yaml
 	helm template alertdesk $(CHART) -f $(CHART)/ci/full-values.yaml | kubeconform -strict -summary -kubernetes-version 1.30.0 \
 	  -schema-location default -schema-location '$(CRD_SCHEMAS)'
@@ -72,6 +73,18 @@ chart-lint: ## Lint the Helm chart and check its manifests (needs helm, kubeconf
 	@helm template alertdesk $(CHART) -f $(CHART)/ci/full-values.yaml -s templates/ingress.yaml | grep -q 'cert-manager.io/cluster-issuer: letsencrypt' || { echo "ingress.annotations not rendered"; exit 1; }
 	@if out=$$(helm template alertdesk $(CHART) 2>&1); then echo "rendered without config"; exit 1; fi; \
 	  echo "$$out" | grep -q 'set config' || { echo "$$out"; exit 1; }
+	@# The bundled Postgres: off by default; on, alertdesk gets its address and password.
+	@! helm template alertdesk $(CHART) --set config.auth.mode=none | grep -q postgres || { echo "postgres rendered by default"; exit 1; }
+	helm template alertdesk $(CHART) -f $(CHART)/ci/postgres-values.yaml | kubeconform -strict -summary -kubernetes-version 1.30.0
+	@out=$$(helm template alertdesk $(CHART) -f $(CHART)/ci/postgres-values.yaml); \
+	  for want in 'database_url: postgres://alertdesk@alertdesk-postgres:5432/alertdesk?' 'name: PGPASSWORD'; do \
+	    echo "$$out" | grep -q "$$want" || { echo "postgres.enabled: no $$want"; exit 1; }; \
+	  done; \
+	  echo "$$out" | grep -q 'image: docker.io/postgres:18\.' || { echo "another major version of Postgres does not start on the data of installed releases"; exit 1; }
+	@for bad in 'postgres.auth.password=' 'config.database_url=postgres://db'; do \
+	  if out=$$(helm template alertdesk $(CHART) -f $(CHART)/ci/postgres-values.yaml --set "$$bad" 2>&1); then echo "rendered with $$bad"; exit 1; fi; \
+	  echo "$$out" | grep -q 'postgres.enabled' || { echo "$$out"; exit 1; }; \
+	done
 
 DEV_COMPOSE := docker compose -f deploy/dev/compose.yaml
 # Throwaway LDAPS certificates, made once on first use and kept out of git.

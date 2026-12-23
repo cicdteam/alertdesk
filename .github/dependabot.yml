@@ -43,3 +43,13 @@ updates:
     groups:
       dev-stack:
         update-types: [minor, patch]
+
+  # The Postgres of the chart. A new major version does not start on the data
+  # of installed releases (make chart-lint refuses it).
+  - package-ecosystem: helm
+    directory: /deploy/helm/alertdesk
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: "*postgres*"
+        update-types: [version-update:semver-major]

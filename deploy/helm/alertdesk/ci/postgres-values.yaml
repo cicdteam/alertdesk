@@ -1,0 +1,8 @@
+# The bundled Postgres, for make chart-lint.
+config:
+  auth:
+    mode: none
+postgres:
+  enabled: true
+  auth:
+    password: p@ss/word
