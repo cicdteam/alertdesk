@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { ApiError, getJSON, onUnauthorized } from './api/client';
 import type { Me, Settings } from './api/types';
+import { forgetKept } from './lib/useKept';
 
 type State = { me?: Me; settings?: Settings; error?: ApiError };
 type Session = State & { reload: () => Promise<void>; signedOut: () => void };
@@ -42,10 +43,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [reload]);
   // After a logout the session is what a 401 would make it: no user, and
   // the gate sends any page to /login.
-  const signedOut = useCallback(
-    () => setState((s) => ({ settings: s.settings, error: new ApiError(401, 'unauthenticated') })),
-    [],
-  );
+  const signedOut = useCallback(() => {
+    forgetKept();
+    setState((s) => ({ settings: s.settings, error: new ApiError(401, 'unauthenticated') }));
+  }, []);
 
   const onLogin = location.pathname === '/login';
   const to = loginPath(location);

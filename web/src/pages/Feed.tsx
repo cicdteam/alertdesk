@@ -26,6 +26,7 @@ import { formatDuration, formatTime } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
 import { endText } from '../lib/share';
 import { useClusterStates } from '../lib/useClusterStates';
+import { useKept, useKeptScroll } from '../lib/useKept';
 import { usePoll } from '../lib/usePoll';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
@@ -276,6 +277,21 @@ function shown(v: View | undefined, page: Page, at: Date): View {
   return { page, at, items: keepUnchanged(v?.items ?? [], page.items), cursor: page.next_cursor, more: false };
 }
 
+// caughtUp is v brought up to date with the answer page without a new row:
+// its rows as they are now, less the firing ones that left the list. Of a
+// resolved one that is missing the answer does not tell: it holds only the
+// newest of them.
+function caughtUp(v: View, page: Page, at: Date): View {
+  const now = new Map(page.items.map((a) => [a.id, a]));
+  const left = (a: Alert) => a.status === 'firing' && !page.truncated && !now.has(a.id);
+  const items = keepUnchanged(
+    v.items,
+    v.items.filter((a) => !left(a)).map((a) => now.get(a.id) ?? a),
+  );
+  const ids = new Set(items.map((a) => a.id));
+  return { ...v, at, items, page: { ...page, items: page.items.filter((a) => ids.has(a.id)) } };
+}
+
 function subscribeScroll(fn: () => void): () => void {
   window.addEventListener('scroll', fn, { passive: true });
   return () => window.removeEventListener('scroll', fn);
@@ -299,8 +315,10 @@ function changed(prev: Page, next: Page): boolean {
 // without grouping, else as the user left it in overrides, else when it has
 // firing rows. While paused, scrolled down, with a group the user opened,
 // more pages loaded or a silence dialog open it keeps the list as it is and
-// offers a changed answer as "N new" or "Show the update". It tells
-// onSilencedHidden how many silenced alerts the shown answer left out.
+// offers a changed answer as "N new" or "Show the update". Back brings it as
+// it was left, and the first answer then brings the rows it has up to date:
+// the user may have silenced one on its card. It tells onSilencedHidden how
+// many silenced alerts the shown answer left out.
 function FeedList({
   f,
   mode,
@@ -325,9 +343,11 @@ function FeedList({
   // The path is built at each request: from of a range moves with time.
   const [path] = useState(() => () => `/api/v1/alerts?${apiQuery(f, new Date())}`);
   const { data, error, updatedAt, offline, reload } = usePoll<Page>(path);
-  const [view, setView] = useState<View>();
+  const [view, setView] = useKept<View | undefined>('view', undefined);
+  const [back, setBack] = useState(view !== undefined);
+  useKeptScroll();
   // The groups showing all their rows.
-  const [all, setAll] = useState<ReadonlySet<string>>(new Set());
+  const [all, setAll] = useKept<ReadonlySet<string>>('all', new Set());
   const [loading, setLoading] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
   const scrolled = useSyncExternalStore(subscribeScroll, scrolledDown);
@@ -337,8 +357,10 @@ function FeedList({
   // are open by default, and pausing for them would keep the list still.
   const paused =
     userPaused || scrolled || view?.more || silencing !== undefined || groups.some((g) => overrides.get(g.key));
-  if (data && data !== view?.page && (!paused || !view)) {
-    setView(shown(view, data, updatedAt ?? new Date()));
+  if (data && data !== view?.page && (!paused || !view || (back && !userPaused))) {
+    const at = updatedAt ?? new Date();
+    setBack(false);
+    setView(paused && view ? caughtUp(view, data, at) : shown(view, data, at));
   }
   const ids = useMemo(() => new Set(view?.items.map((a) => a.id)), [view]);
   const hidden = view?.page.silenced_hidden ?? 0;
@@ -439,12 +461,12 @@ export function Feed() {
   const f = useMemo(() => parseFeed(new URLSearchParams(search)), [search]);
   useTitle(`${t('nav.alerts')} - alertdesk`);
   const states = useClusterStates();
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useKept('paused', false);
   // The groups the user opened or closed, by key: they stay so across
   // filters and groupings.
-  const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [overrides, setOverrides] = useKept<ReadonlyMap<string, boolean>>('overrides', new Map());
   // The silenced alerts the shown list left out, for the filter bar.
-  const [silencedHidden, setSilencedHidden] = useState(0);
+  const [silencedHidden, setSilencedHidden] = useKept('silencedHidden', 0);
   const set = (patch: FeedFilters) => void navigate(feedUrl({ ...f, ...patch }), { replace: true });
   return (
     <div className="feed">

@@ -14,7 +14,8 @@ import { feedUrl } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
 import { plain } from '../lib/marks';
-import { usePoll } from '../lib/usePoll';
+import { useKept, useKeptScroll } from '../lib/useKept';
+import { usePoll, type Poll } from '../lib/usePoll';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { SilenceById } from '../silence/SilenceById';
@@ -243,7 +244,8 @@ export function FiringTable({
   const { t } = useTranslation();
   const { can_silence } = useSession().me;
   const [silencing, setSilencing] = useState<{ id: number; preset: 'app' | 'deployment' | 'node' }>();
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useKept(`${title}: all`, false);
+  const [unfolded, setUnfolded] = useKept(`${title}: unfolded`, false);
   const at = new Date(now);
   const more = rows.length - shownRows;
   const bySeverity: Record<string, number> = {};
@@ -351,7 +353,7 @@ export function FiringTable({
     <>
       {rows.length > 0 &&
         (folds && rows.length > foldedRows ? (
-          <details>
+          <details open={unfolded} onToggle={(e) => setUnfolded(e.currentTarget.open)}>
             <summary>
               <h3>{title}</h3> {t('dashboard.objects', { count: rows.length })}{' '}
               {/* Counts of objects, not of alerts as in the tiles: one severity needs none. */}
@@ -401,7 +403,14 @@ function subscribeHidden(cb: () => void): () => void {
 export function Dashboard() {
   const { t } = useTranslation();
   const { settings } = useSession();
-  const { data, error, updatedAt, offline, reload } = usePoll<DashboardData>('/api/v1/dashboard');
+  const poll = usePoll<DashboardData>('/api/v1/dashboard');
+  const { error, offline, reload } = poll;
+  // Back shows the last answer until the next one.
+  const [{ data, updatedAt }, setAnswer] = useKept<Pick<Poll<DashboardData>, 'data' | 'updatedAt'>>('answer', {});
+  if (poll.data && poll.data !== data) {
+    setAnswer({ data: poll.data, updatedAt: poll.updatedAt });
+  }
+  useKeptScroll();
   // A hidden page is not updated, and its tab is all one sees of it: its
   // count, zero too, says of when it is.
   const hidden = useSyncExternalStore(subscribeHidden, () => document.hidden);
