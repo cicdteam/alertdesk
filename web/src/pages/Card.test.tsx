@@ -945,16 +945,28 @@ test('Card of a silenced alert removes the silence and then offers to silence', 
   expect(screen.queryByRole('button', { name: 'Silence' })).toBe(null);
   expect(screen.getByText('deploy of <b>checkout</b>')).toBeTruthy();
 
-  const remove = screen.getByRole('button', { name: 'Remove' });
-  remove.focus();
-  fireEvent.click(remove);
-  const dialog = screen.getByRole('dialog');
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
-  await tick(0);
+  const remove = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    await tick(0);
+  };
+  screen.getByRole('button', { name: 'Remove' }).focus();
+  await remove();
   expect(deleted).toEqual([`/api/v1/silences/am-prod-1/${id}`]);
   expect(screen.queryByRole('dialog')).toBe(null);
   expect(calls.alert).toBe(2);
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Silence' }));
+
+  // Silenced and removed again without the focus on the button, as by a click in
+  // Safari: no later update takes the focus.
+  deleted.length = 0;
+  await tick(15_000);
+  await remove();
+  const main = screen.getByRole('main');
+  expect(document.activeElement).toBe(main);
+  main.blur();
+  await tick(15_000);
+  expect(document.activeElement).toBe(document.body);
 });
 
 // Its silence ended or was removed after the last poll of the alert, or its

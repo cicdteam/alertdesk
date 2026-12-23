@@ -46,8 +46,9 @@ export function Top({ alert: a, now, clusterState, order, silences, listed, load
   const [dialog, setDialog] = useState<Dialog>();
   const close = () => setDialog(undefined);
   // A silenced alert has other buttons than one that is not: the one that had
-  // the focus goes, and the focus to the first that comes. The alert may come
-  // before the list of its silences.
+  // the focus goes, and the focus to the first that comes, but not once it is
+  // elsewhere on the page. The alert may come before the list of its silences,
+  // or first as it was, with the button used still there.
   const top = useRef<HTMLElement>(null);
   const changed = useRef(false);
   const done = () => {
@@ -56,8 +57,11 @@ export function Top({ alert: a, now, clusterState, order, silences, listed, load
   };
   const waiting = a.silenced_by.length > 0 && silences.length === 0;
   useEffect(() => {
-    if (changed.current && !waiting && document.activeElement === document.body) {
-      changed.current = false;
+    if (!changed.current || waiting || top.current?.contains(document.activeElement)) {
+      return;
+    }
+    changed.current = false;
+    if (document.activeElement === document.body) {
       top.current?.querySelector<HTMLElement>('.line button:enabled')?.focus({ preventScroll: true });
     }
   }, [a, waiting]);
