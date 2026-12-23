@@ -119,6 +119,9 @@ test('extend keeps the end, from the card and from the row', async ({ page, requ
   const [created] = await active();
   if (!created) throw new Error('the silence was not created');
 
+  // The card of a silenced alert extends and removes, it does not silence.
+  await expect(page.getByRole('button', { name: 'Extend' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Silence', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Extend' }).click();
   const ends = ((await dialog.getByText(/^ends /).textContent()) ?? '').replace('ends ', '');
   await dialog.getByRole('button', { name: 'Extend' }).click();

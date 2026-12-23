@@ -197,8 +197,6 @@ test('Silences says when a silence that has not started will', async () => {
   ]);
   // Under the author stands since when it mutes: a start to come is no such time.
   expect(rows()[0]?.map((r) => r[3])).toEqual(['alice', 'bob']);
-  // An update starts at once: extended, it would mute from now.
-  expect(rows()[0]?.map((r) => r[5])).toEqual(['Remove', 'Remove']);
 });
 
 test('Silences tells a silence of years in years', async () => {
@@ -420,24 +418,28 @@ test.each<[string, Silence[]]>([
   expect(document.activeElement).toBe(screen.getByRole('button', { name }));
 });
 
-test('Silences offers to extend only what can end later', async () => {
+test('Silences extends only what can end later and says why not the rest', async () => {
   const ending = (id: string, ends_at: string) => ({ ...active, id, ends_at });
   await open(
     '/silences',
     {
       silences: [
         ending('1', '2026-12-18T18:58:00Z'),
-        // No whole minute is left before the longest end.
+        // Just made for the longest time: not over it, yet no later minute is left.
         ending('2', '2026-12-18T18:59:30Z'),
         ending('3', '2026-12-18T21:00:00Z'),
         own,
         { ...pods, ends_at: '2026-12-18T21:00:00Z' },
+        { ...ending('4', '2026-12-18T18:00:00Z'), state: 'pending' },
       ],
       errors: [],
     },
-    { 'GET /api/v1/settings': () => json(200, { severity_order: [], max_silence: '3h59m' }) },
+    { 'GET /api/v1/settings': () => json(200, { severity_order: [], max_silence: '3h59m30s' }) },
   );
-  expect(rows()[0]?.map((r) => r[5])).toEqual(['ExtendRemove', 'Remove', 'Remove', 'Remove']);
+  const buttons = screen.getAllByRole<HTMLButtonElement>('button', { name: /^Extend: / });
+  const why = (b: HTMLElement) => document.getElementById(b.getAttribute('aria-describedby') ?? '')?.textContent;
+  const over = '3h 59m limit reached';
+  expect(buttons.map((b) => b.disabled && why(b))).toEqual([false, over, over, over, 'not started yet']);
 });
 
 // The link to this very page is not dead: it shows what became of the silence.
@@ -462,14 +464,13 @@ test('Silences names on its buttons what they extend and remove', async () => {
     'CPUThrottlingHigh, severity=info',
     'CPUThrottlingHigh',
   ]);
-  expect(screen.getAllByRole('button', { name: /^Remove/ }).map((b) => b.ariaLabel)).toEqual([
-    'Remove: Deployment shop/checkout and its pods (prod-1, alice)',
-    'Remove: CPUThrottlingHigh, severity=info (prod-2, bob)',
-    'Remove: CPUThrottlingHigh (prod-2, bob)',
-  ]);
-  // The other two end too late to be extended.
-  expect(screen.getAllByRole('button', { name: /^Extend/ }).map((b) => b.ariaLabel)).toEqual([
+  expect(screen.getAllByRole('button', { name: /^(Extend|Remove): / }).map((b) => b.ariaLabel)).toEqual([
     'Extend: Deployment shop/checkout and its pods (prod-1, alice)',
+    'Remove: Deployment shop/checkout and its pods (prod-1, alice)',
+    'Extend: CPUThrottlingHigh, severity=info (prod-2, bob)',
+    'Remove: CPUThrottlingHigh, severity=info (prod-2, bob)',
+    'Extend: CPUThrottlingHigh (prod-2, bob)',
+    'Remove: CPUThrottlingHigh (prod-2, bob)',
   ]);
 });
 

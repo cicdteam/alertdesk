@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import type { Alert, ClusterRow, Silence } from '../api/types';
@@ -15,6 +15,7 @@ import { plain } from '../lib/marks';
 import { endText, shareAlertText } from '../lib/share';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
+import { ExtendButton } from '../silence/ExtendButton';
 import { asListed, halves } from '../silence/pair';
 import { RemoveSilence } from '../silence/RemoveSilence';
 import { SilenceDialog } from '../silence/SilenceDialog';
@@ -26,6 +27,7 @@ export type TopProps = {
   order: string[];
   silences: Silence[]; // the silences of silenced_by
   listed: Silence[]; // every one of the source: the other half of one may not mute the alert
+  loading: boolean; // the silences of silenced_by are not listed yet
   onSilencesChanged: () => void; // a silence of the alert was made, extended or removed
 };
 
@@ -34,13 +36,35 @@ type Dialog = { kind: 'new' } | { kind: 'extend' | 'remove'; silences: ReturnTyp
 // Top is the head of the card: the path to it in the feed, its status, how
 // long it fires or fired and whether it flaps, what fires where as the title
 // (the browser tab takes a shorter one), its other parts each named, its
-// silences and what to do with it: silence actions only with the right.
-export function Top({ alert: a, now, clusterState, order, silences, listed, onSilencesChanged }: TopProps) {
+// silences and what to do with it. With the right, a silence is extended or
+// removed, and an alert without one to show is silenced: silenced_by may name
+// one that has ended since, or that its source fails to list.
+export function Top({ alert: a, now, clusterState, order, silences, listed, loading, onSilencesChanged }: TopProps) {
   const { t } = useTranslation();
   const { me, settings } = useSession();
   const { can_silence } = me;
   const [dialog, setDialog] = useState<Dialog>();
   const close = () => setDialog(undefined);
+  // A silenced alert has other buttons than one that is not: the one that had
+  // the focus goes, and the focus to the first that comes, but not once it is
+  // elsewhere on the page. The alert may come before the list of its silences,
+  // or first as it was, with the button used still there.
+  const top = useRef<HTMLElement>(null);
+  const changed = useRef(false);
+  const done = () => {
+    changed.current = true;
+    onSilencesChanged();
+  };
+  const waiting = a.silenced_by.length > 0 && silences.length === 0;
+  useEffect(() => {
+    if (!changed.current || waiting || top.current?.contains(document.activeElement)) {
+      return;
+    }
+    changed.current = false;
+    if (document.activeElement === document.body) {
+      top.current?.querySelector<HTMLElement>('.line button:enabled')?.focus({ preventScroll: true });
+    }
+  }, [a, waiting]);
   const ns = a.labels.namespace;
   const app = appName(a.app, ns);
   const owner = a.labels.team || a.labels.owner;
@@ -62,7 +86,7 @@ export function Top({ alert: a, now, clusterState, order, silences, listed, onSi
   useTitle(`${titled(a.alertname, a.app || a.node)}, ${a.cluster}`);
   const url = `${location.origin}/a/${a.id}`;
   return (
-    <section className="top">
+    <section className="top" ref={top}>
       <nav className="crumbs" aria-label={t('card.crumbs')}>
         <Link to="/alerts">{t('nav.alerts')}</Link> / <Link to={feedUrl({ cluster: a.cluster })}>{a.cluster}</Link>
         {app ? (
@@ -104,28 +128,16 @@ export function Top({ alert: a, now, clusterState, order, silences, listed, onSi
           </Fragment>
         ))}
       </p>
-      <div className="line">
-        {can_silence && (
-          // A resolved alert may come back, but its silence is not the thing to do.
-          <button
-            type="button"
-            className={a.status === 'firing' ? 'primary' : undefined}
-            onClick={() => setDialog({ kind: 'new' })}
-          >
-            {t('feed.silence')}
-          </button>
-        )}
-        <CopyLink make={() => url} />
-        <ShareButton make={() => shareAlertText(a, url, t)} />
-      </div>
       {silences.map((s) => (
         <div key={s.id} className="line">
           <span className="text">{t('card.silencedBy', { who: s.created_by, time: formatTime(s.ends_at, now) })}</span>
           {can_silence && (
             <>
-              <button type="button" onClick={() => setDialog({ kind: 'extend', silences: halves(s, listed) })}>
-                {t('silence.extend')}
-              </button>
+              <ExtendButton
+                silences={halves(s, listed)}
+                now={now}
+                onClick={() => setDialog({ kind: 'extend', silences: halves(s, listed) })}
+              />
               <button type="button" onClick={() => setDialog({ kind: 'remove', silences: halves(s, listed) })}>
                 {t('silence.remove')}
               </button>
@@ -139,13 +151,25 @@ export function Top({ alert: a, now, clusterState, order, silences, listed, onSi
           )}
         </div>
       ))}
-      {dialog?.kind === 'new' && <SilenceDialog alert={a} onClose={close} onDone={onSilencesChanged} />}
+      <div className="line">
+        {can_silence && !silences.length && !loading && (
+          // A resolved alert may come back, but its silence is not the thing to do.
+          <button
+            type="button"
+            className={a.status === 'firing' ? 'primary' : undefined}
+            onClick={() => setDialog({ kind: 'new' })}
+          >
+            {t('feed.silence')}
+          </button>
+        )}
+        <CopyLink make={() => url} />
+        <ShareButton make={() => shareAlertText(a, url, t)} />
+      </div>
+      {dialog?.kind === 'new' && <SilenceDialog alert={a} onClose={close} onDone={done} />}
       {dialog?.kind === 'extend' && (
-        <SilenceDialog extend={asListed(dialog.silences, listed)} onClose={close} onDone={onSilencesChanged} />
+        <SilenceDialog extend={asListed(dialog.silences, listed)} onClose={close} onDone={done} />
       )}
-      {dialog?.kind === 'remove' && (
-        <RemoveSilence silences={dialog.silences} onClose={close} onDone={onSilencesChanged} />
-      )}
+      {dialog?.kind === 'remove' && <RemoveSilence silences={dialog.silences} onClose={close} onDone={done} />}
       <details>
         <summary>{t('card.labels')}</summary>
         <ul className="labels">

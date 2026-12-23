@@ -920,12 +920,13 @@ const silence = (id: string, p: Partial<Silence> = {}): Silence => ({
   ...p,
 });
 
-test('Card shows the silences of the alert and removes one', async () => {
+test('Card of a silenced alert removes the silence and then offers to silence', async () => {
   const id = '0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40';
   const lists: string[] = [];
   const deleted: string[] = [];
   await open('/a/7', {
-    alert: () => json(200, alert({ state: 'suppressed', silenced_by: [id] })),
+    // The first answer after the removal comes too early to tell of it.
+    alert: () => json(200, alert(deleted.length && calls.alert > 2 ? {} : { state: 'suppressed', silenced_by: [id] })),
     routes: {
       'GET /api/v1/silences': (req) => {
         lists.push(new URL(req.url).search);
@@ -942,16 +943,61 @@ test('Card shows the silences of the alert and removes one', async () => {
   // Once, at the top with its actions.
   expect(screen.getAllByText('alice until 16:00', { exact: false })).toHaveLength(1);
   expect(screen.getByText('silenced by alice until 16:00')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Silence' })).toBe(null);
   expect(screen.getByText('deploy of <b>checkout</b>')).toBeTruthy();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
-  const dialog = screen.getByRole('dialog');
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
-  await tick(0);
+  const remove = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+    await tick(0);
+  };
+  screen.getByRole('button', { name: 'Remove' }).focus();
+  await remove();
   expect(deleted).toEqual([`/api/v1/silences/am-prod-1/${id}`]);
   expect(screen.queryByRole('dialog')).toBe(null);
   expect(calls.alert).toBe(2);
-  expect(lists).toHaveLength(2);
+  await tick(15_000);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Silence' }));
+
+  // Silenced and removed again without the focus on the button, as by a click in
+  // Safari: no later update takes the focus.
+  deleted.length = 0;
+  await tick(15_000);
+  await remove();
+  const main = screen.getByRole('main');
+  expect(document.activeElement).toBe(main);
+  main.blur();
+  await tick(15_000);
+  expect(document.activeElement).toBe(document.body);
+});
+
+// Its silence ended or was removed after the last poll of the alert, or its
+// source fails to list it: without a silence to extend, Silence is what is left.
+test('Card offers to silence a silenced alert none of whose silences is listed', async () => {
+  const [old, id] = ['0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40', '5d1c7e2a-3b4f-4a6e-8d9c-0f1e2a3b4c5d'];
+  let silenced_by = [old];
+  let answer: (r: Response) => void = () => undefined;
+  await open('/a/7', {
+    alert: () => json(200, alert({ state: 'suppressed', silenced_by })),
+    routes: { 'GET /api/v1/silences': () => new Promise<Response>((ok) => (answer = ok)) },
+  });
+  const buttons = () => screen.queryAllByRole('button', { name: /^(Silence|Extend|Remove)$/ }).map((b) => b.textContent);
+  expect(buttons()).toEqual([]);
+  answer(json(503, { error: 'unavailable' }));
+  await tick(0);
+  expect(buttons()).toEqual(['Silence']);
+  await tick(15_000);
+  answer(json(200, { silences: [], errors: [{ source: 'am-prod-1', error: 'alertmanager_unavailable' }] }));
+  await tick(0);
+  expect(buttons()).toEqual(['Silence']);
+
+  // Silenced anew, it waits for a list that has the new silence.
+  silenced_by = [id];
+  await tick(15_000);
+  expect(buttons()).toEqual([]);
+  answer(json(200, { silences: [silence(id)], errors: [] }));
+  await tick(0);
+  expect(buttons()).toEqual(['Extend', 'Remove']);
 });
 
 test('Card extends a silence of the alert', async () => {
@@ -1020,7 +1066,11 @@ test('Card shows the silences of the alert but no silence action to a user witho
     },
   });
   expect(screen.getByText('silenced by alice until 16:00')).toBeTruthy();
-  expect(screen.queryAllByRole('button', { name: /^(Silence|Extend|Remove)/ })).toEqual([]);
+  const actions = () => screen.queryAllByRole('button', { name: /^(Silence|Extend|Remove)/ });
+  expect(actions()).toEqual([]);
+  cleanup();
+  await open('/a/7', { routes: cannotSilence });
+  expect(actions()).toEqual([]);
 });
 
 // The history counts the alert in its app or on its node, not one pod: its

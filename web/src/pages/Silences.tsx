@@ -13,8 +13,9 @@ import { formatDuration, formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
+import { ExtendButton } from '../silence/ExtendButton';
 import { Chips } from '../silence/Matchers';
-import { asListed, earliestEnd, halves, longestSilence } from '../silence/pair';
+import { asListed, halves } from '../silence/pair';
 import { RemoveSilence } from '../silence/RemoveSilence';
 import { SilenceDialog } from '../silence/SilenceDialog';
 import { titledRows, type Title } from '../silence/title';
@@ -90,8 +91,8 @@ function Muted({ row }: { row: Row }) {
   );
 }
 
-// SilenceRow is a row of SilenceTable; a user with the right may remove it, and
-// extend it once it has started and while it can still end later.
+// SilenceRow is a row of SilenceTable; a user with the right may extend and
+// remove it.
 function SilenceRow({
   row,
   title,
@@ -104,14 +105,11 @@ function SilenceRow({
   onAct: (action: Action) => void;
 }) {
   const { t } = useTranslation();
-  const { me, settings } = useSession();
+  const { me } = useSession();
   const [s, pods] = row;
   const { before, name, after } = title;
   const where = s.cluster || s.source;
-  // An update starts at once: one that has not started would mute from now.
-  const extendable =
-    s.state !== 'pending' && earliestEnd(row, now.getTime()) <= now.getTime() + longestSilence(settings);
-  const actions: Action[] = extendable ? ['extend', 'remove'] : ['remove'];
+  const what = { what: before + name + after, where, who: s.created_by };
   return (
     <tr role="row" data-ids={row.map((x) => x.id).join(' ')}>
       <td role="cell">
@@ -167,16 +165,10 @@ function SilenceRow({
       {me.can_silence && (
         <td role="cell">
           <div className="actions">
-            {actions.map((action) => (
-              <button
-                key={action}
-                type="button"
-                aria-label={t(`silences.${action}`, { what: before + name + after, where, who: s.created_by })}
-                onClick={() => onAct(action)}
-              >
-                {t(`silence.${action}`)}
-              </button>
-            ))}
+            <ExtendButton silences={row} now={now} label={t('silences.extend', what)} onClick={() => onAct('extend')} />
+            <button type="button" aria-label={t('silences.remove', what)} onClick={() => onAct('remove')}>
+              {t('silence.remove')}
+            </button>
           </div>
         </td>
       )}
@@ -275,7 +267,7 @@ export function Silences() {
   };
   useEffect(() => {
     if (changed.current && document.activeElement === document.body) {
-      const button = document.querySelector<HTMLElement>(`[data-ids~="${changed.current.id}"] .actions button`);
+      const button = document.querySelector<HTMLElement>(`[data-ids~="${changed.current.id}"] .actions button:enabled`);
       if (button) {
         button.focus();
       } else {

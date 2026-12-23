@@ -3,7 +3,7 @@
 
 import type { TFunction } from 'i18next';
 import type { Alert, Context, Earlier, LogView, PodsView, PodView, Summary, Terminated } from '../api/types';
-import { usualFrom } from './feed';
+import { unsilenced, usualFrom } from './feed';
 import { formatDuration } from './format';
 import { crashParts, deployNear } from './hint';
 
@@ -139,7 +139,7 @@ export function findings(a: Alert, ctx: Context | undefined, t: TFunction, snap:
   const e = ctx?.earlier;
   add('earlier', e?.count ? [t('findings.times', { count: e.count }), ...usually(e, t)].join(', ') : undefined);
   // Who silenced it until when is at the top of the card, with its actions.
-  if (a.status === 'firing' && !a.silenced_by.length) {
+  if (unsilenced(a)) {
     add('silenced', t('findings.no'));
   }
   return rows;

@@ -626,8 +626,13 @@ const groupSilence = (title: string) => within(head(title)).queryByRole('button'
 const inShop = (p: Partial<Alert> & Pick<Alert, 'id'>) =>
   makeAlert({ ...p, labels: { namespace: 'shop', ...p.labels } });
 
+// The preset is of an alert to silence, not of the newest one, silenced already.
 test('Feed silences a group of one alert with the app preset', async () => {
-  const items = [inShop({ id: 2, starts_at: '2026-12-18T14:30:00Z' }), inShop({ id: 1 })];
+  const items = [
+    inShop({ id: 3, starts_at: '2026-12-18T14:40:00Z', silenced_by: ['s1'] }),
+    inShop({ id: 2, starts_at: '2026-12-18T14:30:00Z' }),
+    inShop({ id: 1 }),
+  ];
   await load('/alerts', () => json(200, page(items)), silenceRoutes);
   fireEvent.click(silenceGroup('shop/api'));
   await tick(0);
@@ -666,13 +671,20 @@ test('Feed offers no group Silence on an app group without a namespace', async (
   expect(silenceGroup('shop/web')).toBeTruthy();
 });
 
-// A group with nothing firing has nothing to silence.
-test('Feed offers the group Silence only on a group with firing rows, named by the group', async () => {
-  const items = [inShop({ id: 1 }), resolved(2, '13:00', '13:30', { app: 'web', labels: { namespace: 'shop' } })];
+// A group whose firing alerts are all silenced has nothing to silence.
+test('Feed offers the group Silence only on a group with alerts to silence, named by the group', async () => {
+  const items = [
+    inShop({ id: 1 }),
+    inShop({ id: 3, silenced_by: ['s1'] }),
+    resolved(2, '13:00', '13:30', { app: 'web', labels: { namespace: 'shop' } }),
+    inShop({ id: 4, app: 'web', silenced_by: ['s1'] }),
+    inShop({ id: 5, app: 'cart', deployment: 'cart', silenced_by: ['s1'] }),
+  ];
   await load('/alerts', () => json(200, page(items)));
   expect(groupSilence('shop/api')?.getAttribute('aria-label')).toBe('Silence shop/api');
   expect(groupSilence('shop/api')?.title).toBe('Silence shop/api');
   expect(groupSilence('shop/web')).toBe(null);
+  expect(groupSilence('shop/cart')).toBe(null);
 });
 
 test('Feed offers no group Silence without app or node, only the row one', async () => {
@@ -697,11 +709,16 @@ test('Feed names the alert and its pod, else node, else app in the Silence of a 
   ]);
 });
 
-test('Feed offers no Silence on a resolved row', async () => {
-  const items = [makeAlert({ id: 1 }), makeAlert({ id: 2, status: 'resolved', ends_at: '2026-12-18T14:20:00Z' })];
+test('Feed offers no Silence on a resolved or a silenced row', async () => {
+  const items = [
+    makeAlert({ id: 1 }),
+    makeAlert({ id: 2, status: 'resolved', ends_at: '2026-12-18T14:20:00Z' }),
+    makeAlert({ id: 3, silenced_by: ['s1'] }),
+  ];
   await load('/alerts?group=none', () => json(200, page(items)));
   expect(within(row(1) as HTMLElement).queryByRole('button', { name: /^Silence/ })).toBeTruthy();
   expect(within(row(2) as HTMLElement).queryByRole('button', { name: /^Silence/ })).toBe(null);
+  expect(within(row(3) as HTMLElement).queryByRole('button', { name: /^Silence/ })).toBe(null);
 });
 
 // The pods' alerts do not name the deployment: the snapshot does.
