@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -106,13 +108,19 @@ func Open(ctx context.Context, databaseURL string, opts ...Option) (*Store, erro
 // ends. What it refuses for another reason than a restart, such as a wrong
 // password, is an error at once.
 func (s *Store) waitReady(ctx context.Context) error {
+	cc := s.connConfig
 	for {
-		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		// Longer than a connect, so a silent first host does not hide the next one.
+		pctx, cancel := context.WithTimeout(ctx, cc.ConnectTimeout+5*time.Second)
 		err := s.Ping(pctx)
 		cancel()
 		var refused *pgconn.PgError
 		if err == nil || errors.As(err, &refused) && !slices.Contains(restarting, refused.Code) {
 			return err
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			// The pool returns the bare error of the context.
+			err = fmt.Errorf("no answer from %s: %w", net.JoinHostPort(cc.Host, strconv.Itoa(int(cc.Port))), err)
 		}
 		slog.Warn("waiting for the database", "err", err)
 		select {

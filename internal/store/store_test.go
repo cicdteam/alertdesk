@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -212,6 +213,26 @@ func TestOpenWaitsForTheDatabase(t *testing.T) {
 			}
 			s.Close()
 		})
+	}
+}
+
+// The pool gives up with the bare error of the context.
+func TestOpenNamesTheSilentServer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	addr := ln.Addr().String()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	s, err := store.Open(ctx, "postgres://alertdesk:secret@"+addr+"/alertdesk?sslmode=disable")
+	if err == nil {
+		s.Close()
+		t.Fatal("Open() = nil, want an error once the context ends")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), addr) {
+		t.Errorf("Open() = %v, want context.DeadlineExceeded with the address %s", err, addr)
 	}
 }
 
