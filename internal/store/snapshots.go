@@ -363,15 +363,18 @@ func (s *Store) SnapshotQueueLength(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// deleteOrphanSnapshots removes snapshots older than cutoff that no alert references.
-func (s *Store) deleteOrphanSnapshots(ctx context.Context, cutoff time.Time) error {
+// DeleteOrphanSnapshots removes snapshots taken before cutoff that no alert
+// references. It returns how many it removed, also next to an error.
+func (s *Store) DeleteOrphanSnapshots(ctx context.Context, cutoff time.Time) (int64, error) {
+	var total int64
 	for {
-		n, err := s.deleteOrphanBatch(ctx, cutoff)
+		locked, n, err := s.deleteOrphanBatch(ctx, cutoff)
+		total += n
 		if err != nil {
-			return fmt.Errorf("deleting orphan snapshots: %w", err)
+			return total, fmt.Errorf("deleting orphan snapshots: %w", err)
 		}
-		if n < deleteBatch {
-			return nil
+		if locked < deleteBatch {
+			return total, nil
 		}
 	}
 }
@@ -381,30 +384,31 @@ func (s *Store) deleteOrphanSnapshots(ctx context.Context, cutoff time.Time) err
 // CompleteSnapshotJob that shared one after the first read either committed
 // its link before the lock (seen here) or waits for this transaction and
 // finds the snapshot gone. One statement would delete on its first read and
-// null the new link. It returns how many it locked.
-func (s *Store) deleteOrphanBatch(ctx context.Context, cutoff time.Time) (int, error) {
+// null the new link.
+func (s *Store) deleteOrphanBatch(ctx context.Context, cutoff time.Time) (locked int, deleted int64, err error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("beginning transaction: %w", err)
+		return 0, 0, fmt.Errorf("beginning transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	const orphan = `NOT EXISTS (SELECT 1 FROM alerts a WHERE a.snapshot_id = x.id)`
 	rows, err := tx.Query(ctx, `SELECT id FROM snapshots x WHERE taken_at < $1 AND `+orphan+`
 		ORDER BY id LIMIT $2 FOR UPDATE`, cutoff, deleteBatch)
 	if err != nil {
-		return 0, fmt.Errorf("locking: %w", err)
+		return 0, 0, fmt.Errorf("locking: %w", err)
 	}
 	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	if err != nil {
-		return 0, fmt.Errorf("reading: %w", err)
+		return 0, 0, fmt.Errorf("reading: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM snapshots x WHERE id = ANY($1) AND `+orphan, ids); err != nil {
-		return 0, fmt.Errorf("deleting: %w", err)
+	tag, err := tx.Exec(ctx, `DELETE FROM snapshots x WHERE id = ANY($1) AND `+orphan, ids)
+	if err != nil {
+		return 0, 0, fmt.Errorf("deleting: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("committing: %w", err)
+		return 0, 0, fmt.Errorf("committing: %w", err)
 	}
-	return len(ids), nil
+	return len(ids), tag.RowsAffected(), nil
 }
 
 // MoveSnapshotJob re-files a claimed job under another cluster and releases its

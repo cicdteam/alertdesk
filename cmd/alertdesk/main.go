@@ -40,11 +40,8 @@ import (
 var version = "dev"
 
 const (
-	startupTimeout      = 2 * time.Minute
-	shutdownTimeout     = 15 * time.Second
-	retentionEvery      = time.Hour
-	retentionFirst      = 30 * time.Second
-	retentionRunTimeout = 5 * time.Minute
+	startupTimeout  = 2 * time.Minute
+	shutdownTimeout = 15 * time.Second
 )
 
 func main() {
@@ -94,6 +91,7 @@ func run(cfgPath string) error {
 		Name: "alertdesk_leader", Help: "1 while this replica is the leader.",
 	})
 	reg.MustRegister(leaderGauge)
+	retentionM := newRetentionMetrics(reg)
 	poller, err := ingest.NewPoller(cfg, st, m)
 	if err != nil {
 		return err
@@ -137,7 +135,7 @@ func run(cfgPath string) error {
 		wg.Go(func() { poller.Run(ctx) })
 		wg.Go(func() { rulesPoller.Run(ctx) })
 		wg.Go(func() { capturer.Run(ctx) })
-		wg.Go(func() { retentionLoop(ctx, st, cfg.Retention, retentionFirst) })
+		wg.Go(func() { retentionLoop(ctx, st, retentionM, cfg.Retention, retentionFirst) })
 		wg.Wait()
 		slog.Info("stopped leading")
 	}
@@ -315,46 +313,5 @@ func newServer(addr string, h http.Handler) *http.Server {
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
-	}
-}
-
-type retentionStore interface {
-	Now(ctx context.Context) (time.Time, error)
-	DeleteResolvedBefore(ctx context.Context, cutoff time.Time) (int64, error)
-	DeleteExpiredAuth(ctx context.Context) (sessions, failures int64, err error)
-}
-
-// retentionLoop deletes resolved alerts older than retention, expired sessions
-// and old login failures until ctx ends. The first run comes after first.
-func retentionLoop(ctx context.Context, st retentionStore, retention, first time.Duration) {
-	t := time.NewTimer(first)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
-		rctx, cancel := context.WithTimeout(ctx, retentionRunTimeout)
-		now, err := st.Now(rctx)
-		if err == nil {
-			var n int64
-			n, err = st.DeleteResolvedBefore(rctx, now.Add(-retention))
-			if err == nil && n > 0 {
-				slog.Info("deleted resolved alerts past retention", "count", n)
-			}
-		}
-		if err == nil {
-			var sessions, failures int64
-			sessions, failures, err = st.DeleteExpiredAuth(rctx)
-			if err == nil && sessions+failures > 0 {
-				slog.Info("deleted expired sessions and login failures", "sessions", sessions, "failures", failures)
-			}
-		}
-		cancel()
-		if err != nil && ctx.Err() == nil {
-			slog.Error("retention run failed", "err", err)
-		}
-		t.Reset(retentionEvery)
 	}
 }

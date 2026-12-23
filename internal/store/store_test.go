@@ -32,6 +32,13 @@ func TestMigrateIdempotent(t *testing.T) {
 	}
 }
 
+func TestDatabaseSize(t *testing.T) {
+	s := storetest.New(t)
+	if n, err := s.DatabaseSize(context.Background()); err != nil || n <= 0 {
+		t.Errorf("DatabaseSize() = %d, %v, want > 0, nil", n, err)
+	}
+}
+
 func TestMigrateConcurrent(t *testing.T) {
 	s := storetest.New(t)
 	ctx := context.Background()
