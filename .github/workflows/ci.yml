@@ -29,6 +29,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # A key of its own: the jobs share the one of go.mod, and the first
+          # to end, chart, saves a cache with next to nothing built. The
+          # Makefile has the versions of the tools built here.
+          cache-dependency-path: |
+            go.sum
+            Makefile
+      # Go drops what it has not used for 5 days, by the times of the files, and
+      # the restored ones have those of the day the cache was saved.
+      - name: Keep the restored build cache
+        run: mkdir -p "$(go env GOCACHE)" && date +%s > "$(go env GOCACHE)/trim.txt"
       - name: Format
         run: make fmt && git diff --exit-code
       - run: make vet lint vuln
