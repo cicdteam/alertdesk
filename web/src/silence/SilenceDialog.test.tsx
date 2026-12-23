@@ -115,7 +115,7 @@ async function show(
   return { onClose, onDone };
 }
 
-const submit = () => screen.getByRole('button', { name: /^(Create|Update) silence$/ }) as HTMLButtonElement;
+const submit = () => screen.getByRole('button', { name: /^(Create silence|Extend)$/ }) as HTMLButtonElement;
 
 const comment = (text: string) =>
   fireEvent.change(screen.getByLabelText('Comment (required)'), { target: { value: text } });
@@ -419,7 +419,7 @@ test('SilenceDialog says the user may not silence when the server forbids it', a
 
 test('SilenceDialog says when the silence to extend is gone', async () => {
   const { onClose } = await show({ extend: [existing], creates: [() => json(404, { error: 'not found' })] });
-  const update = screen.getByRole('button', { name: 'Update silence' }) as HTMLButtonElement;
+  const update = screen.getByRole('button', { name: 'Extend' }) as HTMLButtonElement;
   fireEvent.click(update);
   await tick(0);
   expect(screen.getByText('This silence no longer exists: reload the page.')).toBeTruthy();
@@ -475,7 +475,7 @@ test('SilenceDialog extends a silence until a given time', async () => {
 
   fireEvent.change(screen.getByLabelText('Extend'), { target: { value: 'until' } });
   fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2026-12-18T18:30' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Update silence' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Extend' }));
   await tick(0);
   expect(sent.create).toEqual([
     {

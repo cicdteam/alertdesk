@@ -489,7 +489,6 @@
     },
     "understand": "I understand",
     "create": "Create silence",
-    "update": "Update silence",
     "unavailable": "Alertmanager is unavailable",
     "mayExist": "Alertmanager did not confirm. The silence may have been created: check the Silences page before trying again.",
     "mayExtend": "Alertmanager did not confirm the extension. Check when the silence ends before trying again.",

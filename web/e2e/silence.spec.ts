@@ -121,7 +121,7 @@ test('extend keeps the end, from the card and from the row', async ({ page, requ
 
   await page.getByRole('button', { name: 'Extend' }).click();
   const ends = ((await dialog.getByText(/^ends /).textContent()) ?? '').replace('ends ', '');
-  await dialog.getByRole('button', { name: 'Update silence' }).click();
+  await dialog.getByRole('button', { name: 'Extend' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('main').getByText(new RegExp(`^silenced by .* until ${ends}$`))).toBeVisible();
   // Alertmanager replaces the silence: one active, an hour past the old end.
@@ -133,7 +133,7 @@ test('extend keeps the end, from the card and from the row', async ({ page, requ
   const row = rowOf(page, comment);
   await row.getByRole('button', { name: 'Extend' }).click();
   const later = ((await dialog.getByText(/^ends /).textContent()) ?? '').replace('ends ', '');
-  await dialog.getByRole('button', { name: 'Update silence' }).click();
+  await dialog.getByRole('button', { name: 'Extend' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(row.getByText(`until ${later}`, { exact: true })).toBeVisible();
   // The row is a new one, of the new id.

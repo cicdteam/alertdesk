@@ -421,7 +421,7 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
       )}
       <p className="line">
         <button type="button" className="primary" disabled={!ready} aria-describedby={blocked && blockedId} onClick={submit}>
-          {t(extend ? 'silence.update' : 'silence.create')}
+          {t(extend ? 'silence.extend' : 'silence.create')}
         </button>
         <button type="button" disabled={sending} aria-describedby={sending ? blockedId : undefined} onClick={close}>
           {t('dialog.cancel')}

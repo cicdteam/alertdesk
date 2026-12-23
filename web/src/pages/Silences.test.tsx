@@ -413,7 +413,7 @@ test.each<[string, Silence[]]>([
   await click(name);
   ends_at = '2026-12-18T17:45:00Z';
   await tick(15_000);
-  await click('Update silence');
+  await click('Extend');
   expect(sent.map((x) => [x.id, x.ends_at])).toEqual(silences.map((s) => [s.id, '2026-12-18T18:45:00.000Z']));
   expect(screen.queryByRole('dialog')).toBe(null);
   expect(rows()[0]?.map((r) => r[4])).toEqual(['2h 59m leftuntil 18:00', '3h 44m leftuntil 18:45']);
@@ -444,7 +444,7 @@ test('Silences offers to extend only what can end later', async () => {
 test('Silences closes a dialog not confirmed by its link and lists the silences again', async () => {
   await open('/silences', { silences: [active], errors: [] }, extending(() => json(503, { may_exist: true })));
   await click(/^Extend: /);
-  await click('Update silence');
+  await click('Extend');
   expect(calls.list).toHaveLength(1);
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('link', { name: 'Silences' }));
   await tick(0);
