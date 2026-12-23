@@ -9,8 +9,10 @@ import { matcherText } from './Matchers';
 // Title is a name with the words around it.
 export type Title = { before: string; name: string; after: string };
 
-// Row is one silence, or the two of a deployment as halves has them.
+// Muted is what a title is made of.
 type Muted = Pick<Silence, 'source' | 'cluster' | 'matchers'>;
+
+// Row is one silence, or the two of a deployment as halves has them.
 type Row = [Muted, ...Muted[]];
 
 // written is texts as a title goes on with them.
@@ -25,11 +27,11 @@ export function silenceTitle([{ cluster, matchers }, pods]: Row, settings: Setti
   const names = (m: Matcher) => m.is_equal && !m.is_regex && m.value !== '';
   const labels = Object.fromEntries(matchers.filter(names).map((m) => [m.name, m.value]));
 
-  // from is the label that tells l of what is silenced, as own reads them: with
-  // an exported namespace the app is that of the exporter.
+  // from is the label that tells l of what is silenced, as own reads them.
   const from = (l: string) => (labels[`exported_${l}`] ? `exported_${l}` : l);
   const namespace = labels[from('namespace')];
   const appLabels = settings.app_labels ?? [];
+  // With an exported namespace the app is that of the exporter, as in own.
   const app = labels.exported_namespace ? undefined : appLabels.find((l) => labels[l]);
   const [kind, bare] =
     subject({ labels, node: labels.node ?? '' }, settings.reporter_containers) ??
