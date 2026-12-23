@@ -1619,7 +1619,7 @@ func TestUpsertMoreThanOneChunk(t *testing.T) {
 	if len(res) != n {
 		t.Fatalf("UpsertAlerts() returned %d results, want %d", len(res), n)
 	}
-	for _, i := range []int{0, 99, 100, n - 1} {
+	for i := range batch {
 		if g := get(t, s, res[i].ID); g.Fingerprint != batch[i].Fingerprint {
 			t.Errorf("result %d fingerprint = %s, want %s", i, g.Fingerprint, batch[i].Fingerprint)
 		}
