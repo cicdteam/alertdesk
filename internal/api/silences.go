@@ -424,7 +424,12 @@ func (a *silenceAPI) muted(src config.Source, ss []silence.Silence, polled time.
 		}
 	}
 	for _, s := range ss {
-		if s.State != "active" || polled.Before(s.StartsAt) || (n == 0 && a.mayMuteUnstored(s.Matchers, src)) {
+		if s.State != "active" || polled.Before(s.StartsAt) {
+			return nil
+		}
+		// A poll is recorded at its end, up to a poll_interval after it read the
+		// alerts: one that read them before s began finds nothing muted by s.
+		if n == 0 && (polled.Before(s.StartsAt.Add(a.cfg.PollInterval)) || a.mayMuteUnstored(s.Matchers, src)) {
 			return nil
 		}
 	}

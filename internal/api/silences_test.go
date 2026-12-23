@@ -479,6 +479,8 @@ func TestListSilencesMuted(t *testing.T) {
 			future,
 			started(list("begun at the poll", highCPU), polled),
 			started(list("begun since the poll", highCPU), polled.Add(time.Second)),
+			started(list("zero read since it began", highCPU), polled.Add(-time.Minute)),
+			started(list("zero maybe read before it began", highCPU), polled.Add(-59*time.Second)),
 			// Of a pair the later start counts.
 			list("early half", shop, m("deployment", "api")),
 			started(list("late half", shop, pods("api")), polled.Add(time.Second)),
@@ -503,7 +505,7 @@ func TestListSilencesMuted(t *testing.T) {
 		muted: []store.MutedCount{
 			{Source: "prod-1", SilencedBy: []string{"own"}, N: 1},
 			{Source: "prod-1", SilencedBy: []string{"pods"}, N: 2},
-			{Source: "prod-1", SilencedBy: []string{"one", "own", "pods"}, N: 4},
+			{Source: "prod-1", SilencedBy: []string{"one", "own", "pods", "begun at the poll"}, N: 4},
 			{Source: "prod-1", SilencedBy: []string{"pending", "begun since the poll", "early half", "late half"}, N: 8},
 			{Source: "prod-2", SilencedBy: []string{"one", "stale"}, N: 16},
 			{Source: "prod-4", SilencedBy: []string{"part"}, N: 32},
@@ -517,7 +519,7 @@ func TestListSilencesMuted(t *testing.T) {
 				Muted      *int
 			}
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 || len(got.Silences) != 17 {
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 || len(got.Silences) != 19 {
 			t.Fatalf("status = %d, %d silences, body %s", w.Code, len(got.Silences), w.Body)
 		}
 		out := map[string]int{}
@@ -530,7 +532,7 @@ func TestListSilencesMuted(t *testing.T) {
 	}
 	want := map[string]int{
 		"prod-1 own": 7, "prod-1 pods": 7, "prod-1 one": 4, "prod-1 zero": 0, "prod-1 zero of a namespace": 0,
-		"prod-1 begun at the poll": 0, "prod-4 part": 32,
+		"prod-1 begun at the poll": 4, "prod-1 zero read since it began": 0, "prod-4 part": 32,
 	}
 	if diff := cmp.Diff(want, muted()); diff != "" {
 		t.Errorf("muted mismatch (-want +got):\n%s", diff)
