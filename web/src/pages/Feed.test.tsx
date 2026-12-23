@@ -626,8 +626,13 @@ const groupSilence = (title: string) => within(head(title)).queryByRole('button'
 const inShop = (p: Partial<Alert> & Pick<Alert, 'id'>) =>
   makeAlert({ ...p, labels: { namespace: 'shop', ...p.labels } });
 
+// The preset is of an alert to silence, not of the newest one, silenced already.
 test('Feed silences a group of one alert with the app preset', async () => {
-  const items = [inShop({ id: 2, starts_at: '2026-12-18T14:30:00Z' }), inShop({ id: 1 })];
+  const items = [
+    inShop({ id: 3, starts_at: '2026-12-18T14:40:00Z', silenced_by: ['s1'] }),
+    inShop({ id: 2, starts_at: '2026-12-18T14:30:00Z' }),
+    inShop({ id: 1 }),
+  ];
   await load('/alerts', () => json(200, page(items)), silenceRoutes);
   fireEvent.click(silenceGroup('shop/api'));
   await tick(0);

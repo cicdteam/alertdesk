@@ -168,6 +168,7 @@ function GroupView({
   // An app group whose rows to silence are of one deployment, as their
   // snapshots found it, is silenced whole.
   const loud = g.rows.filter(unsilenced);
+  const [next] = loud;
   const ofDeployment = mode === 'app' ? loud.filter((a) => a.deployment) : [];
   const [whole] = new Set(ofDeployment.map((a) => a.deployment)).size === 1 ? ofDeployment : [];
   // Else the app or node preset of a row is the group key when the group holds
@@ -218,11 +219,11 @@ function GroupView({
               onClick={() => onSilence({ alert: whole, preset: 'deployment' })}
             />
           )}
-          {can_silence && !whole && first && preset && loud.length > 0 && (
+          {can_silence && !whole && next && preset && (
             <SilenceButton
               end
               label={t('feed.silenceGroup', { title: g.title })}
-              onClick={() => onSilence({ alert: first, preset })}
+              onClick={() => onSilence({ alert: next, preset })}
             />
           )}
         </div>
