@@ -9,6 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +29,9 @@ var safetyDefaults = [...][2]string{
 	{"tcp_keepalives_interval", "10"},
 	{"tcp_keepalives_count", "3"},
 }
+
+// restarting are the SQLSTATEs of a server that shuts down, crashed or starts up.
+var restarting = []string{"57P01", "57P02", "57P03"}
 
 // Store is a Postgres-backed alert store. It is safe for concurrent use.
 type Store struct {
@@ -45,8 +51,8 @@ func WithLockConns(n int) Option {
 	return func(o *options) { o.lockConns = min(max(n, 1), 1024) }
 }
 
-// Open parses databaseURL, applies connection safety defaults, connects and
-// pings. The caller must Close the Store.
+// Open parses databaseURL, applies connection safety defaults and waits until the
+// database answers or ctx ends. The caller must Close the Store.
 func Open(ctx context.Context, databaseURL string, opts ...Option) (*Store, error) {
 	o := options{lockConns: 4}
 	for _, f := range opts {
@@ -90,13 +96,39 @@ func Open(ctx context.Context, databaseURL string, opts ...Option) (*Store, erro
 		return nil, fmt.Errorf("creating lock pool: %w", err)
 	}
 	s := &Store{pool: pool, locks: locks, connConfig: cc}
-	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := s.Ping(pctx); err != nil {
+	if err := s.waitReady(ctx); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("connecting to database: %w", err)
 	}
 	return s, nil
+}
+
+// waitReady returns nil once the database answers. Installed or restarted
+// together with alertdesk it may come up later, so it is asked again until ctx
+// ends. What it refuses for another reason than a restart, such as a wrong
+// password, is an error at once.
+func (s *Store) waitReady(ctx context.Context) error {
+	cc := s.connConfig
+	for {
+		// Longer than a connect, so a silent first host does not hide the next one.
+		pctx, cancel := context.WithTimeout(ctx, cc.ConnectTimeout+5*time.Second)
+		err := s.Ping(pctx)
+		cancel()
+		var refused *pgconn.PgError
+		if err == nil || errors.As(err, &refused) && !slices.Contains(restarting, refused.Code) {
+			return err
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			// The pool returns the bare error of the context.
+			err = fmt.Errorf("no answer from %s: %w", net.JoinHostPort(cc.Host, strconv.Itoa(int(cc.Port))), err)
+		}
+		slog.Warn("waiting for the database", "err", err)
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // Ping checks that the database is reachable.

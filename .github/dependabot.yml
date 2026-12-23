@@ -43,3 +43,10 @@ updates:
     groups:
       dev-stack:
         update-types: [minor, patch]
+
+  # The chart of the bundled Postgres. Not its image: Dependabot does not read
+  # postgres.image in values.yaml, minor releases of Postgres go in by hand.
+  - package-ecosystem: helm
+    directory: /deploy/helm/alertdesk
+    schedule:
+      interval: weekly

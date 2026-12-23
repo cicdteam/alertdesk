@@ -42,6 +42,14 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+          {{- if .Values.postgres.enabled }}
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "postgres.secretName" .Subcharts.postgres }}
+                  key: {{ include "postgres.adminPasswordKey" .Subcharts.postgres }}
+          {{- end }}
           {{- if or .Values.existingSecret .Values.secretEnv }}
           envFrom:
             {{- with .Values.existingSecret }}
@@ -60,7 +68,7 @@ spec:
             - name: metrics
               containerPort: 9090
             {{- end }}
-          # Startup runs the migrations, bounded at 2 min.
+          # Startup waits for the database and runs the migrations, together at most 2 min.
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5

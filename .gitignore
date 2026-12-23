@@ -2,6 +2,7 @@ bin/
 coverage.out
 go.work*
 deploy/dev/clusters/
+deploy/helm/alertdesk/charts/
 internal/auth/testdata/*.pem
 web/dist/*
 !web/dist/.keep

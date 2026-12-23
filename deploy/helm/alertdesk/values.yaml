@@ -6,7 +6,8 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# The alertdesk configuration (see docs/ in the repository). Required. Put secrets in a Secret
+# The alertdesk configuration (see docs/ in the repository). Required, without
+# database_url when postgres.enabled. Put secrets in a Secret
 # and reference them as ${NAME}: alertdesk expands them from its environment.
 config: {}
 
@@ -14,6 +15,34 @@ config: {}
 existingSecret: ""
 # The same, kept in a Secret this chart owns (<release>-secret-env).
 secretEnv: {}
+
+# A Postgres in this release, for config without database_url: one pod with a
+# volume, no replica, no backups (see docs/database.md). The values are those of
+# https://github.com/CloudPirates-io/helm-charts/tree/main/charts/postgres.
+postgres:
+  enabled: false
+  image:
+    # A new major version does not start on the data of the old one.
+    tag: "18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
+    # The digest never changes: a restart must not need the registry.
+    imagePullPolicy: IfNotPresent
+  auth:
+    username: alertdesk
+    database: alertdesk
+    # Required, one of the two. Used when the volume is empty: do not change it
+    # later (docs/database.md).
+    password: ""
+    existingSecret: "" # its key postgres-password
+  persistence:
+    size: 8Gi # cannot be changed later
+    storageClass: "" # "": the cluster's default
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
 
 # Files alertdesk reads: kubeconfigs, CA files.
 extraVolumes: []

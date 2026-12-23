@@ -1,12 +1,19 @@
 # Install
 
-alertdesk runs in Kubernetes >= 1.30 from the chart `oci://ghcr.io/cicdteam/charts/alertdesk`, with the image `ghcr.io/cicdteam/alertdesk` (amd64 and arm64) of the same version; [releases](https://github.com/cicdteam/alertdesk/releases) list the versions. To run your own build, `make image`, push it to your registry and set `image.repository` and `image.tag`. It needs a Postgres of its own: the chart does not ship one (see [Database](database.md)). Two replicas run by default, both serving the UI and the webhook; one of them is the leader that polls (see [Monitoring alertdesk](monitoring.md)).
+alertdesk runs in Kubernetes >= 1.30 from the chart `oci://ghcr.io/cicdteam/charts/alertdesk`, with the image `ghcr.io/cicdteam/alertdesk` (amd64 and arm64) of the same version; [releases](https://github.com/cicdteam/alertdesk/releases) list the versions. To run your own build, `make image`, push it to your registry and set `image.repository` and `image.tag`. It keeps its state in Postgres: yours, or one the chart brings with `postgres.enabled` (see [Database](database.md)). Two replicas run by default, both serving the UI and the webhook; one of them is the leader that polls (see [Monitoring alertdesk](monitoring.md)).
 
 1. In every cluster alertdesk should snapshot, apply the read-only access (see [Kubernetes access](kubernetes.md)). This also creates the namespace `alertdesk` in the cluster alertdesk itself runs in:
 
         kubectl apply -f https://github.com/cicdteam/alertdesk/releases/latest/download/rbac.yaml
 
-2. Put the secrets into a Secret. Every key becomes an environment variable of alertdesk, and the configuration refers to it as `${NAME}`:
+2. To use the chart's own Postgres, skip this step unless you have other secrets. In step 4 leave out `database_url` (and `existingSecret`, without other secrets) and add, next to `config` and not in it:
+
+        postgres:
+          enabled: true
+          auth:
+            password: "<password>"
+
+   Otherwise put the secrets into a Secret. Every key becomes an environment variable of alertdesk, and the configuration refers to it as `${NAME}`:
 
         kubectl -n alertdesk create secret generic alertdesk-env \
           --from-literal=DATABASE_URL='postgres://alertdesk:<password>@db.example.com:5432/alertdesk?sslmode=verify-full&pool_max_conns=10'

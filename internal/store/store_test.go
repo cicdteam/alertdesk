@@ -6,16 +6,20 @@ package store_test
 import (
 	"context"
 	"errors"
+	"io"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/cicdteam/alertdesk/internal/store"
 	"github.com/cicdteam/alertdesk/internal/store/storetest"
@@ -188,4 +192,98 @@ func TestMigrateNamesDeployments(t *testing.T) {
 			t.Errorf("%s: summary differs from %s", tt.key, tt.want)
 		}
 	}
+}
+
+// Installed together with its database, alertdesk starts first.
+func TestOpenWaitsForTheDatabase(t *testing.T) {
+	base := storetest.URL(t, storetest.New(t))
+	for _, tt := range []struct{ name, code string }{
+		{name: "no answer yet"},
+		{name: "starting up", code: "57P03"},
+		{name: "shut down by an administrator", code: "57P01"},
+		{name: "shut down by a crash", code: "57P02"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			s, err := store.Open(ctx, lateDatabase(t, base, tt.code))
+			if err != nil {
+				t.Fatalf("Open() = %v, want nil once the server is up", err)
+			}
+			s.Close()
+		})
+	}
+}
+
+// The pool gives up with the bare error of the context.
+func TestOpenNamesTheSilentServer(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	addr := ln.Addr().String()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	s, err := store.Open(ctx, "postgres://alertdesk:secret@"+addr+"/alertdesk?sslmode=disable")
+	if err == nil {
+		s.Close()
+		t.Fatal("Open() = nil, want an error once the context ends")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), addr) {
+		t.Errorf("Open() = %v, want context.DeadlineExceeded with the address %s", err, addr)
+	}
+}
+
+// lateDatabase returns databaseURL behind a proxy that drops the first
+// connection, with an error of that SQLSTATE unless code is empty. It keeps its
+// port all the time: one freed and bound again may be taken in between.
+func lateDatabase(t *testing.T, databaseURL, code string) string {
+	t.Helper()
+	u, err := url.Parse(databaseURL)
+	if err != nil {
+		t.Fatalf("parsing the test URL: %v", err)
+	}
+	db := u.Host
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	u.Host = ln.Addr().String()
+	go func() {
+		for first := true; ; first = false {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			if !first {
+				go proxy(c, db)
+				continue
+			}
+			if code != "" {
+				b := pgproto3.NewBackend(c, c)
+				_, _ = b.ReceiveStartupMessage()
+				b.Send(&pgproto3.ErrorResponse{Severity: "FATAL", Code: code, Message: "refused by the test server"})
+				_ = b.Flush()
+			}
+			_ = c.Close()
+		}
+	}()
+	return u.String()
+}
+
+// proxy copies between c and addr until either side closes.
+func proxy(c net.Conn, addr string) {
+	defer func() { _ = c.Close() }()
+	d, err := net.Dial("tcp", addr)
+	if err != nil {
+		return
+	}
+	go func() {
+		_, _ = io.Copy(d, c)
+		_ = d.Close()
+	}()
+	_, _ = io.Copy(c, d)
 }
