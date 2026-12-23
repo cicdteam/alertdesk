@@ -10,6 +10,10 @@ its condition says no. --reuse-values from an older chart leaves it out. */}}
 {{- if and .enabled (not .auth.password) (not .auth.existingSecret) }}
 {{- fail "postgres.enabled needs postgres.auth.password or postgres.auth.existingSecret" }}
 {{- end }}
+{{- /* One name for both: their Services and ConfigMaps overwrite each other. */}}
+{{- if and .enabled (eq (include "postgres.fullname" $.Subcharts.postgres) $.Release.Name) }}
+{{- fail "postgres.enabled: the name of the release must not contain \"postgres\", nor be postgres.fullnameOverride" }}
+{{- end }}
 {{- if and .enabled $.Values.config.database_url }}
 {{- fail "postgres.enabled sets config.database_url itself: leave one of them" }}
 {{- end }}
