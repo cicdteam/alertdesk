@@ -468,7 +468,10 @@
       "tooLong": "At most {{max}}",
       "notBefore": "The end is no earlier than {{time}}",
       "comment": "A comment is required",
+      "commentLong": "The comment is too long: {{n}} of {{max}} bytes",
       "matchers": "Fix the matchers",
+      "noExact": "The silence has no exact condition (name=value), so alertdesk cannot extend it. Extend it in Alertmanager.",
+      "notTaken": "alertdesk does not take the conditions of this silence and cannot extend it. Extend it in Alertmanager.",
       "maxed": "The silence is already longer than {{max}}: it cannot be extended",
       "confirm": "Check \"I understand\""
     },
@@ -503,6 +506,8 @@
     "alreadyGone": "The silence is already gone.",
     "failed": "The request failed.",
     "extend": "Extend",
+    "ofCluster": "Cluster: {{name}}",
+    "ofSource": "Source: {{name}}",
     "remove": "Remove",
     "removeAsk": "Remove the silence {{matchers}}?",
     "removeBoth": "Remove both silences of the deployment {{name}}, the one for itself and the one for its pods?",
@@ -536,6 +541,7 @@
     "until": "until {{time}}",
     "deploymentUntil": "deployment until {{time}}",
     "podsUntil": "pods until {{time}}",
+    "extend": "Extend: {{what}} ({{where}}, {{who}})",
     "remove": "Remove: {{what}} ({{where}}, {{who}})",
     "whole": {
       "pod": "Pod",

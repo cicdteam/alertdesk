@@ -7,7 +7,7 @@ import { ApiError, sendJSON } from '../api/client';
 import type { Silence } from '../api/types';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { matcherText } from './Matchers';
-import { deploymentOf } from './pair';
+import { deploymentOf, whereText, type halves } from './pair';
 import { errorText } from './SilenceDialog';
 
 // RemoveSilence asks before it expires silences, one or the two of a
@@ -19,12 +19,12 @@ export function RemoveSilence({
   onClose,
   onDone,
 }: {
-  silences: Silence[];
+  silences: ReturnType<typeof halves>;
   onClose: () => void;
   onDone: () => void;
 }) {
   const { t } = useTranslation();
-  const [left, setLeft] = useState(silences);
+  const [left, setLeft] = useState<Silence[]>(silences);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; title?: string }>();
   // Set on click, before a render could disable the button.
@@ -80,14 +80,14 @@ export function RemoveSilence({
   };
 
   const matchers = left.map((s) => s.matchers.map(matcherText).join(', '));
+  const where = whereText(silences[0], t);
   const name = deploymentOf(left.flatMap((s) => s.matchers));
   return (
     <ConfirmDialog
-      text={
-        left.length > 1
-          ? [t('silence.removeBoth', { name }), ...matchers].join('\n\n')
-          : t('silence.removeAsk', { matchers: matchers[0] })
-      }
+      text={(left.length > 1
+        ? [t('silence.removeBoth', { name }), where, ...matchers]
+        : [t('silence.removeAsk', { matchers: matchers[0] }), where]
+      ).join('\n\n')}
       confirmLabel={t('silence.remove')}
       onConfirm={remove}
       onClose={close}

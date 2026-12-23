@@ -960,8 +960,6 @@ test('Card extends a silence of the alert', async () => {
     alert: () => json(200, alert({ state: 'suppressed', silenced_by: [id] })),
     routes: {
       'GET /api/v1/silences': () => json(200, { silences: [silence(id)], errors: [] }),
-      'GET /api/v1/alerts/7/silence': () =>
-        json(200, { source: 'am-prod-1', presets: [], default_duration: '1h', max_duration: '168h' }),
       'POST /api/v1/silences/preview': () =>
         json(200, { matched: 1, unanswered_peers: 0, alerts: [], confirm_reasons: [] }),
     },
@@ -990,8 +988,6 @@ test('Card removes and extends the silence of a deployment with its other half',
           ],
           errors: [],
         }),
-      'GET /api/v1/alerts/7/silence': () =>
-        json(200, { source: 'am-prod-1', presets: [], default_duration: '1h', max_duration: '168h' }),
       'POST /api/v1/silences/preview': () =>
         json(200, { matched: 1, unanswered_peers: 0, alerts: [], confirm_reasons: [] }),
     },

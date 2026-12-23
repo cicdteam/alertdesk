@@ -99,7 +99,7 @@ test('an end past the longest silence is refused before sending', async ({ page,
   await expect(dialog.getByText('At most 7d', { exact: true })).toBeVisible();
 });
 
-test('extend keeps the end', async ({ page, request }) => {
+test('extend keeps the end, from the card and from the row', async ({ page, request }) => {
   const comment = `e2e extend ${runID()}`;
   const active = async () => {
     const all = (await (await request.get(`${AM}/api/v2/silences`)).json()) as {
@@ -131,6 +131,13 @@ test('extend keeps the end', async ({ page, request }) => {
 
   await page.goto('/silences');
   const row = rowOf(page, comment);
+  await row.getByRole('button', { name: 'Extend' }).click();
+  const later = ((await dialog.getByText(/^ends /).textContent()) ?? '').replace('ends ', '');
+  await dialog.getByRole('button', { name: 'Update silence' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row.getByText(`until ${later}`, { exact: true })).toBeVisible();
+  // The row is a new one, of the new id.
+  await expect(row.getByRole('button', { name: 'Extend' })).toBeFocused();
   await row.getByRole('button', { name: 'Remove' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   await expect(row).toHaveCount(0);

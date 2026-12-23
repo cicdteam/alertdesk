@@ -141,7 +141,7 @@ test('Silences puts the rules switched off apart, in a table of the same columns
   const [cells] = rows()[0] ?? [];
   // The comment is text.
   expect(cells?.[0]).toBe('prod-1');
-  expect(cells?.slice(2)).toEqual(['deploy <b>x</b>', 'alice 14:00', '2h 30m leftuntil 17:30', 'Remove']);
+  expect(cells?.slice(2)).toEqual(['deploy <b>x</b>', 'alice 14:00', '2h 30m leftuntil 17:30', 'ExtendRemove']);
   expect(document.querySelector('main td b b')).toBe(null);
 
   expect(off.getAttribute('aria-labelledby')).toBe(
@@ -197,6 +197,8 @@ test('Silences says when a silence that has not started will', async () => {
   ]);
   // Under the author stands since when it mutes: a start to come is no such time.
   expect(rows()[0]?.map((r) => r[3])).toEqual(['alice', 'bob']);
+  // An update starts at once: extended, it would mute from now.
+  expect(rows()[0]?.map((r) => r[5])).toEqual(['Remove', 'Remove']);
 });
 
 test('Silences tells a silence of years in years', async () => {
@@ -351,11 +353,9 @@ test('Silences removes a silence only after the confirmation', async () => {
   await open('/silences', { silences: [active], errors: [] });
   fireEvent.click(screen.getByRole('button', { name: /^Remove: / }));
   const dialog = screen.getByRole('dialog');
-  expect(
-    within(dialog).getByText(
-      'Remove the silence alertname=KubePodCrashLooping, pod=~checkout-.*, namespace!=kube-system, node!~worker-.*?',
-    ),
-  ).toBeTruthy();
+  expect(dialog.querySelector('p')?.textContent).toBe(
+    'Remove the silence alertname=KubePodCrashLooping, pod=~checkout-.*, namespace!=kube-system, node!~worker-.*?\n\nCluster: prod-1',
+  );
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).toBe(null);
   await tick(0);
@@ -369,9 +369,87 @@ test('Silences removes a silence only after the confirmation', async () => {
   expect(calls.list).toHaveLength(2); // asked again at once
 });
 
+// extending answers the extension of the silence id with answer(id) and keeps
+// what was asked for in sent.
+const sent: { id: string; ends_at: string }[] = [];
+const extending = (answer: (id: string) => Response): Routes => ({
+  'POST /api/v1/silences/preview': () =>
+    json(200, { matched: 3, unanswered_peers: 0, alerts: [], confirm_reasons: [] }),
+  'POST /api/v1/silences': async (req) => {
+    const body = (await req.json()) as (typeof sent)[number];
+    sent.push(body);
+    return answer(body.id);
+  },
+});
+const click = async (name: RegExp | string) => {
+  const button = screen.getByRole('button', { name });
+  button.focus();
+  fireEvent.click(button);
+  await tick(0);
+};
+
+// Alertmanager gives what it extends a new id: the row is another one, in
+// another place.
+test.each<[string, Silence[]]>([
+  ['a silence', [active]],
+  ['both silences of a deployment', [own, pods]],
+])('Silences extends %s and keeps the focus on its row', async (_, silences) => {
+  sent.length = 0;
+  const other = { ...active, id: '1', matchers: [eq('alertname', 'Other')], ends_at: '2026-12-18T18:00:00Z' };
+  const list = () => {
+    const extended = silences.map((s) => ({
+      ...s,
+      id: `new-${s.id}`,
+      pair_id: s.pair_id && `new-${s.pair_id}`,
+      ends_at: '2026-12-18T18:30:00Z',
+    }));
+    return json(200, { silences: sent.length ? [other, ...extended] : [...silences, other], errors: [] });
+  };
+  await open('/silences', list, extending((id) => json(201, { id: `new-${id}` })));
+  const name = screen.getAllByRole('button', { name: /^Extend: / })[0]?.ariaLabel ?? '';
+  await click(name);
+  await click('Update silence');
+  expect(sent.map((x) => [x.id, x.ends_at])).toEqual(silences.map((s) => [s.id, '2026-12-18T18:30:00.000Z']));
+  expect(screen.queryByRole('dialog')).toBe(null);
+  expect(rows()[0]?.map((r) => r[4])).toEqual(['3h leftuntil 18:00', '3h 30m leftuntil 18:30']);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name }));
+});
+
+test('Silences offers to extend only what can end later', async () => {
+  const ending = (id: string, ends_at: string) => ({ ...active, id, ends_at });
+  await open(
+    '/silences',
+    {
+      silences: [
+        ending('1', '2026-12-18T18:58:00Z'),
+        // No whole minute is left before the longest end.
+        ending('2', '2026-12-18T18:59:30Z'),
+        ending('3', '2026-12-18T21:00:00Z'),
+        own,
+        { ...pods, ends_at: '2026-12-18T21:00:00Z' },
+      ],
+      errors: [],
+    },
+    { 'GET /api/v1/settings': () => json(200, { severity_order: [], max_silence: '3h59m' }) },
+  );
+  expect(rows()[0]?.map((r) => r[5])).toEqual(['ExtendRemove', 'Remove', 'Remove', 'Remove']);
+});
+
+// The link to this very page is not dead: it shows what became of the silence.
+test('Silences closes a dialog not confirmed by its link and lists the silences again', async () => {
+  await open('/silences', { silences: [active], errors: [] }, extending(() => json(503, { may_exist: true })));
+  await click(/^Extend: /);
+  await click('Update silence');
+  expect(calls.list).toHaveLength(1);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('link', { name: 'Silences' }));
+  await tick(0);
+  expect(screen.queryByRole('dialog')).toBe(null);
+  expect(calls.list).toHaveLength(2);
+});
+
 // Rows look alike: the button says which silence it removes, where and whose,
 // by the title of its row, which tells it from one in the other table too.
-test('Silences names on the remove button what it removes', async () => {
+test('Silences names on its buttons what they extend and remove', async () => {
   const info = { ...ruleOff, id: '1', rule_disabled: undefined, matchers: [...ruleOff.matchers, eq('severity', 'info')] };
   await open('/silences', { silences: [own, pods, info, ruleOff], errors: [] });
   expect(Array.from(document.querySelectorAll('th .title'), (e) => e.textContent)).toEqual([
@@ -383,6 +461,10 @@ test('Silences names on the remove button what it removes', async () => {
     'Remove: Deployment shop/checkout and its pods (prod-1, alice)',
     'Remove: CPUThrottlingHigh, severity=info (prod-2, bob)',
     'Remove: CPUThrottlingHigh (prod-2, bob)',
+  ]);
+  // The other two end too late to be extended.
+  expect(screen.getAllByRole('button', { name: /^Extend/ }).map((b) => b.ariaLabel)).toEqual([
+    'Extend: Deployment shop/checkout and its pods (prod-1, alice)',
   ]);
 });
 

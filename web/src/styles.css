@@ -1640,7 +1640,7 @@ dialog .preview > * {
 }
 
 .silence-table thead th:nth-child(6) {
-  width: 100px;
+  width: 116px;
 }
 
 /* Room for a longer cluster, and for a date with its year on one line. */
@@ -1707,6 +1707,13 @@ dialog .preview > * {
   gap: 0.375rem;
 }
 
+/* One above the other in the column, side by side on a card. */
+.silence-table .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
 .cluster {
   display: inline-block;
   box-sizing: border-box;
@@ -1718,7 +1725,7 @@ dialog .preview > * {
 }
 
 /* Up to 900 px a silence is a card: its cluster and its end on the first line,
-   what is silenced, the comment and the author each after its name, Remove. */
+   what is silenced, the comment and the author each after its name, the buttons. */
 @media (max-width: 900px) {
   .silence-table,
   .silence-table tbody {

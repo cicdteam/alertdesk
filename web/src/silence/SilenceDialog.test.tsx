@@ -2,12 +2,14 @@
 // Copyright 2026 Andrei Taranik
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { Matcher, PresetsResponse, PreviewResponse, Silence } from '../api/types';
 import { initI18n } from '../i18n';
+import { SessionGate, SessionProvider } from '../session';
 import { makeAlert } from '../test/alert';
-import { fetchStub, json } from '../test/fetchStub';
+import { fetchStub, json, signedIn } from '../test/fetchStub';
 import { validMatchers } from './Matchers';
 import { SilenceDialog } from './SilenceDialog';
 
@@ -64,21 +66,35 @@ type Answer = (body: unknown) => Response | Promise<Response>;
 
 let sent: { preview: unknown[]; create: unknown[] };
 
-// show opens the dialog for alert 7 of am-prod-1. Every create answers with
-// the next of creates, the last one again and again.
+// mount renders dialog in a session.
+async function mount(dialog: ReactNode) {
+  render(
+    <MemoryRouter>
+      <SessionProvider>
+        <SessionGate>{dialog}</SessionGate>
+      </SessionProvider>
+    </MemoryRouter>,
+  );
+  await tick(0);
+}
+
+// show opens the dialog for alert 7 of am-prod-1, or for the silences extend,
+// which have no presets to ask for. Every create answers with the next of
+// creates, the last one again and again.
 async function show(
   opts: {
     presets?: PresetsResponse;
     preview?: Answer;
     creates?: Answer[];
-    extend?: Silence | Silence[];
+    extend?: [Silence, ...Silence[]];
     preset?: 'alert' | 'app' | 'deployment' | 'node';
   } = {},
 ) {
   sent = { preview: [], create: [] };
   const creates = opts.creates ?? [() => json(201, { id: 'new' })];
   fetchStub({
-    'GET /api/v1/alerts/7/silence': () => json(200, opts.presets ?? presets()),
+    ...signedIn,
+    ...(!opts.extend && { 'GET /api/v1/alerts/7/silence': () => json(200, opts.presets ?? presets()) }),
     'POST /api/v1/silences/preview': async (req) => {
       const body: unknown = await req.json();
       sent.preview.push(body);
@@ -92,18 +108,10 @@ async function show(
   });
   const onClose = vi.fn();
   const onDone = vi.fn();
-  render(
-    <MemoryRouter>
-      <SilenceDialog
-        alert={makeAlert({ id: 7, source: 'am-prod-1' })}
-        extend={opts.extend && [opts.extend].flat()}
-        preset={opts.preset}
-        onClose={onClose}
-        onDone={onDone}
-      />
-    </MemoryRouter>,
-  );
-  await tick(0);
+  const of = opts.extend
+    ? { extend: opts.extend }
+    : { alert: makeAlert({ id: 7, source: 'am-prod-1' }), preset: opts.preset };
+  await mount(<SilenceDialog {...of} onClose={onClose} onDone={onDone} />);
   return { onClose, onDone };
 }
 
@@ -171,15 +179,11 @@ test('SilenceDialog says why it cannot create the silence yet', async () => {
 test('SilenceDialog says when the presets did not load and loads them again', async () => {
   let fail = true;
   fetchStub({
+    ...signedIn,
     'GET /api/v1/alerts/7/silence': () => (fail ? json(500, { error: 'internal error' }) : json(200, presets())),
     'POST /api/v1/silences/preview': () => json(200, preview()),
   });
-  render(
-    <MemoryRouter>
-      <SilenceDialog alert={makeAlert({ id: 7, source: 'am-prod-1' })} onClose={vi.fn()} />
-    </MemoryRouter>,
-  );
-  await tick(0);
+  await mount(<SilenceDialog alert={makeAlert({ id: 7, source: 'am-prod-1' })} onClose={vi.fn()} />);
   expect(screen.getByRole('alert').textContent).toBe('Could not load the data.');
   expect(why()).toBe('Could not load the data.');
 
@@ -414,7 +418,7 @@ test('SilenceDialog says the user may not silence when the server forbids it', a
 });
 
 test('SilenceDialog says when the silence to extend is gone', async () => {
-  const { onClose } = await show({ extend: existing, creates: [() => json(404, { error: 'not found' })] });
+  const { onClose } = await show({ extend: [existing], creates: [() => json(404, { error: 'not found' })] });
   const update = screen.getByRole('button', { name: 'Update silence' }) as HTMLButtonElement;
   fireEvent.click(update);
   await tick(0);
@@ -461,7 +465,8 @@ test('SilenceDialog edits the matchers', async () => {
 });
 
 test('SilenceDialog extends a silence until a given time', async () => {
-  const { onClose, onDone } = await show({ extend: existing });
+  const { onClose, onDone } = await show({ extend: [existing] });
+  expect(screen.getByText('Source: am-prod-1')).toBeTruthy();
   expect(screen.queryAllByRole('radio')).toEqual([]);
   expect(screen.getByRole('dialog', { name: 'Extend the silence' })).toBeTruthy();
   expect(screen.getByText('checkout', { selector: '.label-value' })).toBeTruthy();
@@ -494,7 +499,7 @@ test('SilenceDialog marks its action as the primary button', async () => {
 });
 
 test('SilenceDialog extends from the current end', async () => {
-  await show({ extend: existing });
+  await show({ extend: [existing] });
   expect(screen.getByText('ends 17:00')).toBeTruthy();
   fireEvent.click(submit());
   await tick(0);
@@ -511,7 +516,7 @@ test('SilenceDialog extends from the current end', async () => {
 });
 
 test('SilenceDialog takes no end before the current one of the silence it extends', async () => {
-  await show({ extend: existing });
+  await show({ extend: [existing] });
   fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
   const until = screen.getByLabelText('Until') as HTMLInputElement;
   expect([until.value, until.min, until.max]).toEqual(['2026-12-18T17:00', '2026-12-18T16:00', '2026-12-25T15:00']);
@@ -522,7 +527,7 @@ test('SilenceDialog takes no end before the current one of the silence it extend
 
 // The field takes whole minutes: the earliest end it offers is the next one.
 test('SilenceDialog asks for the minute after an end within a minute', async () => {
-  await show({ extend: { ...existing, ends_at: '2026-12-18T16:00:30Z' } });
+  await show({ extend: [{ ...existing, ends_at: '2026-12-18T16:00:30Z' }] });
   fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
   const until = screen.getByLabelText('Until') as HTMLInputElement;
   expect(until.min).toBe('2026-12-18T16:01');
@@ -533,7 +538,7 @@ test('SilenceDialog asks for the minute after an end within a minute', async () 
 });
 
 test('SilenceDialog says a silence longer than the longest one cannot be extended', async () => {
-  await show({ extend: { ...existing, ends_at: '2027-02-16T14:00:00Z' } });
+  await show({ extend: [{ ...existing, ends_at: '2027-02-16T14:00:00Z' }] });
   const options = within(screen.getByLabelText('Duration')).getAllByRole('option');
   expect(options.map((o) => o.textContent)).toEqual(['until a time']);
   expect(why()).toBe('The silence is already longer than 7d: it cannot be extended');
@@ -545,7 +550,7 @@ test('SilenceDialog says a silence longer than the longest one cannot be extende
 // Under an hour left below the longest silence: no duration fits, and the
 // end field opens at the longest end rather than empty.
 test('SilenceDialog extends a silence near the longest one up to the longest end', async () => {
-  await show({ extend: { ...existing, ends_at: '2026-12-25T14:30:00Z' } });
+  await show({ extend: [{ ...existing, ends_at: '2026-12-25T14:30:00Z' }] });
   const options = within(screen.getByLabelText('Duration')).getAllByRole('option');
   expect(options.map((o) => o.textContent)).toEqual(['until a time']);
   expect((screen.getByLabelText('Until') as HTMLInputElement).value).toBe('2026-12-25T15:00');
@@ -566,7 +571,7 @@ test('SilenceDialog extends a silence near the longest one up to the longest end
 
 // The dialog stayed open past the end: there is nothing left to keep.
 test('SilenceDialog extends a silence that has ended from now', async () => {
-  await show({ extend: { ...existing, ends_at: '2026-12-18T14:30:00Z' } });
+  await show({ extend: [{ ...existing, ends_at: '2026-12-18T14:30:00Z' }] });
   expect(screen.getByText('ends 16:00')).toBeTruthy();
 });
 
@@ -591,6 +596,27 @@ test('SilenceDialog refuses an end past the longest silence before sending', asy
   fireEvent.click(submit());
   await tick(0);
   expect(sent.create).toEqual([]);
+});
+
+// Alertmanager takes silences that alertdesk does not, and nothing in the
+// dialog mends their matchers.
+test.each<[string, Partial<Silence>, string | null]>([
+  [
+    'without an exact condition',
+    { matchers: [{ ...m('pod', 'checkout-.*'), is_regex: true }] },
+    'The silence has no exact condition (name=value), so alertdesk cannot extend it. Extend it in Alertmanager.',
+  ],
+  [
+    'with a name alertdesk does not take',
+    { matchers: [m('app-name', 'checkout')] },
+    'alertdesk does not take the conditions of this silence and cannot extend it. Extend it in Alertmanager.',
+  ],
+  ['with a long comment', { comment: 'é'.repeat(501) }, 'The comment is too long: 1002 of 1000 bytes'],
+  // Alertmanager compiled it, in Go.
+  ['with a regex JS cannot read', { matchers: [m('app', 'shop'), { ...m('pod', '\\Qa(b\\E'), is_regex: true }] }, null],
+])('SilenceDialog says whether it can extend a silence %s', async (_, p, want) => {
+  await show({ extend: [{ ...existing, ...p }] });
+  expect(why()).toBe(want);
 });
 
 // The rules of internal/silence/rules.go Validate.
@@ -724,7 +750,7 @@ test('SilenceDialog leaves no placeholder in the name of a missing deployment pr
 
 // The two silences that ofDeployment makes, that of the pods ending an hour
 // later.
-const ownSilence: Silence = { ...existing, id: 'a', matchers: deployMatchers, pair_id: 'b' };
+const ownSilence: Silence = { ...existing, cluster: 'prod-1', id: 'a', matchers: deployMatchers, pair_id: 'b' };
 const podsSilence: Silence = {
   ...existing,
   id: 'b',
@@ -732,7 +758,10 @@ const podsSilence: Silence = {
   ends_at: '2026-12-18T17:00:00Z',
   pair_id: 'a',
 };
-const extendBoth = { extend: [ownSilence, podsSilence], preview: ofDeployment.preview };
+const extendBoth = {
+  extend: [ownSilence, podsSilence] satisfies [Silence, Silence],
+  preview: ofDeployment.preview,
+};
 const idsOf = (bodies: unknown[]) => bodies.map((b) => (b as { id: string }).id);
 const endsOf = (bodies: unknown[]) => bodies.map((b) => (b as { ends_at: string }).ends_at);
 const bothText =
@@ -741,6 +770,7 @@ const bothText =
 test('SilenceDialog extends both silences of a deployment to one end, previewed together', async () => {
   const { onClose, onDone } = await show(extendBoth);
   expect(screen.getByText(bothText)).toBeTruthy();
+  expect(screen.getByText('Cluster: prod-1')).toBeTruthy();
   expect([...document.querySelectorAll('dialog .labels')].map((l) => l.textContent)).toEqual([
     'cluster=prod-1namespace=shopdeployment=checkout',
     'cluster=prod-1namespace=shoppod=~checkout-[a-z0-9]+',
@@ -748,6 +778,7 @@ test('SilenceDialog extends both silences of a deployment to one end, previewed 
   expect(matchersOf(sent.preview)).toEqual([deployMatchers, podMatchers]);
   // The alert both silences match counts once.
   expect(screen.getByText('Matches 4 active alerts')).toBeTruthy();
+  expect(screen.queryByText('The silence mutes more than this alert')).toBe(null);
   // An hour past the later of the two ends: neither gets shorter.
   expect(screen.getByText('ends 18:00')).toBeTruthy();
   expect(why()).toBe('Check "I understand"');

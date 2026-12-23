@@ -32,11 +32,15 @@ const compiles = (v: string) => {
   }
 };
 
+// hasExact tells whether one of ms is an equality with a value.
+export const hasExact = (ms: Matcher[]) => ms.some((m) => m.is_equal && !m.is_regex && m.value !== '');
+
 // validMatchers tells whether the server takes ms, by the rules of
 // internal/silence/rules.go Validate: 1-30 matchers, names of letters, digits
 // and _, values up to 1024 bytes, regexes that compile, and at least one
-// equality with a value.
-export function validMatchers(ms: Matcher[]): boolean {
+// equality with a value. The regexes of a stored silence do: Alertmanager
+// compiled them, in Go, and JS may not read them.
+export function validMatchers(ms: Matcher[], stored = false): boolean {
   return (
     ms.length >= 1 &&
     ms.length <= 30 &&
@@ -44,9 +48,9 @@ export function validMatchers(ms: Matcher[]): boolean {
       (m) =>
         /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(m.name) &&
         new TextEncoder().encode(m.value).length <= 1024 &&
-        (!m.is_regex || compiles(m.value)),
+        (stored || !m.is_regex || compiles(m.value)),
     ) &&
-    ms.some((m) => m.is_equal && !m.is_regex && m.value !== '')
+    hasExact(ms)
   );
 }
 

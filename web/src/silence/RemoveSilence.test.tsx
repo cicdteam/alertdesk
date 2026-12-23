@@ -23,18 +23,20 @@ const silence = (id: string, p: Partial<Silence>): Silence => ({
   ...p,
 });
 const own = silence('a', {
+  cluster: 'prod-1',
   matchers: [m('cluster', 'prod-1'), m('namespace', 'shop'), m('deployment', 'checkout')],
   pair_id: 'b',
 });
 const pods = silence('b', {
+  cluster: 'prod-1',
   matchers: [m('cluster', 'prod-1'), m('namespace', 'shop'), { ...m('pod', 'checkout-[a-z0-9]+'), is_regex: true }],
   pair_id: 'a',
 });
 
 const ownText = 'cluster=prod-1, namespace=shop, deployment=checkout';
 const podsText = 'cluster=prod-1, namespace=shop, pod=~checkout-[a-z0-9]+';
-const askBoth = `Remove both silences of the deployment checkout, the one for itself and the one for its pods?\n\n${ownText}\n\n${podsText}`;
-const askPods = `Remove the silence ${podsText}?`;
+const askBoth = `Remove both silences of the deployment checkout, the one for itself and the one for its pods?\n\nCluster: prod-1\n\n${ownText}\n\n${podsText}`;
+const askPods = `Remove the silence ${podsText}?\n\nCluster: prod-1`;
 
 type Answer = () => Response | Promise<Response>;
 const gone: Answer = () => new Response(null, { status: 204 });
@@ -48,7 +50,7 @@ const page =
 let deleted: string[];
 
 // show asks to remove the pair; each DELETE gets the next of answers.
-function show(answers: Answer[], silences: Silence[] = halves(pods, [own, pods])) {
+function show(answers: Answer[], silences: ReturnType<typeof halves> = halves(pods, [own, pods])) {
   deleted = [];
   const remove = (id: string) => () => {
     deleted.push(id);
@@ -169,7 +171,7 @@ test('RemoveSilence takes a half that is gone already for removed', async () => 
   expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);
 });
 
-test.each<[string, Silence[], string]>([
+test.each<[string, ReturnType<typeof halves>, string]>([
   ['a half', [own, pods], 'Nothing is removed: both silences still mute.\nThe request failed.'],
   ['a silence', [own], 'The request failed.'],
 ])('RemoveSilence does not take %s for gone on the word of a proxy', async (_, silences, want) => {

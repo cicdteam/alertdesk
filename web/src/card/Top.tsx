@@ -29,7 +29,7 @@ export type TopProps = {
   onSilencesChanged: () => void; // a silence of the alert was made, extended or removed
 };
 
-type Dialog = { kind: 'new' } | { kind: 'extend' | 'remove'; silences: Silence[] };
+type Dialog = { kind: 'new' } | { kind: 'extend' | 'remove'; silences: ReturnType<typeof halves> };
 
 // Top is the head of the card: the path to it in the feed, its status, how
 // long it fires or fired and whether it flaps, what fires where as the title
@@ -139,17 +139,12 @@ export function Top({ alert: a, now, clusterState, order, silences, listed, onSi
           )}
         </div>
       ))}
-      {dialog?.kind === 'remove' ? (
+      {dialog?.kind === 'new' && <SilenceDialog alert={a} onClose={close} onDone={onSilencesChanged} />}
+      {dialog?.kind === 'extend' && (
+        <SilenceDialog extend={dialog.silences} onClose={close} onDone={onSilencesChanged} />
+      )}
+      {dialog?.kind === 'remove' && (
         <RemoveSilence silences={dialog.silences} onClose={close} onDone={onSilencesChanged} />
-      ) : (
-        dialog && (
-          <SilenceDialog
-            alert={a}
-            extend={dialog.kind === 'extend' ? dialog.silences : undefined}
-            onClose={close}
-            onDone={onSilencesChanged}
-          />
-        )
       )}
       <details>
         <summary>{t('card.labels')}</summary>
