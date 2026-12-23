@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { useEffect, useLayoutEffect, useState, type Dispatch, type SetStateAction } from 'react';
-import { useLocation } from 'react-router';
+import { useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useLocation, useNavigationType } from 'react-router';
 
 // What the pages last left in the browser's history held, by the key of
 // their entry. Only in memory: a reload starts over.
@@ -31,7 +31,17 @@ export function forgetKept() {
 export function useKept<T>(name: string, initial: T): [T, Dispatch<SetStateAction<T>>] {
   const { key } = useLocation();
   const [value, setValue] = useState<T>(() => (entries.get(key)?.get(name) as T | undefined) ?? initial);
-  useEffect(() => keep(key, name, value), [key, name, value]);
+  const replaced = useNavigationType() === 'REPLACE';
+  const last = useRef(key);
+  useEffect(() => {
+    // Back never comes to a replaced entry, and each change of a filter makes
+    // one: they must not push out the entries it does come to.
+    if (replaced && last.current !== key) {
+      entries.delete(last.current);
+    }
+    last.current = key;
+    keep(key, name, value);
+  }, [key, name, value, replaced]);
   return [value, setValue];
 }
 

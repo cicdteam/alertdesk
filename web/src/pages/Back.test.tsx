@@ -205,6 +205,20 @@ test('Back brings the dashboard as it was left, before the server answers', asyn
   expect(window.scrollY).toBe(900);
 });
 
+test('Back brings the dashboard after many changes of the filters', async () => {
+  await load('/');
+  scrollTo(900);
+  go('/alerts');
+  for (let i = 0; i < 6; i++) {
+    fireEvent.click(screen.getByRole('button', { name: 'No grouping' }));
+    fireEvent.click(screen.getByRole('button', { name: 'App' }));
+  }
+  answers = false;
+  go(-1);
+  expect(document.querySelector('.dashboard')).toBeTruthy();
+  expect(window.scrollY).toBe(900);
+});
+
 test('Signing out forgets the pages', async () => {
   await load('/alerts');
   scrollTo(4517);
