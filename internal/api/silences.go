@@ -440,26 +440,23 @@ func (a *silenceAPI) muted(src config.Source, ss []silence.Silence, polled time.
 // alerts that alertdesk does not store, so that none stored does not mean none:
 // src is read only in part, or an alertname that ingest drops passes ms.
 // ponytail: the other labels of dropped alerts are not known; a silence that
-// names no alertname but a label other than the cluster counts as not theirs.
+// names no alertname but needs a label other than the cluster counts as not
+// theirs.
 func (a *silenceAPI) mayMuteUnstored(ms []silence.Matcher, src config.Source) bool {
 	if src.Receiver != "" {
 		return true
 	}
-	var names []silence.Matcher
-	narrowed := false
+	dropped := unstoredAlertnames(a.cfg)
+	named, needsLabel := false, false
 	for _, m := range ms {
 		if m.Name == "alertname" {
-			names = append(names, m)
-		} else if !slices.Contains(src.ClusterLabels, m.Name) {
-			narrowed = true
+			named = true
+			dropped = slices.DeleteFunc(dropped, func(name string) bool { return !m.Matches(name) })
+		} else if !slices.Contains(src.ClusterLabels, m.Name) && !m.Matches("") {
+			needsLabel = true
 		}
 	}
-	if len(names) == 0 && narrowed {
-		return false
-	}
-	return slices.ContainsFunc(unstoredAlertnames(a.cfg), func(name string) bool {
-		return !slices.ContainsFunc(names, func(m silence.Matcher) bool { return !m.Matches(name) })
-	})
+	return len(dropped) > 0 && (named || !needsLabel)
 }
 
 // listError describes a failed source without any raw error text.

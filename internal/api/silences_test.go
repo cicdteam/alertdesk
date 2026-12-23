@@ -487,6 +487,7 @@ func TestListSilencesMuted(t *testing.T) {
 			list("heartbeat", m("alertname", "Watchdog")),
 			list("regex with the heartbeat", re("alertname", "Watch.*|HighCPU")),
 			list("whole cluster", m("cluster", "prod-1")),
+			list("cluster but a namespace", m("cluster", "prod-1"), silence.Matcher{Name: "namespace", Value: "shop"}),
 		},
 		"prod-2": {list("one", highCPU), list("stale", highCPU)},
 		"prod-4": {list("part", highCPU), list("part zero", highCPU)},
@@ -519,7 +520,7 @@ func TestListSilencesMuted(t *testing.T) {
 				Muted      *int
 			}
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 || len(got.Silences) != 19 {
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 || len(got.Silences) != 20 {
 			t.Fatalf("status = %d, %d silences, body %s", w.Code, len(got.Silences), w.Body)
 		}
 		out := map[string]int{}
