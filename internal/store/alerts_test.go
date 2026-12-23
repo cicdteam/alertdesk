@@ -136,6 +136,46 @@ func TestUpsertInsertsFiring(t *testing.T) {
 	}
 }
 
+// Polls of one source overlap: a re-poll after a silence change does not wait
+// for a scheduled one still fetching. What the later one read stays, whichever
+// is stored last, and a webhook, which has no poll to compare, still applies.
+func TestUpsertOverlappingPolls(t *testing.T) {
+	before := firing("f1", t0)
+	after := before
+	after.State, after.SilencedBy = "suppressed", []string{"s1"}
+	type write struct {
+		a store.Alert
+		o store.UpsertOptions
+	}
+	poll := func(a store.Alert, start time.Time) write {
+		return write{a, store.UpsertOptions{Origin: store.OriginPoll, PollStart: start}}
+	}
+	// Both began long before either is stored.
+	earlier, later, hook := poll(before, t0), poll(after, t0.Add(time.Second)), write{before, web}
+	for _, tc := range []struct {
+		name   string
+		writes []write
+		want   string
+	}{
+		{"later stored last", []write{earlier, later}, "suppressed"},
+		{"earlier stored last", []write{later, earlier}, "suppressed"},
+		{"earlier stored last, alert known", []write{hook, later, earlier}, "suppressed"},
+		{"webhook after both", []write{earlier, later, hook}, "active"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := storetest.New(t)
+			var id int64
+			for _, w := range tc.writes {
+				id = upsert(t, s, w.a, w.o).ID
+			}
+			got := get(t, s, id)
+			if got.State != tc.want || (len(got.SilencedBy) > 0) != (tc.want == "suppressed") {
+				t.Errorf("State, SilencedBy = %q, %q, want %s", got.State, got.SilencedBy, tc.want)
+			}
+		})
+	}
+}
+
 func TestUpsertFirstSeenResolved(t *testing.T) {
 	s := storetest.New(t)
 	r := upsert(t, s, resolved("f1", t0, t0.Add(time.Minute)), web)
