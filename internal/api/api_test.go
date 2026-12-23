@@ -42,6 +42,7 @@ type readerFake struct {
 	rulesFor   string
 
 	counts         []store.FiringCount
+	muted          []store.MutedCount
 	fresh, chronic []store.Alert
 	truncated      bool
 	known          []string // DashboardAlerts arguments
@@ -208,6 +209,7 @@ func TestListAlertsBadParams(t *testing.T) {
 		"started_from=2026-01-02T00:00:00Z&started_to=2026-01-01T00:00:00Z",
 		"limit=-1", "limit=abc",
 		"fingerprint=XYZ", "fingerprint=0123456789ABCDEF",
+		"silence=XYZ", "silence=", strings.Repeat("&silence="+silenceID, 3),
 	} {
 		if w := serve(t, &readerFake{}, "GET", "/api/v1/alerts?"+q); w.Code != 400 {
 			t.Errorf("GET ?%s = %d, want 400", q, w.Code)
@@ -268,6 +270,7 @@ func TestListAlertsSilenced(t *testing.T) {
 	}{
 		{"", true},
 		{"?silenced=include", false},
+		{"?silence=" + silenceID + "&silence=" + silenceID, false},
 	} {
 		r := &readerFake{}
 		if w := serve(t, r, "GET", "/api/v1/alerts"+tc.query); w.Code != 200 {

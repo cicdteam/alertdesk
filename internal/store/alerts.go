@@ -434,7 +434,8 @@ var ErrBadCursor = errors.New("bad cursor")
 // Filter selects alerts for Alerts. Empty strings and zero times mean no bound.
 type Filter struct {
 	Source, Cluster, Alertname, App string
-	Fingerprint                     string // the rows of this fingerprint
+	Fingerprint                     string   // the rows of this fingerprint
+	SilencedBy                      []string // firing rows that any of these silences mutes
 	Status                          Status
 	From, To                        time.Time // active at any point in [From, To]
 	StartedFrom, StartedTo          time.Time // started in [StartedFrom, StartedTo]
@@ -562,6 +563,28 @@ func (s *Store) FiringCounts(ctx context.Context) ([]FiringCount, error) {
 	counts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[FiringCount])
 	if err != nil {
 		return nil, fmt.Errorf("reading firing counts: %w", err)
+	}
+	return counts, nil
+}
+
+// MutedCount is how many firing alerts of a source the same silences mute.
+type MutedCount struct {
+	Source     string
+	SilencedBy []string // ids of silences, never empty
+	N          int
+}
+
+// MutedCounts counts every firing silenced alert, uncapped, once, by its
+// source and all the silences that mute it.
+func (s *Store) MutedCounts(ctx context.Context) ([]MutedCount, error) {
+	rows, err := s.pool.Query(ctx, `SELECT source, silenced_by, count(*) FROM alerts
+		WHERE status = 'firing' AND cardinality(silenced_by) > 0 GROUP BY 1, 2`)
+	if err != nil {
+		return nil, fmt.Errorf("querying muted counts: %w", err)
+	}
+	counts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[MutedCount])
+	if err != nil {
+		return nil, fmt.Errorf("reading muted counts: %w", err)
 	}
 	return counts, nil
 }
@@ -859,6 +882,9 @@ func (f Filter) where() (string, []any) {
 	}
 	if len(f.Labels) > 0 {
 		add("a.labels @> $%d", f.Labels)
+	}
+	if len(f.SilencedBy) > 0 {
+		add("a.status='firing' AND a.silenced_by && $%d", f.SilencedBy)
 	}
 	if f.Query != "" {
 		add(`(a.alertname ILIKE $%[1]d OR a.app ILIKE $%[1]d OR a.node ILIKE $%[1]d

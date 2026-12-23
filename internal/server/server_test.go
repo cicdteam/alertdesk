@@ -49,6 +49,7 @@ func (storeFake) SourceStatuses(context.Context) ([]store.SourceStatus, error) {
 }
 
 func (storeFake) FiringCounts(context.Context) ([]store.FiringCount, error) { return nil, nil }
+func (storeFake) MutedCounts(context.Context) ([]store.MutedCount, error)   { return nil, nil }
 func (storeFake) DashboardAlerts(context.Context, []string, time.Time) (fresh, chronic []store.Alert, truncated bool, err error) {
 	return nil, nil, false, nil
 }

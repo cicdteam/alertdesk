@@ -1077,6 +1077,65 @@ func TestAlertsHideSilenced(t *testing.T) {
 	}
 }
 
+// TestMutedAlerts checks that the feed of a silence lists the alerts it is
+// counted for: whatever else suppresses them and however old they are.
+func TestMutedAlerts(t *testing.T) {
+	const s1, s2 = "11111111-2222-3333-4444-555555555555", "66666666-2222-3333-4444-555555555555"
+	s := storetest.New(t)
+	poll := store.UpsertOptions{Origin: store.OriginPoll, PollStart: t0}
+	silenced := func(fp string, by ...string) store.Alert {
+		a := firing(fp, t0) // long before the 24 h of the feed
+		a.State, a.SilencedBy = "suppressed", by
+		return a
+	}
+	inhibited := silenced("one", s1)
+	inhibited.InhibitedBy = []string{"x"}
+	other := silenced("other", s1)
+	other.Source = "src-2"
+	for _, a := range []store.Alert{inhibited, silenced("both", s1, s2), silenced("two", s2), other, firing("loud", t0)} {
+		upsert(t, s, a, poll)
+	}
+	pollResolve(t, s, upsert(t, s, silenced("gone", s1), poll).ID)
+
+	got, err := s.MutedCounts(context.Background())
+	if err != nil {
+		t.Fatalf("MutedCounts() = %v", err)
+	}
+	want := []store.MutedCount{
+		{Source: "src", SilencedBy: []string{s1}, N: 1},
+		{Source: "src", SilencedBy: []string{s1, s2}, N: 1},
+		{Source: "src", SilencedBy: []string{s2}, N: 1},
+		{Source: "src-2", SilencedBy: []string{s1}, N: 1},
+	}
+	sorted := cmpopts.SortSlices(func(x, y store.MutedCount) bool { return fmt.Sprint(x) < fmt.Sprint(y) })
+	if diff := cmp.Diff(want, got, sorted); diff != "" {
+		t.Errorf("MutedCounts() mismatch (-want +got):\n%s", diff)
+	}
+
+	mux := http.NewServeMux()
+	api.Register(mux, &config.Config{}, s, api.Deps{})
+	for query, want := range map[string][]string{
+		"source=src&silence=" + s1:                    {"both", "one"},
+		"source=src&silence=" + s1 + "&silence=" + s2: {"both", "one", "two"},
+		"silence=" + s1 + "&status=resolved":          nil,
+	} {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/alerts?"+query, nil))
+		var page store.Page
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("GET ?%s = %d %s", query, w.Code, w.Body)
+		}
+		var got []string
+		for _, a := range page.Items {
+			got = append(got, a.Fingerprint)
+		}
+		slices.Sort(got)
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("GET ?%s fingerprints mismatch (-want +got):\n%s", query, diff)
+		}
+	}
+}
+
 func TestAlertsSilencedHiddenFollowsFilter(t *testing.T) {
 	s := storetest.New(t)
 	poll := store.UpsertOptions{Origin: store.OriginPoll, PollStart: t0}

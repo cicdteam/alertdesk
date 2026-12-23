@@ -132,6 +132,17 @@ func Validate(ms []Matcher) error {
 	return nil
 }
 
+// Matches reports whether a label with value passes m, as Alertmanager reads
+// it. A regex that does not compile here passes everything: what it mutes is
+// not known.
+func (m Matcher) Matches(value string) bool {
+	if !m.IsRegex {
+		return (m.Value == value) == m.IsEqual
+	}
+	re, err := regexp.Compile("^(?:" + m.Value + ")$")
+	return err != nil || re.MatchString(value) == m.IsEqual
+}
+
 // ValidateRequest checks the matchers, comment and duration of a silence request.
 func ValidateRequest(ms []Matcher, comment string, d, maxDuration time.Duration) error {
 	if err := Validate(ms); err != nil {

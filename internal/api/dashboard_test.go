@@ -28,6 +28,10 @@ func (r *readerFake) FiringCounts(context.Context) ([]store.FiringCount, error) 
 	return r.counts, r.err
 }
 
+func (r *readerFake) MutedCounts(context.Context) ([]store.MutedCount, error) {
+	return r.muted, r.err
+}
+
 func (r *readerFake) DashboardAlerts(_ context.Context, known []string, cutoff time.Time) (fresh, chronic []store.Alert, truncated bool, err error) {
 	r.known, r.cutoff = known, cutoff
 	return r.fresh, r.chronic, r.truncated, r.err

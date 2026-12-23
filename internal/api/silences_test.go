@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -98,8 +99,9 @@ func serveSilenceCtx(t *testing.T, ctx context.Context, r *readerFake, st *silen
 				Clusters: map[string]string{"prod-1": "prod-1", "prod-3": "prod-3"},
 			},
 			{Name: "prod-2", Cluster: "prod-2"},
+			{Name: "prod-4", Cluster: "prod-4", Receiver: "oncall"},
 		},
-		AppLabels: []string{"app"},
+		AppLabels: []string{"app"}, PollInterval: time.Minute, HeartbeatAlertname: "Watchdog",
 	}, r, api.Deps{
 		Now: func() time.Time { return silenceNow }, Silences: st, MaxSilence: 168 * time.Hour,
 	})
@@ -439,6 +441,103 @@ func TestListSilencesPairs(t *testing.T) {
 	got = pairs(map[string][]silence.Silence{"prod-1": {list("prod-1", "a", own)}, "prod-2": {list("prod-2", "b", pods)}})
 	if len(got) != 0 {
 		t.Errorf("pair_id across sources = %v, want none", got)
+	}
+}
+
+// TestListSilencesMuted checks how many alerts a silence mutes, and that the
+// number is left out where alertdesk cannot know it.
+func TestListSilencesMuted(t *testing.T) {
+	m := func(name, value string) silence.Matcher {
+		return silence.Matcher{Name: name, Value: value, IsEqual: true}
+	}
+	re := func(name, value string) silence.Matcher {
+		return silence.Matcher{Name: name, Value: value, IsEqual: true, IsRegex: true}
+	}
+	list := func(id string, ms ...silence.Matcher) silence.Silence {
+		return silence.Silence{
+			ID: id, State: "active", StartsAt: silenceNow.Add(-time.Hour), EndsAt: silenceNow.Add(time.Hour), Matchers: ms,
+		}
+	}
+	started := func(s silence.Silence, at time.Time) silence.Silence {
+		s.StartsAt = at
+		return s
+	}
+	polled := silenceNow.Add(-time.Minute)
+	shop, highCPU := m("namespace", "shop"), m("alertname", "HighCPU")
+	pods := func(deployment string) silence.Matcher {
+		return re("pod", deployment+`-[bcdf456789]{5,10}-[bcdfghjklmnpqrstvwxz2456789]{5}`)
+	}
+	future := list("pending", highCPU)
+	future.State = "pending"
+	st := &silenceClientStub{lists: map[string][]silence.Silence{
+		"prod-1": {
+			list("own", shop, m("deployment", "checkout")),
+			list("pods", shop, pods("checkout")),
+			list("one", highCPU),
+			list("zero", highCPU, shop),
+			list("zero of a namespace", shop),
+			future,
+			started(list("begun at the poll", highCPU), polled),
+			started(list("begun since the poll", highCPU), polled.Add(time.Second)),
+			// Of a pair the later start counts.
+			list("early half", shop, m("deployment", "api")),
+			started(list("late half", shop, pods("api")), polled.Add(time.Second)),
+			list("heartbeat", m("alertname", "Watchdog")),
+			list("regex with the heartbeat", re("alertname", "Watch.*|HighCPU")),
+			list("whole cluster", m("cluster", "prod-1")),
+		},
+		"prod-2": {list("one", highCPU), list("stale", highCPU)},
+		"prod-4": {list("part", highCPU), list("part zero", highCPU)},
+	}}
+	for i := range st.lists {
+		for j := range st.lists[i] {
+			st.lists[i][j].Source = i
+		}
+	}
+	r := &readerFake{
+		statuses: []store.SourceStatus{
+			{Source: "prod-1", LastPollOKAt: polled},
+			{Source: "prod-2", LastPollOKAt: silenceNow.Add(-3*time.Minute - time.Second)},
+			{Source: "prod-4", LastPollOKAt: polled},
+		},
+		muted: []store.MutedCount{
+			{Source: "prod-1", SilencedBy: []string{"own"}, N: 1},
+			{Source: "prod-1", SilencedBy: []string{"pods"}, N: 2},
+			{Source: "prod-1", SilencedBy: []string{"one", "own", "pods"}, N: 4},
+			{Source: "prod-1", SilencedBy: []string{"pending", "begun since the poll", "early half", "late half"}, N: 8},
+			{Source: "prod-2", SilencedBy: []string{"one", "stale"}, N: 16},
+			{Source: "prod-4", SilencedBy: []string{"part"}, N: 32},
+		},
+	}
+	muted := func() map[string]int {
+		w, _ := serveSilence(t, r, st, "GET", "/api/v1/silences", "")
+		var got struct {
+			Silences []struct {
+				Source, ID string
+				Muted      *int
+			}
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 200 || len(got.Silences) != 17 {
+			t.Fatalf("status = %d, %d silences, body %s", w.Code, len(got.Silences), w.Body)
+		}
+		out := map[string]int{}
+		for _, s := range got.Silences {
+			if s.Muted != nil {
+				out[s.Source+" "+s.ID] = *s.Muted
+			}
+		}
+		return out
+	}
+	want := map[string]int{
+		"prod-1 own": 7, "prod-1 pods": 7, "prod-1 one": 4, "prod-1 zero": 0, "prod-1 zero of a namespace": 0,
+		"prod-1 begun at the poll": 0, "prod-4 part": 32,
+	}
+	if diff := cmp.Diff(want, muted()); diff != "" {
+		t.Errorf("muted mismatch (-want +got):\n%s", diff)
+	}
+	r.err = errors.New("database down")
+	if got := muted(); len(got) != 0 {
+		t.Errorf("muted without the database = %v, want none", got)
 	}
 }
 
