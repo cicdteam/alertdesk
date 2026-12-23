@@ -121,6 +121,15 @@ test('The feed opened anew starts at the top and empty', async () => {
   expect(window.scrollTo).not.toHaveBeenCalled();
 });
 
+test('Back to a feed left at its top shows the top, however far the card was scrolled', async () => {
+  await load('/alerts');
+  go('/a/1');
+  scrollTo(800);
+  go(-1);
+  expect(shows(1)).toBe(true);
+  expect(window.scrollY).toBe(0);
+});
+
 test('Back brings the rows up to date and leaves the new ones to the button', async () => {
   list = page([makeAlert({ id: 1 }), makeAlert({ id: 2, app: 'shop' }), makeAlert({ id: 3 })], 'c2');
   await load('/alerts?silenced=include&group=none');

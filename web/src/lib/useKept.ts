@@ -43,7 +43,8 @@ export function useKeptScroll() {
   // A layout effect: it is undone while the page that is left still stands.
   useLayoutEffect(() => {
     const y = entries.get(key)?.get('scroll') as number | undefined;
-    if (y) {
+    // The top too: the page that was left may be scrolled.
+    if (y !== undefined) {
       window.scrollTo(0, y);
     }
     return () => keep(key, 'scroll', window.scrollY);
