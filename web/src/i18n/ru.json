@@ -552,7 +552,7 @@
     "failed": "Запрос не удался.",
     "extend": "Продлить",
     "notStarted": "ещё не началось",
-    "overLongest": "уже дольше {{max}}",
+    "limitReached": "достигнут предел {{max}}",
     "ofCluster": "Кластер: {{name}}",
     "ofSource": "Источник: {{name}}",
     "remove": "Снять",

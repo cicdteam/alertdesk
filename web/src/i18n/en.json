@@ -508,7 +508,7 @@
     "failed": "The request failed.",
     "extend": "Extend",
     "notStarted": "not started yet",
-    "overLongest": "over {{max}} already",
+    "limitReached": "{{max}} limit reached",
     "ofCluster": "Cluster: {{name}}",
     "ofSource": "Source: {{name}}",
     "remove": "Remove",

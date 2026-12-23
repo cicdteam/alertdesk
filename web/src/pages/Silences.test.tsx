@@ -197,7 +197,6 @@ test('Silences says when a silence that has not started will', async () => {
   ]);
   // Under the author stands since when it mutes: a start to come is no such time.
   expect(rows()[0]?.map((r) => r[3])).toEqual(['alice', 'bob']);
-  // An update starts at once: extended, it would mute from now.
 });
 
 test('Silences tells a silence of years in years', async () => {
@@ -426,7 +425,7 @@ test('Silences extends only what can end later and says why not the rest', async
     {
       silences: [
         ending('1', '2026-12-18T18:58:00Z'),
-        // No whole minute is left before the longest end.
+        // Just made for the longest time: not over it, yet no later minute is left.
         ending('2', '2026-12-18T18:59:30Z'),
         ending('3', '2026-12-18T21:00:00Z'),
         own,
@@ -435,9 +434,9 @@ test('Silences extends only what can end later and says why not the rest', async
       ],
       errors: [],
     },
-    { 'GET /api/v1/settings': () => json(200, { severity_order: [], max_silence: '3h59m' }) },
+    { 'GET /api/v1/settings': () => json(200, { severity_order: [], max_silence: '3h59m30s' }) },
   );
-  const over = 'Extendover 3h 59m alreadyRemove';
+  const over = 'Extend3h 59m limit reachedRemove';
   expect(rows()[0]?.map((r) => r[5])).toEqual(['ExtendRemove', over, over, over, 'Extendnot started yetRemove']);
   const buttons = screen.getAllByRole<HTMLButtonElement>('button', { name: /^Extend: / });
   expect(buttons.map((b) => b.disabled)).toEqual([false, true, true, true, true]);

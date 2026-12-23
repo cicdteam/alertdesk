@@ -30,7 +30,7 @@ export function ExtendButton({
     silences[0].state === 'pending'
       ? t('silence.notStarted')
       : earliestEnd(silences, now.getTime()) > now.getTime() + longest
-        ? t('silence.overLongest', { max: formatDuration(longest) })
+        ? t('silence.limitReached', { max: formatDuration(longest) })
         : undefined;
   return (
     <>
