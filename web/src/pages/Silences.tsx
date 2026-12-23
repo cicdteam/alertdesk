@@ -14,7 +14,7 @@ import { usePoll } from '../lib/usePoll';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { Chips } from '../silence/Matchers';
-import { earliestEnd, halves, longestSilence } from '../silence/pair';
+import { asListed, earliestEnd, halves, longestSilence } from '../silence/pair';
 import { RemoveSilence } from '../silence/RemoveSilence';
 import { SilenceDialog } from '../silence/SilenceDialog';
 import { titledRows, type Title } from '../silence/title';
@@ -347,7 +347,9 @@ export function Silences() {
         <SilenceTable title={t('silences.ruleOff')} rows={off} now={now} onAct={act} />
       )}
       {data && shown.length === 0 && !partial(cluster) && <p className="muted">{t('silences.none')}</p>}
-      {acting?.action === 'extend' && <SilenceDialog extend={acting.row} onClose={close} onDone={done} />}
+      {acting?.action === 'extend' && (
+        <SilenceDialog extend={asListed(acting.row, silences)} onClose={close} onDone={done} />
+      )}
       {acting?.action === 'remove' && <RemoveSilence silences={acting.row} onClose={close} onDone={() => done()} />}
     </div>
   );

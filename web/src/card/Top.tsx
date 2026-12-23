@@ -15,7 +15,7 @@ import { plain } from '../lib/marks';
 import { endText, shareAlertText } from '../lib/share';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
-import { halves } from '../silence/pair';
+import { asListed, halves } from '../silence/pair';
 import { RemoveSilence } from '../silence/RemoveSilence';
 import { SilenceDialog } from '../silence/SilenceDialog';
 
@@ -141,7 +141,7 @@ export function Top({ alert: a, now, clusterState, order, silences, listed, onSi
       ))}
       {dialog?.kind === 'new' && <SilenceDialog alert={a} onClose={close} onDone={onSilencesChanged} />}
       {dialog?.kind === 'extend' && (
-        <SilenceDialog extend={dialog.silences} onClose={close} onDone={onSilencesChanged} />
+        <SilenceDialog extend={asListed(dialog.silences, listed)} onClose={close} onDone={onSilencesChanged} />
       )}
       {dialog?.kind === 'remove' && (
         <RemoveSilence silences={dialog.silences} onClose={close} onDone={onSilencesChanged} />

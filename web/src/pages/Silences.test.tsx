@@ -388,7 +388,8 @@ const click = async (name: RegExp | string) => {
   await tick(0);
 };
 
-// Alertmanager gives what it extends a new id: the row is another one, in
+// Edited in Alertmanager while the dialog is open, a silence may keep its id and
+// end later. What alertdesk extends has a new id: the row is another one, in
 // another place.
 test.each<[string, Silence[]]>([
   ['a silence', [active]],
@@ -396,22 +397,26 @@ test.each<[string, Silence[]]>([
 ])('Silences extends %s and keeps the focus on its row', async (_, silences) => {
   sent.length = 0;
   const other = { ...active, id: '1', matchers: [eq('alertname', 'Other')], ends_at: '2026-12-18T18:00:00Z' };
+  let ends_at = active.ends_at;
   const list = () => {
     const extended = silences.map((s) => ({
       ...s,
       id: `new-${s.id}`,
       pair_id: s.pair_id && `new-${s.pair_id}`,
-      ends_at: '2026-12-18T18:30:00Z',
+      ends_at: '2026-12-18T18:45:00Z',
     }));
-    return json(200, { silences: sent.length ? [other, ...extended] : [...silences, other], errors: [] });
+    const before = silences.map((s) => ({ ...s, ends_at }));
+    return json(200, { silences: sent.length ? [other, ...extended] : [...before, other], errors: [] });
   };
   await open('/silences', list, extending((id) => json(201, { id: `new-${id}` })));
   const name = screen.getAllByRole('button', { name: /^Extend: / })[0]?.ariaLabel ?? '';
   await click(name);
+  ends_at = '2026-12-18T17:45:00Z';
+  await tick(15_000);
   await click('Update silence');
-  expect(sent.map((x) => [x.id, x.ends_at])).toEqual(silences.map((s) => [s.id, '2026-12-18T18:30:00.000Z']));
+  expect(sent.map((x) => [x.id, x.ends_at])).toEqual(silences.map((s) => [s.id, '2026-12-18T18:45:00.000Z']));
   expect(screen.queryByRole('dialog')).toBe(null);
-  expect(rows()[0]?.map((r) => r[4])).toEqual(['3h leftuntil 18:00', '3h 30m leftuntil 18:30']);
+  expect(rows()[0]?.map((r) => r[4])).toEqual(['2h 59m leftuntil 18:00', '3h 44m leftuntil 18:45']);
   expect(document.activeElement).toBe(screen.getByRole('button', { name }));
 });
 

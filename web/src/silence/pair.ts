@@ -19,6 +19,14 @@ export function halves(s: Silence, all: Silence[]): [Silence, ...Silence[]] {
   return deploymentOf(s.matchers) ? [s, other] : [other, s];
 }
 
+// asListed is what to extend, as halves gave it, as a newer list all has it. A
+// silence edited in Alertmanager may keep its id and end later: extended from
+// the end it had, it would end sooner than it does now.
+export function asListed([first, ...rest]: [Silence, ...Silence[]], all: Silence[]): [Silence, ...Silence[]] {
+  const listed = (s: Silence) => all.find((x) => x.source === s.source && x.id === s.id) ?? s;
+  return [listed(first), ...rest.map(listed)];
+}
+
 // whereText names the cluster of s, or its source when it may mute in several.
 export const whereText = (s: Silence, t: TFunction) =>
   s.cluster ? t('silence.ofCluster', { name: s.cluster }) : t('silence.ofSource', { name: s.source });
