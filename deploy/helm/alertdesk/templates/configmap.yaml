@@ -1,6 +1,11 @@
 {{- if not .Values.config }}
 {{- fail "set config: the alertdesk configuration (see docs/install.md)" }}
 {{- end }}
+{{- /* Without a value here Helm installs the Postgres: a dependency is on unless
+its condition says no. --reuse-values from an older chart leaves it out. */}}
+{{- if not (kindIs "bool" .Values.postgres.enabled) }}
+{{- fail "postgres.enabled must be true or false (helm upgrade: use --reset-then-reuse-values, not --reuse-values)" }}
+{{- end }}
 {{- with .Values.postgres }}
 {{- if and .enabled (not .auth.password) (not .auth.existingSecret) }}
 {{- fail "postgres.enabled needs postgres.auth.password or postgres.auth.existingSecret" }}

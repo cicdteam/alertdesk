@@ -81,7 +81,7 @@ chart-lint: ## Lint the Helm chart and check its manifests (needs helm, kubeconf
 	    echo "$$out" | grep -q "$$want" || { echo "postgres.enabled: no $$want"; exit 1; }; \
 	  done; \
 	  echo "$$out" | grep -q 'image: docker.io/postgres:18\.' || { echo "another major version of Postgres does not start on the data of installed releases"; exit 1; }
-	@for bad in 'postgres.auth.password=' 'config.database_url=postgres://db'; do \
+	@for bad in 'postgres.auth.password=' 'config.database_url=postgres://db' 'postgres.enabled=null'; do \
 	  if out=$$(helm template alertdesk $(CHART) -f $(CHART)/ci/postgres-values.yaml --set "$$bad" 2>&1); then echo "rendered with $$bad"; exit 1; fi; \
 	  echo "$$out" | grep -q 'postgres.enabled' || { echo "$$out"; exit 1; }; \
 	done
