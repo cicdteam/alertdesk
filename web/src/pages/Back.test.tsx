@@ -61,6 +61,7 @@ async function load(path: string) {
     'POST /api/v1/auth/logout': () => new Response(null, { status: 204 }),
     'POST /api/v1/auth/login': () => new Response(null, { status: 204 }),
     'GET /api/v1/dashboard': () => later(() => json(200, board)),
+    'GET /api/v1/alerts/1': pending,
     'GET /api/v1/alerts': (req) =>
       later(() =>
         json(200, new URL(req.url).searchParams.has('cursor') ? page([makeAlert({ id: 90, status: 'resolved' })]) : list),
@@ -128,6 +129,15 @@ test('Back to a feed left at its top shows the top, however far the card was scr
   go(-1);
   expect(shows(1)).toBe(true);
   expect(window.scrollY).toBe(0);
+});
+
+test('Only the pages that keep their place turn the restoring of the browser off', async () => {
+  await load('/a/1');
+  go('/alerts');
+  expect(history.scrollRestoration).toBe('manual');
+  go(-1);
+  // Back from the hash of "whole log" is the browser's to restore.
+  expect(history.scrollRestoration).toBe('auto');
 });
 
 test('Back brings the rows up to date and leaves the new ones to the button', async () => {

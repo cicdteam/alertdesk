@@ -14,10 +14,6 @@ document.addEventListener('securitypolicyviolation', (e) => {
   console.error('CSP violation', e.violatedDirective, e.blockedURI);
 });
 
-// A page that comes back starts empty or from memory, and only it knows when
-// there is something to scroll (lib/useKept.ts).
-history.scrollRestoration = 'manual';
-
 initTheme();
 void initI18n();
 

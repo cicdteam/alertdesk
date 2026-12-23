@@ -37,16 +37,21 @@ export function useKept<T>(name: string, initial: T): [T, Dispatch<SetStateActio
 
 // useKeptScroll scrolls the page to where it was left, for a component that
 // renders its content from useKept at once: without it there is nothing to
-// scroll yet. The browser's own restoring is off (main.tsx).
+// scroll yet. The browser restores the scroll of the other pages, such as
+// Back from a hash of the card; of this one it would do so too early.
 export function useKeptScroll() {
   const { key } = useLocation();
   // A layout effect: it is undone while the page that is left still stands.
   useLayoutEffect(() => {
+    history.scrollRestoration = 'manual';
     const y = entries.get(key)?.get('scroll') as number | undefined;
     // The top too: the page that was left may be scrolled.
     if (y !== undefined) {
       window.scrollTo(0, y);
     }
-    return () => keep(key, 'scroll', window.scrollY);
+    return () => {
+      keep(key, 'scroll', window.scrollY);
+      history.scrollRestoration = 'auto';
+    };
   }, [key]);
 }
