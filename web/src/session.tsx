@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router';
 import { ApiError, getJSON, onUnauthorized } from './api/client';
 import type { Me, Settings } from './api/types';
+import { forgetKept } from './lib/useKept';
 
 type State = { me?: Me; settings?: Settings; error?: ApiError };
 type Session = State & { reload: () => Promise<void>; signedOut: () => void };
@@ -49,6 +50,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const onLogin = location.pathname === '/login';
   const to = loginPath(location);
+  // A logout and a 401 both lead to /login, and another user may sign in.
+  useEffect(() => {
+    if (onLogin) {
+      forgetKept();
+    }
+  }, [onLogin]);
   useEffect(() => {
     if (!onLogin) {
       return onUnauthorized(() => navigate(to, { replace: true }));

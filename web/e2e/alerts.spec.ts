@@ -27,6 +27,19 @@ test('a filter change goes into the URL', async ({ page }) => {
   await expect(row).toHaveCount(0);
 });
 
+test('Back from a card returns to the place in the feed', async ({ page }) => {
+  await page.goto(`/alerts?${runFilter()}&group=none`);
+  const link = page.locator('main .groups a[href^="/a/"]').last();
+  await link.scrollIntoViewIfNeeded();
+  const y = await page.evaluate(() => window.scrollY);
+  expect(y).toBeGreaterThan(200);
+  await link.click();
+  await expect(page.locator('main h1')).toBeVisible();
+  await page.goBack();
+  await expect(link).toBeInViewport();
+  expect(await page.evaluate(() => window.scrollY)).toBe(y);
+});
+
 test('the card renders hostile text as text', async ({ page, request }) => {
   const err = await runAlert(request, 'HighErrorRate');
   await page.goto(`/a/${err.id}`);

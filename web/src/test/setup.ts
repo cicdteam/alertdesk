@@ -7,6 +7,7 @@
 import { cleanup } from '@testing-library/react';
 import i18n from 'i18next';
 import { afterEach, vi } from 'vitest';
+import { forgetKept } from '../lib/useKept';
 
 // jsdom has <dialog> without showModal.
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
@@ -15,6 +16,7 @@ HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
 
 afterEach(async () => {
   cleanup();
+  forgetKept();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
