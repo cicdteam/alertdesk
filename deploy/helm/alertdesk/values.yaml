@@ -24,6 +24,8 @@ postgres:
   image:
     # A new major version does not start on the data of the old one.
     tag: "18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
+    # The digest never changes: a restart must not need the registry.
+    imagePullPolicy: IfNotPresent
   auth:
     username: alertdesk
     database: alertdesk
