@@ -325,7 +325,7 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
             <p className="notice banner">{t(extend ? 'silence.halfExtended' : 'silence.half')}</p>
           )}
           {extend && pods && <p>{t('silence.extendBoth', { name: deploymentOf(extend.matchers) })}</p>}
-          {extend && <p>{whereText(extend, t)}</p>}
+          {extend && <p className="text">{whereText(extend, t)}</p>}
           {!half && !!ps?.presets.length && (
             <fieldset>
               {ps.presets.map((x) => (
