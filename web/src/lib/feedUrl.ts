@@ -23,6 +23,7 @@ export type FeedFilters = {
   alertname?: string;
   node?: string;
   fingerprint?: string; // the firings of one alert
+  silence?: string[]; // the firing alerts it mutes: one id, or the two of a deployment
   status?: 'firing' | 'resolved';
   severity?: string[];
   q?: string;
@@ -58,6 +59,7 @@ function query(f: FeedFilters): URLSearchParams {
   add('alertname', f.alertname);
   add('node', f.node);
   add('fingerprint', f.fingerprint);
+  f.silence?.forEach((id) => add('silence', id));
   add('status', f.status);
   f.severity?.forEach((s) => add('severity', s));
   add('q', f.q);
@@ -113,6 +115,10 @@ export function parseFeed(search: URLSearchParams): FeedFilters {
   const fingerprint = search.get('fingerprint');
   if (fingerprint && /^[0-9a-f]{16}$/.test(fingerprint)) {
     f.fingerprint = fingerprint;
+  }
+  const silence = search.getAll('silence').filter((id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id));
+  if (silence.length) {
+    f.silence = silence.slice(0, 2); // the API takes no more
   }
   // A time the API or the page could not read would break the feed, and so
   // would a window that ends before it starts.

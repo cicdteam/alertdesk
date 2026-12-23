@@ -165,6 +165,15 @@ test('Feed filters by fingerprint and shows it as a chip that removes it', async
   expect(location()).toBe('/alerts');
 });
 
+test('Feed filters by the two silences of a deployment and shows them as one chip', async () => {
+  const ids = ['0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40', '7e2b9a10-1111-4222-8333-444455556666'];
+  await load(`/alerts?silence=${ids.join('&silence=')}`, () => json(200, page([])));
+  expect(requests.at(-1)?.getAll('silence')).toEqual(ids);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove one silence' }));
+  await tick(0);
+  expect(location()).toBe('/alerts');
+});
+
 // chip is the chip of the filter worded text, "name=value".
 const chip = (text: string) => screen.getByText(text, { selector: '.chip' });
 

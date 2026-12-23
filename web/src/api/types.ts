@@ -570,6 +570,7 @@ export type Silence = {
   state: string; // active | pending
   rule_disabled?: boolean;
   pair_id?: string; // of the other of the two silences of a deployment
+  muted?: number; // firing alerts it mutes now, a pair together; absent: not known
 };
 
 export type SilencesResponse = {

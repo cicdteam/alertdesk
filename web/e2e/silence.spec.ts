@@ -33,6 +33,7 @@ test('a silence is created from the card and removed on the silences page', asyn
 
   await page.goto('/silences');
   const row = rowOf(page, comment);
+  await expect(row.getByRole('link', { name: '2 alerts muted', exact: true })).toBeVisible();
   await row.getByRole('button', { name: 'Remove' }).click();
   // In the middle of the window, as every dialog.
   const box = await page.getByRole('dialog').boundingBox();

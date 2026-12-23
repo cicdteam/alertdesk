@@ -4,10 +4,11 @@
 import type { TFunction } from 'i18next';
 import { Fragment, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import type { Silence, SilencesResponse, SourceStatus } from '../api/types';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { Clamp, Linkified } from '../components/Text';
+import { feedUrl } from '../lib/feedUrl';
 import { formatDuration, formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
 import { useTitle } from '../lib/useTitle';
@@ -65,6 +66,27 @@ function EndCell({ row: [s, pods], now }: { row: Row; now: Date }) {
   );
 }
 
+// Muted tells how many alerts row mutes now, with a link to exactly these,
+// and nothing when the server does not know.
+function Muted({ row }: { row: Row }) {
+  const { t } = useTranslation();
+  const [{ source, muted }] = row;
+  if (muted === undefined) {
+    return null;
+  }
+  return (
+    <span className="muting">
+      {muted ? (
+        <Link to={feedUrl({ source, silence: row.map((s) => s.id), status: 'firing', silenced: true })}>
+          {t('silences.muted', { count: muted })}
+        </Link>
+      ) : (
+        <span className="muted">{t('silences.mutesNothing')}</span>
+      )}
+    </span>
+  );
+}
+
 // SilenceRow is a row of SilenceTable; a user with the right may remove it.
 function SilenceRow({ row, title, now, onRemove }: { row: Row; title: Title; now: Date; onRemove: () => void }) {
   const { t } = useTranslation();
@@ -91,6 +113,7 @@ function SilenceRow({ row, title, now, onRemove }: { row: Row; title: Title; now
             {after}
           </span>
         </Clamp>
+        <Muted row={row} />
         <details>
           <summary>{t('silences.conditions', { n: row.reduce((n, x) => n + x.matchers.length, 0) })}</summary>
           {row.map((x) => (
