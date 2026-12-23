@@ -66,15 +66,17 @@ const scrapeLabels = ['instance', 'job', 'pod', 'container', 'endpoint', 'servic
 
 // differences is what tells silences with the same title apart, by the texts
 // of the conditions of each and their labels: those on the one label that
-// differs in all of them, the shortest, else all that not every one has.
+// differs in all of them, the shortest, else all that not every one has. Those
+// with the same conditions count as one: nothing tells them apart.
 function differences(rows: Map<string, string>[]): string[] {
+  const kinds = new Set(rows.map((row) => JSON.stringify([...row.keys()].sort()))).size;
   const [best] = [...new Set(rows.flatMap((row) => [...row.values()]))]
     .sort() // of two as good the first by name, whatever the order of the matchers
     .map((label) => ({
       scrape: Number(scrapeLabels.includes(label)),
       added: rows.map((row) => written([...row.keys()].filter((text) => row.get(text) === label).sort())),
     }))
-    .filter(({ added }) => new Set(added).size === rows.length)
+    .filter(({ added }) => kinds > 1 && new Set(added).size === kinds)
     .sort((a, b) => a.scrape - b.scrape || a.added.join('').length - b.added.join('').length);
   return best?.added ?? rows.map((row) => written([...row.keys()].filter((text) => !rows.every((r) => r.has(text)))));
 }
