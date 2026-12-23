@@ -46,8 +46,12 @@ function CardBody({ id }: { id: string }) {
   // The context waits for the alert, so that it too is fetched only once for
   // an alert that no longer fires.
   const ctx = usePoll<Context>(a ? `${path}/context` : null, { until: () => a?.status !== 'firing' });
+  // The hash is not sent: it only has the silences listed at once when the alert
+  // gets others, which the list before may not have.
   const sil = usePoll<SilencesResponse>(
-    a?.silenced_by.length ? `/api/v1/silences?${new URLSearchParams({ source: a.source })}` : null,
+    a?.silenced_by.length
+      ? `/api/v1/silences?${new URLSearchParams({ source: a.source })}#${a.silenced_by.toSorted()}`
+      : null,
     { until: () => a?.status !== 'firing' },
   );
   // What the sections below tell the findings.
@@ -102,6 +106,7 @@ function CardBody({ id }: { id: string }) {
         order={order}
         silences={silences}
         listed={sil.data?.silences ?? []}
+        loading={a.silenced_by.length > 0 && !sil.data && !sil.error}
         onSilencesChanged={() => {
           alert.reload();
           sil.reload();

@@ -27,6 +27,7 @@ export type TopProps = {
   order: string[];
   silences: Silence[]; // the silences of silenced_by
   listed: Silence[]; // every one of the source: the other half of one may not mute the alert
+  loading: boolean; // the silences of silenced_by are not listed yet
   onSilencesChanged: () => void; // a silence of the alert was made, extended or removed
 };
 
@@ -36,8 +37,9 @@ type Dialog = { kind: 'new' } | { kind: 'extend' | 'remove'; silences: ReturnTyp
 // long it fires or fired and whether it flaps, what fires where as the title
 // (the browser tab takes a shorter one), its other parts each named, its
 // silences and what to do with it. With the right, a silence is extended or
-// removed, and an alert that has none is silenced.
-export function Top({ alert: a, now, clusterState, order, silences, listed, onSilencesChanged }: TopProps) {
+// removed, and an alert without one to show is silenced: silenced_by may name
+// one that has ended since, or that its source fails to list.
+export function Top({ alert: a, now, clusterState, order, silences, listed, loading, onSilencesChanged }: TopProps) {
   const { t } = useTranslation();
   const { me, settings } = useSession();
   const { can_silence } = me;
@@ -146,7 +148,7 @@ export function Top({ alert: a, now, clusterState, order, silences, listed, onSi
         </div>
       ))}
       <div className="line">
-        {can_silence && !a.silenced_by.length && (
+        {can_silence && !silences.length && !loading && (
           // A resolved alert may come back, but its silence is not the thing to do.
           <button
             type="button"

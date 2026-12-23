@@ -957,6 +957,35 @@ test('Card of a silenced alert removes the silence and then offers to silence', 
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Silence' }));
 });
 
+// Its silence ended or was removed after the last poll of the alert, or its
+// source fails to list it: without a silence to extend, Silence is what is left.
+test('Card offers to silence a silenced alert none of whose silences is listed', async () => {
+  const [old, id] = ['0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40', '5d1c7e2a-3b4f-4a6e-8d9c-0f1e2a3b4c5d'];
+  let silenced_by = [old];
+  let answer: (r: Response) => void = () => undefined;
+  await open('/a/7', {
+    alert: () => json(200, alert({ state: 'suppressed', silenced_by })),
+    routes: { 'GET /api/v1/silences': () => new Promise<Response>((ok) => (answer = ok)) },
+  });
+  const buttons = () => screen.queryAllByRole('button', { name: /^(Silence|Extend|Remove)$/ }).map((b) => b.textContent);
+  expect(buttons()).toEqual([]);
+  answer(json(503, { error: 'unavailable' }));
+  await tick(0);
+  expect(buttons()).toEqual(['Silence']);
+  await tick(15_000);
+  answer(json(200, { silences: [], errors: [{ source: 'am-prod-1', error: 'alertmanager_unavailable' }] }));
+  await tick(0);
+  expect(buttons()).toEqual(['Silence']);
+
+  // Silenced anew, it waits for a list that has the new silence.
+  silenced_by = [id];
+  await tick(15_000);
+  expect(buttons()).toEqual([]);
+  answer(json(200, { silences: [silence(id)], errors: [] }));
+  await tick(0);
+  expect(buttons()).toEqual(['Extend', 'Remove']);
+});
+
 test('Card extends a silence of the alert', async () => {
   const id = '0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40';
   let ends_at = '2026-12-18T16:00:00Z';
