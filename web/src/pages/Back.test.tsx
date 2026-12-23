@@ -188,6 +188,39 @@ test('After the way back the list holds still again', async () => {
   expect(screen.getByRole('button', { name: 'Show the update' })).toBeTruthy();
 });
 
+test('Back keeps the pause and all the rows of a group', async () => {
+  list = page(Array.from({ length: 7 }, (_, i) => makeAlert({ id: i + 1, fingerprint: `f${i}` })));
+  await load('/alerts');
+  fireEvent.click(screen.getByRole('button', { name: '2 more' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  go('/a/1');
+  list = page([]);
+  go(-1);
+  await tick(0);
+  // Paused by hand it holds still, for the first answer too.
+  for (let id = 1; id <= 7; id++) {
+    expect(shows(id)).toBe(true);
+  }
+  expect(screen.getByRole('button', { name: 'Resume' })).toBeTruthy();
+});
+
+test('After the way back "Load more resolved" goes on from the rows shown', async () => {
+  list = page([makeAlert({ id: 1 }), makeAlert({ id: 2, app: 'shop' })], 'c2');
+  await load('/alerts');
+  scrollTo(4517);
+  go('/a/1');
+  // Meanwhile more resolved, and more fire than one answer holds: that 2 is
+  // missing does not tell that it left.
+  list = { ...page([makeAlert({ id: 1 })], 'c3'), truncated: true };
+  go(-1);
+  await tick(0);
+  expect(shows(2)).toBe(true);
+  const fetched = vi.spyOn(globalThis, 'fetch');
+  fireEvent.click(screen.getByRole('button', { name: 'Load more resolved' }));
+  await tick(0);
+  expect(fetched.mock.calls.map(([url]) => String(url)).join()).toContain('cursor=c2');
+});
+
 test('Back brings the dashboard as it was left, before the server answers', async () => {
   board = {
     ...dashboard,
