@@ -352,11 +352,11 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
           )}
           <p className="line">
             <label>
-              {t('silence.duration')}{' '}
+              {t(extend ? 'silence.extend' : 'silence.duration')}{' '}
               <select value={dur} onChange={(e) => pick(e.target.value)}>
                 {offered.map((d) => (
                   <option key={d} value={d}>
-                    {formatDuration(goDuration(d))}
+                    {extend ? t('silence.by', { time: formatDuration(goDuration(d)) }) : formatDuration(goDuration(d))}
                   </option>
                 ))}
                 <option value="until">{t('silence.untilOption')}</option>
@@ -405,7 +405,7 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
       {/* It is the reason the button is off: the button points at it. */}
       {mayExist && (
         <p id={blockedId} role="alert">
-          {t('silence.mayExist')}{' '}
+          {t(extend ? 'silence.mayExtend' : 'silence.mayExist')}{' '}
           {(pods || half) && `${t(extend ? `silence.extended.${half ? 'half' : 'none'}Unknown` : 'silence.two')} `}
           {/* On that very page it only closes the dialog, which has the list load again. */}
           <Link to="/silences" onClick={pathname === '/silences' ? close : undefined}>

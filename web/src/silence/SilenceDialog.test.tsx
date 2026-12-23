@@ -473,7 +473,7 @@ test('SilenceDialog extends a silence until a given time', async () => {
   expect(sent.preview).toEqual([{ source: 'am-prod-1', matchers: appMatchers }]);
   expect((screen.getByLabelText('Comment (required)') as HTMLTextAreaElement).value).toBe('deploy of checkout');
 
-  fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
+  fireEvent.change(screen.getByLabelText('Extend'), { target: { value: 'until' } });
   fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2026-12-18T18:30' } });
   fireEvent.click(screen.getByRole('button', { name: 'Update silence' }));
   await tick(0);
@@ -500,6 +500,7 @@ test('SilenceDialog marks its action as the primary button', async () => {
 
 test('SilenceDialog extends from the current end', async () => {
   await show({ extend: [existing] });
+  expect((screen.getByLabelText('Extend') as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('by 1h');
   expect(screen.getByText('ends 17:00')).toBeTruthy();
   fireEvent.click(submit());
   await tick(0);
@@ -517,7 +518,7 @@ test('SilenceDialog extends from the current end', async () => {
 
 test('SilenceDialog takes no end before the current one of the silence it extends', async () => {
   await show({ extend: [existing] });
-  fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
+  fireEvent.change(screen.getByLabelText('Extend'), { target: { value: 'until' } });
   const until = screen.getByLabelText('Until') as HTMLInputElement;
   expect([until.value, until.min, until.max]).toEqual(['2026-12-18T17:00', '2026-12-18T16:00', '2026-12-25T15:00']);
   fireEvent.change(until, { target: { value: '2026-12-18T15:30' } });
@@ -528,7 +529,7 @@ test('SilenceDialog takes no end before the current one of the silence it extend
 // The field takes whole minutes: the earliest end it offers is the next one.
 test('SilenceDialog asks for the minute after an end within a minute', async () => {
   await show({ extend: [{ ...existing, ends_at: '2026-12-18T16:00:30Z' }] });
-  fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
+  fireEvent.change(screen.getByLabelText('Extend'), { target: { value: 'until' } });
   const until = screen.getByLabelText('Until') as HTMLInputElement;
   expect(until.min).toBe('2026-12-18T16:01');
   fireEvent.change(until, { target: { value: '2026-12-18T16:00' } });
@@ -539,7 +540,7 @@ test('SilenceDialog asks for the minute after an end within a minute', async () 
 
 test('SilenceDialog says a silence longer than the longest one cannot be extended', async () => {
   await show({ extend: [{ ...existing, ends_at: '2027-02-16T14:00:00Z' }] });
-  const options = within(screen.getByLabelText('Duration')).getAllByRole('option');
+  const options = within(screen.getByLabelText('Extend')).getAllByRole('option');
   expect(options.map((o) => o.textContent)).toEqual(['until a time']);
   expect(why()).toBe('The silence is already longer than 7d: it cannot be extended');
   fireEvent.click(submit());
@@ -551,7 +552,7 @@ test('SilenceDialog says a silence longer than the longest one cannot be extende
 // end field opens at the longest end rather than empty.
 test('SilenceDialog extends a silence near the longest one up to the longest end', async () => {
   await show({ extend: [{ ...existing, ends_at: '2026-12-25T14:30:00Z' }] });
-  const options = within(screen.getByLabelText('Duration')).getAllByRole('option');
+  const options = within(screen.getByLabelText('Extend')).getAllByRole('option');
   expect(options.map((o) => o.textContent)).toEqual(['until a time']);
   expect((screen.getByLabelText('Until') as HTMLInputElement).value).toBe('2026-12-25T15:00');
   expect(why()).toBe(null);
@@ -800,7 +801,7 @@ test('SilenceDialog extends both silences of a deployment to one end, previewed 
 
 test('SilenceDialog takes no end before the later one of the two silences it extends', async () => {
   await show(extendBoth);
-  fireEvent.change(screen.getByLabelText('Duration'), { target: { value: 'until' } });
+  fireEvent.change(screen.getByLabelText('Extend'), { target: { value: 'until' } });
   expect((screen.getByLabelText('Until') as HTMLInputElement).min).toBe('2026-12-18T17:00');
   fireEvent.change(screen.getByLabelText('Until'), { target: { value: '2026-12-18T16:30' } });
   expect(why()).toBe('The end is no earlier than 17:00');
@@ -863,7 +864,9 @@ test.each<[string, Answer[], string]>([
   agree();
   fireEvent.click(submit());
   await tick(0);
-  expect(screen.getByRole('alert').textContent).toContain(`check the Silences page before trying again. ${known}`);
+  expect(screen.getByRole('alert').textContent).toBe(
+    `Alertmanager did not confirm the extension. Check when the silence ends before trying again. ${known} Silences`,
+  );
   expect(screen.queryByText('The silence of the deployment is extended, that of its pods is not yet.')).toBe(null);
   expect(submit().disabled).toBe(true);
   fireEvent.click(submit());
