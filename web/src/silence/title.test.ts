@@ -67,13 +67,13 @@ test.each([
   ['22 labels', all, 'KubePodCrashLooping у пода shop/checkout-7d9f8b6c5-abcde'],
   // Without the alert the object is all that is silenced.
   ['Namespace', ms('cluster=prod-1', 'namespace=shop'), 'Namespace shop'],
-  ['App', ms('namespace=shop', 'app=api'), 'Приложение shop/api'],
-  ['App without a namespace', ms('app=api'), 'Приложение api'],
+  ['App', ms('namespace=shop', 'app_kubernetes_io_name=api'), 'Приложение shop/api'],
+  ['App without a namespace', ms('app=api', 'namespace='), 'Приложение api, namespace='],
   ['Pod', ms('namespace=shop', 'pod=api-0'), 'Под shop/api-0'],
   ['Deployment without its pods', ms('namespace=shop', 'deployment=checkout'), 'Деплоймент shop/checkout'],
   ['Workload', ms('namespace=shop', 'daemonset=agent'), 'DaemonSet shop/agent'],
   // Then every other condition limits it, so the title goes on with it.
-  ['More conditions', ms('severity=info', 'namespace=shop', 'app=api', 'team!=web'), 'Приложение shop/api, severity=info, team!=web'],
+  ['More conditions', ms('severity=info', 'namespace=web', 'namespace=shop', 'app=api', 'cluster!=prod-1'), 'Приложение shop/api, severity=info, namespace=web, cluster!=prod-1'],
   ['Node', ms('node=worker-7', 'exported_node=vm-1', 'namespace=shop'), 'Нода worker-7, exported_node=vm-1, namespace=shop'],
   ['Cluster of another name', ms('cluster=dc-1', 'namespace=shop'), 'Namespace shop, cluster=dc-1'],
   ['Value of the cluster', ms('namespace=shop', 'team=prod-1'), 'Namespace shop, team=prod-1'],
