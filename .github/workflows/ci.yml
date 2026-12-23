@@ -35,6 +35,10 @@ jobs:
           cache-dependency-path: |
             go.sum
             Makefile
+      # Go drops what it has not used for 5 days, by the times of the files, and
+      # the restored ones have those of the day the cache was saved.
+      - name: Keep the restored build cache
+        run: mkdir -p "$(go env GOCACHE)" && date +%s > "$(go env GOCACHE)/trim.txt"
       - name: Format
         run: make fmt && git diff --exit-code
       - run: make vet lint vuln
