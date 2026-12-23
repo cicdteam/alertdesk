@@ -295,6 +295,10 @@ func resolveIncoming(ctx context.Context, tx pgx.Tx, a *Alert, e, open *existing
 
 // refresh updates a firing row, reopening it or attaching an earlier
 // starts_at as needed (a firing row already has NULL ends_at/resolved_by).
+// It leaves a row that a poll begun later has written: a re-poll after a
+// silence change may overtake a slow poll, which still has the old silences.
+// A polled_at ahead of the clock is no later poll: the clock stepped back (a
+// failover to another host), and obeying it would freeze the row until then.
 func refresh(ctx context.Context, tx pgx.Tx, a *Alert, o UpsertOptions, id int64) (UpsertResult, error) {
 	state, silenced, inhibited := stateFields(a, o)
 	annotations, err := json.Marshal(nonNilMap(a.Annotations))
@@ -305,9 +309,10 @@ func refresh(ctx context.Context, tx pgx.Tx, a *Alert, o UpsertOptions, id int64
 		starts_at=LEAST(starts_at, $2), last_seen_at=clock_timestamp(), annotations=$3, generator_url=$4,
 		state=$5, silenced_by=$6, inhibited_by=$7,
 		snapshot_status=CASE WHEN snapshot_status=$8 OR (snapshot_status=$10 AND $5='active') THEN $9 ELSE snapshot_status END,
-		updated_at=clock_timestamp() WHERE id=$1`,
+		polled_at=COALESCE($11, polled_at), updated_at=clock_timestamp()
+		WHERE id=$1 AND (polled_at > $11 AND polled_at <= clock_timestamp()) IS NOT TRUE`,
 		id, a.StartsAt, annotations, a.GeneratorURL, state, silenced, inhibited,
-		SnapshotReceivedResolved, SnapshotPending, SnapshotSuppressed)
+		SnapshotReceivedResolved, SnapshotPending, SnapshotSuppressed, nullTime(o.PollStart))
 	if err != nil {
 		return UpsertResult{}, fmt.Errorf("refreshing: %w", err)
 	}
@@ -334,18 +339,18 @@ func insert(ctx context.Context, tx pgx.Tx, a *Alert, o UpsertOptions) (UpsertRe
 	var id int64
 	err = tx.QueryRow(ctx, `INSERT INTO alerts (source, cluster, fingerprint, alertname, severity, app, status, state,
 		silenced_by, inhibited_by, starts_at, ends_at, last_seen_at, resolved_by, labels, annotations, generator_url,
-		snapshot_status, received_at, updated_at, node)
+		snapshot_status, received_at, updated_at, node, polled_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
 			CASE WHEN $7 = 'resolved' THEN COALESCE($12, clock_timestamp()) END,
 			clock_timestamp(),$13,$14,$15,$16,
 			CASE WHEN $8 <> 'active' THEN $17::text
 				WHEN $7 = 'resolved' AND COALESCE($12, clock_timestamp()) <= clock_timestamp() - interval '10 minutes' THEN $18::text
 				ELSE $19::text END,
-			clock_timestamp(),clock_timestamp(),$20)
+			clock_timestamp(),clock_timestamp(),$20,$21)
 		RETURNING id`,
 		a.Source, a.Cluster, a.Fingerprint, a.Alertname, a.Severity, a.App, a.Status, state,
 		silenced, inhibited, a.StartsAt, nullTime(a.EndsAt), resolvedBy, labels, annotations, a.GeneratorURL,
-		SnapshotSuppressed, SnapshotReceivedResolved, SnapshotPending, a.Node,
+		SnapshotSuppressed, SnapshotReceivedResolved, SnapshotPending, a.Node, nullTime(o.PollStart),
 	).Scan(&id)
 	if err != nil {
 		return UpsertResult{}, fmt.Errorf("inserting: %w", err)
