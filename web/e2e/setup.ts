@@ -197,8 +197,9 @@ export default async function setup(): Promise<() => Promise<void>> {
   }
 
   // Expires the seed's silence and resolves the seed alerts that still fire,
-  // refire among them, then waits until alertdesk shows none of them firing:
-  // a run leaves nothing firing behind.
+  // refire among them. It does not wait until alertdesk shows them resolved,
+  // which takes poll_grace for the silenced and inhibited ones: the next run
+  // starts on an empty database.
   return async () => {
     const ctx = await request.newContext({ storageState: JSON.parse(process.env.E2E_STATE ?? '{}') });
     try {
@@ -209,18 +210,6 @@ export default async function setup(): Promise<() => Promise<void>> {
         data: alerts([...seed.filter((s) => s.final !== 'resolved'), refire], () => end),
       });
       if (!resolve.ok()) throw new Error(`resolving the seed: Alertmanager answered ${resolve.status()}`);
-      // The silenced and inhibited ones were never notified, so alertdesk
-      // resolves them at a poll after poll_grace (deploy/dev/alertdesk-e2e.yaml).
-      const deadline = Date.now() + 90_000;
-      for (;;) {
-        const firing = (await runAlerts(ctx)).filter((a) => a.status === 'firing');
-        if (firing.length === 0) return;
-        if (Date.now() > deadline) {
-          const names = firing.map((a) => `${a.alertname} ${a.labels.pod}`).join(', ');
-          throw new Error(`alertdesk still shows these alerts of ${run} firing 90 s after resolving them: ${names}`);
-        }
-        await new Promise((r) => setTimeout(r, 1000));
-      }
     } finally {
       await ctx.dispose();
     }
