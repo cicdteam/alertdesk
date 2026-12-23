@@ -551,6 +551,8 @@
     "alreadyGone": "Заглушение уже снято.",
     "failed": "Запрос не удался.",
     "extend": "Продлить",
+    "notStarted": "ещё не началось",
+    "overLongest": "уже дольше {{max}}",
     "ofCluster": "Кластер: {{name}}",
     "ofSource": "Источник: {{name}}",
     "remove": "Снять",

@@ -507,6 +507,8 @@
     "alreadyGone": "The silence is already gone.",
     "failed": "The request failed.",
     "extend": "Extend",
+    "notStarted": "not started yet",
+    "overLongest": "over {{max}} already",
     "ofCluster": "Cluster: {{name}}",
     "ofSource": "Source: {{name}}",
     "remove": "Remove",
