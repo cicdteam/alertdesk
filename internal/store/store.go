@@ -27,6 +27,9 @@ var safetyDefaults = [...][2]string{
 	{"tcp_keepalives_count", "3"},
 }
 
+// cannotConnectNow is the SQLSTATE of a server that starts up or shuts down.
+const cannotConnectNow = "57P03"
+
 // Store is a Postgres-backed alert store. It is safe for concurrent use.
 type Store struct {
 	pool       *pgxpool.Pool
@@ -45,8 +48,8 @@ func WithLockConns(n int) Option {
 	return func(o *options) { o.lockConns = min(max(n, 1), 1024) }
 }
 
-// Open parses databaseURL, applies connection safety defaults, connects and
-// pings. The caller must Close the Store.
+// Open parses databaseURL, applies connection safety defaults and waits until the
+// database answers or ctx ends. The caller must Close the Store.
 func Open(ctx context.Context, databaseURL string, opts ...Option) (*Store, error) {
 	o := options{lockConns: 4}
 	for _, f := range opts {
@@ -90,13 +93,33 @@ func Open(ctx context.Context, databaseURL string, opts ...Option) (*Store, erro
 		return nil, fmt.Errorf("creating lock pool: %w", err)
 	}
 	s := &Store{pool: pool, locks: locks, connConfig: cc}
-	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	if err := s.Ping(pctx); err != nil {
+	if err := s.waitReady(ctx); err != nil {
 		s.Close()
 		return nil, fmt.Errorf("connecting to database: %w", err)
 	}
 	return s, nil
+}
+
+// waitReady returns nil once the database answers. Installed or restarted
+// together with alertdesk it may come up later, so it is asked again until ctx
+// ends. What it refuses for another reason than starting up, such as a wrong
+// password, is an error at once.
+func (s *Store) waitReady(ctx context.Context) error {
+	for {
+		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := s.Ping(pctx)
+		cancel()
+		var refused *pgconn.PgError
+		if err == nil || errors.As(err, &refused) && refused.Code != cannotConnectNow {
+			return err
+		}
+		slog.Warn("waiting for the database", "err", err)
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // Ping checks that the database is reachable.

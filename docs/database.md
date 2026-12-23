@@ -10,6 +10,6 @@ Connect directly or through PgBouncer in session mode. alertdesk applies `idle_i
 
 - The password is yours to set, in `postgres.auth.password` or in the key `postgres-password` of the Secret `postgres.auth.existingSecret`. It is used once, on an empty volume. Do not change it later in the values or the Secret: Postgres keeps the old one, and alertdesk cannot log in with the new one (`helm upgrade` ignores a new `postgres.auth.password`, a GitOps tool applies it).
 - Choose `postgres.persistence.size` before the install: Kubernetes refuses a later change of it, and `helm upgrade` fails.
-- On the first install alertdesk restarts a few times until Postgres is up.
+- On the first install alertdesk waits for Postgres up to 2 minutes, then restarts and waits again.
 - `helm uninstall` leaves the volume (`data-<release>-postgres-0`). A new install under the same name finds the data again and needs the same password. Delete the PersistentVolumeClaim to start over.
 - Do not change `postgres.image.tag` to another major version: Postgres does not start on the data of the old one. Dump and restore instead.

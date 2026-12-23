@@ -6,7 +6,9 @@ package store_test
 import (
 	"context"
 	"errors"
+	"io"
 	"maps"
+	"net"
 	"net/url"
 	"os"
 	"slices"
@@ -188,4 +190,59 @@ func TestMigrateNamesDeployments(t *testing.T) {
 			t.Errorf("%s: summary differs from %s", tt.key, tt.want)
 		}
 	}
+}
+
+// Installed together with its database, alertdesk starts first.
+func TestOpenWaitsForTheDatabase(t *testing.T) {
+	u, err := url.Parse(storetest.URL(t, storetest.New(t)))
+	if err != nil {
+		t.Fatalf("parsing the test URL: %v", err)
+	}
+	db := u.Host
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	u.Host = ln.Addr().String()
+	_ = ln.Close() // nobody listens until below
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if s, err := store.Open(ctx, u.String()); err == nil {
+		s.Close()
+		t.Fatal("Open() without a server = nil, want an error once the context ends")
+	}
+
+	up := make(chan error, 1)
+	time.AfterFunc(500*time.Millisecond, func() {
+		ln, err := net.Listen("tcp", u.Host)
+		up <- err
+		if err != nil {
+			return
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				d, err := net.Dial("tcp", db)
+				if err != nil {
+					return
+				}
+				defer func() { _ = d.Close() }()
+				go func() { _, _ = io.Copy(d, c) }()
+				_, _ = io.Copy(c, d)
+			}()
+		}
+	})
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, err := store.Open(ctx, u.String())
+	if err != nil {
+		t.Fatalf("Open() = %v, want nil once the server is up (listening: %v)", err, <-up)
+	}
+	s.Close()
 }
