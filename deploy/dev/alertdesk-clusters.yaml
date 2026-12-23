@@ -8,6 +8,9 @@ auth:
   mode: none
   # A silence made here is a real one, in the cluster's own Alertmanager.
   none_can_silence: true
+# Long enough to extend the silences for weeks that real clusters have.
+silences:
+  max_duration: 2160h
 poll_interval: 30s
 rules_interval: 30s
 # No poll_grace: the demo's 30 s suits rules evaluated every 15 s; on others it
