@@ -297,6 +297,8 @@ func resolveIncoming(ctx context.Context, tx pgx.Tx, a *Alert, e, open *existing
 // starts_at as needed (a firing row already has NULL ends_at/resolved_by).
 // It leaves a row that a poll begun later has written: a re-poll after a
 // silence change may overtake a slow poll, which still has the old silences.
+// A polled_at ahead of the clock is no later poll: the clock stepped back (a
+// failover to another host), and obeying it would freeze the row until then.
 func refresh(ctx context.Context, tx pgx.Tx, a *Alert, o UpsertOptions, id int64) (UpsertResult, error) {
 	state, silenced, inhibited := stateFields(a, o)
 	annotations, err := json.Marshal(nonNilMap(a.Annotations))
@@ -308,7 +310,7 @@ func refresh(ctx context.Context, tx pgx.Tx, a *Alert, o UpsertOptions, id int64
 		state=$5, silenced_by=$6, inhibited_by=$7,
 		snapshot_status=CASE WHEN snapshot_status=$8 OR (snapshot_status=$10 AND $5='active') THEN $9 ELSE snapshot_status END,
 		polled_at=COALESCE($11, polled_at), updated_at=clock_timestamp()
-		WHERE id=$1 AND COALESCE(polled_at <= $11, true)`,
+		WHERE id=$1 AND (polled_at > $11 AND polled_at <= clock_timestamp()) IS NOT TRUE`,
 		id, a.StartsAt, annotations, a.GeneratorURL, state, silenced, inhibited,
 		SnapshotReceivedResolved, SnapshotPending, SnapshotSuppressed, nullTime(o.PollStart))
 	if err != nil {

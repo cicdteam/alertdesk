@@ -152,6 +152,8 @@ func TestUpsertOverlappingPolls(t *testing.T) {
 	}
 	// Both began long before either is stored.
 	earlier, later, hook := poll(before, t0), poll(after, t0.Add(time.Second)), write{before, web}
+	// Stored before a failover to a database whose clock is an hour behind.
+	ahead := poll(after, time.Now().Add(time.Hour))
 	for _, tc := range []struct {
 		name   string
 		writes []write
@@ -161,6 +163,7 @@ func TestUpsertOverlappingPolls(t *testing.T) {
 		{"earlier stored last", []write{later, earlier}, "suppressed"},
 		{"earlier stored last, alert known", []write{hook, later, earlier}, "suppressed"},
 		{"webhook after both", []write{earlier, later, hook}, "active"},
+		{"clock stepped back", []write{ahead, earlier}, "active"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := storetest.New(t)
