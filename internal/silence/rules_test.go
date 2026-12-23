@@ -443,3 +443,51 @@ func TestConfirmReasons(t *testing.T) {
 		}
 	}
 }
+
+// TestCluster checks that a silence gets the cluster of an alert with its
+// labels only when every alert it can mute is of that cluster.
+func TestCluster(t *testing.T) {
+	shared := config.Source{
+		Name: "am-main", Cluster: "main",
+		Clusters:      map[string]string{"prod-1": "prod-1", "prod-2-dc1": "prod-2"},
+		ClusterLabels: []string{"cluster"},
+	}
+	twoLabels := shared
+	twoLabels.ClusterLabels = []string{"cluster", "k8s_cluster"}
+	one := config.Source{Name: "am-prod-1", Cluster: "prod-1", Clusters: map[string]string{"prod-1": "prod-1"}}
+	oneLabeled := one
+	oneLabeled.ClusterLabels = []string{"cluster"}
+	unlabeled := shared
+	unlabeled.ClusterLabels = nil
+
+	alertname := eq("alertname", "HighCPU")
+	regex := Matcher{Name: "cluster", Value: "prod-1", IsRegex: true, IsEqual: true}
+	not := Matcher{Name: "cluster", Value: "prod-1"}
+	tests := []struct {
+		name string
+		ms   []Matcher
+		src  config.Source
+		want string
+	}{
+		{"one cluster", []Matcher{alertname}, one, "prod-1"},
+		{"one cluster, its label not named", []Matcher{alertname}, oneLabeled, "prod-1"},
+		{"clusters no label tells apart", []Matcher{alertname}, unlabeled, "main"},
+		{"named", []Matcher{alertname, eq("cluster", "prod-1")}, shared, "prod-1"},
+		{"named by a value of another name", []Matcher{eq("cluster", "prod-2-dc1")}, shared, "prod-2"},
+		{"named by an unknown value, as its alerts", []Matcher{eq("cluster", "prod-9")}, shared, "main"},
+		{"alerts without the label", []Matcher{eq("cluster", "")}, shared, "main"},
+		{"not named", []Matcher{alertname}, shared, ""},
+		{"regex", []Matcher{alertname, regex}, shared, ""},
+		{"negated", []Matcher{alertname, not}, shared, ""},
+		{"first label decides", []Matcher{eq("k8s_cluster", "prod-2-dc1"), eq("cluster", "prod-1")}, twoLabels, "prod-1"},
+		{"first label alone", []Matcher{eq("cluster", "prod-1")}, twoLabels, "prod-1"},
+		{"first label may name another cluster", []Matcher{eq("k8s_cluster", "prod-1")}, twoLabels, ""},
+		{"first label a regex", []Matcher{regex, eq("k8s_cluster", "prod-2-dc1")}, twoLabels, ""},
+		{"first label empty", []Matcher{eq("cluster", ""), eq("k8s_cluster", "prod-2-dc1")}, twoLabels, "prod-2"},
+	}
+	for _, tt := range tests {
+		if got := Cluster(tt.ms, tt.src); got != tt.want {
+			t.Errorf("Cluster(%s) = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}

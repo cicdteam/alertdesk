@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { initI18n } from '../i18n';
@@ -56,6 +56,27 @@ test('Clamp offers more and less when the text overflows', async () => {
 test('Clamp has no button when the text fits', () => {
   render(<Clamp lines={2}>short</Clamp>);
   expect(screen.queryByRole('button')).toBe(null);
+});
+
+// The first text of a visit shows in a fallback font until the web font loads,
+// and may outgrow its lines then.
+test('Clamp measures again once a font has loaded', () => {
+  const fonts = new EventTarget();
+  Object.defineProperty(document, 'fonts', { value: fonts, configurable: true });
+  try {
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(40);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    const off = vi.spyOn(fonts, 'removeEventListener');
+    const { unmount } = render(<Clamp lines={2}>long text</Clamp>);
+    expect(screen.queryByRole('button')).toBe(null);
+    height.mockReturnValue(100);
+    act(() => void fonts.dispatchEvent(new Event('loadingdone')));
+    expect(screen.getByRole('button', { name: 'more' })).toBeTruthy();
+    unmount();
+    expect(off).toHaveBeenCalledTimes(1);
+  } finally {
+    Reflect.deleteProperty(document, 'fonts');
+  }
 });
 
 // A comment of a silence is no markup: its author meant what is written.

@@ -1124,11 +1124,13 @@ button[aria-pressed='true'] {
   font-weight: 500;
 }
 
-/* Off the screen, not out of the screen readers' reach. The firing tables
-   hide their headers so up to 900 px alone, where each row is a card. */
+/* Off the screen, not out of the screen readers' reach. The firing tables and
+   the silences hide their headers so up to 900 px alone, where each row is a
+   card. */
 .sr-only,
 .skip:not(:focus),
-.firing thead {
+.firing thead,
+.silence-table thead {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -1138,7 +1140,8 @@ button[aria-pressed='true'] {
 }
 
 @media not all and (max-width: 900px) {
-  .firing thead {
+  .firing thead,
+  .silence-table thead {
     all: revert;
   }
 }
@@ -1159,7 +1162,8 @@ button[aria-pressed='true'] {
   margin: 0.25rem 0;
 }
 
-.card h1 {
+.card h1,
+.silences h1 {
   font-size: 22px;
   font-weight: 600;
   margin: 0.25rem 0 0;
@@ -1533,15 +1537,13 @@ dialog .preview > * {
   }
 }
 
-/* Silences and rules pages: one entry per silence or rule. */
-.silence-list,
+/* Rules page: one entry per rule. */
 .rule-list {
   list-style: none;
   margin: 0.5rem 0 1rem;
   padding: 0;
 }
 
-.silence-list > li,
 .rule-list > li {
   padding: 0.25rem 0;
   border-bottom: 1px solid var(--border);
@@ -1549,4 +1551,206 @@ dialog .preview > * {
 
 .labels .chip {
   padding-right: 0.5rem;
+}
+
+/* Silences page: the heading with its count, a button per cluster, the tables. */
+.silences {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.silences > :not(dialog), /* its margins put it in the middle */
+.silences .offline {
+  margin: 0;
+}
+
+.silences .offline {
+  flex-basis: 100%;
+}
+
+/* The retry of a failed first load, as wide as its text. */
+.silences > button {
+  align-self: flex-start;
+}
+
+.silences h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+}
+
+.clusters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.clusters button {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.clusters button[aria-pressed='true'] {
+  border-color: var(--primary-bg);
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+}
+
+.clusters [aria-pressed='true'] .muted {
+  color: inherit;
+}
+
+/* A silence is a row with its cluster as a label. Fixed widths line the columns
+   of the two tables up and keep them when the conditions of a row open; the
+   comment takes what is left, long names wrap. */
+.silence-table {
+  table-layout: fixed;
+  box-sizing: border-box;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+
+.silence-table :is(th, td) {
+  padding: 0.75rem;
+}
+
+.silence-table thead th {
+  box-sizing: border-box; /* the widths hold the padding */
+  padding-block: 0.5rem;
+}
+
+.silence-table thead th:nth-child(1) {
+  width: 104px;
+}
+
+.silence-table thead th:nth-child(2) {
+  width: 29%;
+}
+
+.silence-table thead th:nth-child(4) {
+  width: 120px;
+}
+
+.silence-table thead th:nth-child(5) {
+  width: 144px;
+}
+
+.silence-table thead th:nth-child(6) {
+  width: 100px;
+}
+
+/* Room for a longer cluster, and for a date with its year on one line. */
+@media (width >= 1200px) {
+  .silence-table thead th:nth-child(1) {
+    width: 10%;
+  }
+
+  .silence-table thead th:nth-child(4) {
+    width: 176px;
+  }
+
+  .silence-table thead th:nth-child(5) {
+    width: 200px;
+  }
+}
+
+.silence-table tbody th {
+  font-weight: 400;
+}
+
+.silence-table .title,
+.silence-table .end b {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.silence-table .title .mono {
+  font-weight: 500;
+}
+
+.silence-table .author span {
+  display: block;
+}
+
+.silence-table summary {
+  width: fit-content;
+  margin-top: 0.25rem;
+  color: var(--accent);
+}
+
+.silence-table details p {
+  margin: 0.5rem 0 0;
+}
+
+.silence-table .labels {
+  gap: 0.375rem;
+}
+
+.cluster {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: var(--radius-badge);
+  background: var(--border);
+  font-weight: 600;
+}
+
+/* Up to 900 px a silence is a card: its cluster and its end on the first line,
+   what is silenced, the comment and the author each after its name, Remove. */
+@media (max-width: 900px) {
+  .silence-table,
+  .silence-table tbody {
+    display: block;
+  }
+
+  .silence-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.375rem 0.75rem;
+    padding: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .silence-table tbody tr:last-child {
+    border-bottom: none;
+  }
+
+  .silence-table :is(th, td) {
+    display: block;
+    grid-column: 1 / -1;
+    min-width: 0;
+    padding: 0;
+    border: none;
+  }
+
+  .silence-table td:first-child {
+    grid-column: 1;
+  }
+
+  .silence-table .end {
+    grid-area: 1 / 2;
+    max-width: 60vw;
+    text-align: right;
+  }
+
+  .silence-table [data-label] {
+    display: grid;
+    grid-template-columns: 104px minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  .silence-table [data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / '';
+    color: var(--muted);
+  }
+
+  .silence-table .author span {
+    display: inline;
+  }
 }

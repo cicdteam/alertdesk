@@ -41,8 +41,8 @@ test('the card of a silenced alert offers a viewer no silence action', async ({ 
 
 test('the silences page offers a viewer no remove', async ({ page }) => {
   await page.goto('/silences');
-  await expect(page.locator('li.silence').filter({ hasText: `Seed of ${runID()}` })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0);
+  await expect(page.locator('main tbody tr').filter({ hasText: `Seed of ${runID()}` })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Remove/ })).toHaveCount(0);
 });
 
 // A valid request, so only the right can refuse it. Its matchers match no

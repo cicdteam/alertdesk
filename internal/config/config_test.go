@@ -328,6 +328,26 @@ func TestLoadEmptySourceClustersDefault(t *testing.T) {
 	}
 }
 
+func TestSourceClusterNames(t *testing.T) {
+	tests := []struct {
+		name string
+		src  Source
+		want []string
+	}{
+		{"own cluster alone", Source{Cluster: "prod-1", Clusters: map[string]string{"prod-1": "prod-1"}}, []string{"prod-1"}},
+		{
+			"several values of one cluster, and the fallback first",
+			Source{Cluster: "main", Clusters: map[string]string{"b": "prod-2", "a": "prod-1", "a-dc2": "prod-1"}},
+			[]string{"main", "prod-1", "prod-2"},
+		},
+	}
+	for _, tt := range tests {
+		if diff := cmp.Diff(tt.want, tt.src.ClusterNames()); diff != "" {
+			t.Errorf("ClusterNames() of %s mismatch (-want +got):\n%s", tt.name, diff)
+		}
+	}
+}
+
 func TestLoadClustersRejects(t *testing.T) {
 	const head = "database_url: postgres://x\nauth: {mode: none}\nsources:\n  - name: p\n    alertmanager_urls: [\"http://am:9093\"]\n    webhook_token: " + goodToken + "\n"
 	const tok = "/secret/tokenpath"

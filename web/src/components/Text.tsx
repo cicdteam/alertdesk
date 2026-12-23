@@ -71,7 +71,7 @@ export function RuleText({ text }: { text: string }) {
 
 // Clamp shows children cut to lines lines, with a button to show them all
 // when they do not fit.
-// ponytail: measured on render, not on resize; add a ResizeObserver if a
+// ponytail: measured on render and as a font loads, not on resize; add a ResizeObserver if a
 // narrowed window must grow the button.
 export function Clamp({ lines, children }: { lines: number; children: ReactNode }) {
   const { t } = useTranslation();
@@ -80,9 +80,14 @@ export function Clamp({ lines, children }: { lines: number; children: ReactNode 
   const [overflows, setOverflows] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && !open) {
-      setOverflows(el.scrollHeight > el.clientHeight);
+    if (!el || open) {
+      return;
     }
+    const measure = () => setOverflows(el.scrollHeight > el.clientHeight);
+    measure();
+    // jsdom has no fonts.
+    document.fonts?.addEventListener('loadingdone', measure);
+    return () => document.fonts?.removeEventListener('loadingdone', measure);
   }, [children, open]);
   return (
     <div>

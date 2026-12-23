@@ -96,8 +96,9 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 
 // getSettings answers with the configuration a client needs: to bucket and
 // rank severities (config.Load never leaves severity_order empty), the
-// alertnames ingest never stores, whose rules have no feed to link to, and
-// the containers whose alerts are about something else than their own pod.
+// alertnames ingest never stores, whose rules have no feed to link to, the
+// containers whose alerts are about something else than their own pod, and the
+// labels that name an app, to tell what a silence is about.
 func getSettings(cfg *config.Config) http.HandlerFunc {
 	// [], never null, when ingest drops nothing.
 	unstored := make([]string, 0, len(cfg.IgnoreAlertnames)+1)
@@ -107,6 +108,7 @@ func getSettings(cfg *config.Config) http.HandlerFunc {
 	}
 	return func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string][]string{
+			"app_labels":          append([]string{}, cfg.AppLabels...),
 			"reporter_containers": append([]string{}, cfg.Snapshot.ReporterContainers...),
 			"severity_order":      cfg.SeverityOrder,
 			"unstored_alertnames": unstored,

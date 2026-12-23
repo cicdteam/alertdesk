@@ -165,7 +165,7 @@ export function keepUnchanged(prev: Alert[], next: Alert[]): Alert[] {
   });
 }
 
-const workloadLabels = ['deployment', 'statefulset', 'daemonset', 'job_name', 'horizontalpodautoscaler'];
+export const workloadLabels = ['deployment', 'statefulset', 'daemonset', 'job_name', 'horizontalpodautoscaler'];
 
 // own is the pod and the container the alert with labels is about, read as
 // the snapshot planner reads them (internal/snapshot/plan.go): with a reporter

@@ -10,8 +10,13 @@ import (
 	"github.com/cicdteam/alertdesk/internal/store"
 )
 
+type sourceItem struct {
+	store.SourceStatus
+	Clusters []string `json:"clusters"`
+}
+
 // listSources answers with every configured source in config order, merged
-// with its stored status; sources only in the database are not listed.
+// with its stored status and its clusters; sources only in the database are not listed.
 func listSources(cfg *config.Config, rd Reader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		stored, err := rd.SourceStatuses(r.Context())
@@ -23,11 +28,11 @@ func listSources(cfg *config.Config, rd Reader) http.HandlerFunc {
 		for _, st := range stored {
 			byName[st.Source] = st
 		}
-		out := make([]store.SourceStatus, 0, len(cfg.Sources))
+		out := make([]sourceItem, 0, len(cfg.Sources))
 		for _, s := range cfg.Sources {
 			st := byName[s.Name]
 			st.Source = s.Name
-			out = append(out, st)
+			out = append(out, sourceItem{SourceStatus: st, Clusters: s.ClusterNames()})
 		}
 		writeJSON(w, http.StatusOK, out)
 	}

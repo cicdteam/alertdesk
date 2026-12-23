@@ -370,14 +370,17 @@ test('menu: no "Правила", "Заглушено" for the silences', async (
   await expect(page.locator('header nav a')).toHaveText(['Дашборд', 'Алерты', 'Заглушено']);
 });
 
-// The source filter lists the configured sources, not only those with
-// silences: here the list is emptied, the instance has dev and e2e.
-test('silences: "Источник" offers every source of the instance, even with no silences', async ({ page }) => {
+// The clusters are those of the config, not only those with silences: here the
+// list is emptied, the instance has dev and e2e.
+test('silences: every cluster of the instance has a button, even with no silences', async ({ page }) => {
   await page.route(
     (url) => url.pathname === '/api/v1/silences',
     (route) => route.fulfill({ json: { silences: [], errors: [] } }),
   );
   await page.goto('/silences');
   await expect(page.getByText('Активных заглушений нет')).toBeVisible();
-  await expect(page.getByLabel('Источник').locator('option')).toHaveText(['все', 'dev', 'e2e']);
+  const clusters = page.getByRole('group', { name: 'Кластер' }).getByRole('button');
+  await expect(clusters).toHaveText(['Все кластеры 0', 'dev 0', 'e2e 0']);
+  await clusters.last().click();
+  await expect(page).toHaveURL(/\/silences\?cluster=e2e$/);
 });
