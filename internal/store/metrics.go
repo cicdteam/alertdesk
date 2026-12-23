@@ -64,10 +64,12 @@ const metricsColumns = `m.status, m.rule, m.fire, m.tail, m.reason, m.attempts, 
 // EnqueueMetrics adds pending rows for active alerts that are firing or ended
 // within the tail window and have none yet. It returns the number added.
 // Uncaptured tells the alerts it will never add: change both together.
+// status='resolved' looks redundant but lets alerts_resolved_ends_idx, a partial
+// index, serve the query; without it every call reads the whole table.
 func (s *Store) EnqueueMetrics(ctx context.Context) (int, error) {
 	tag, err := s.pool.Exec(ctx, `INSERT INTO alert_metrics (alert_id, status)
 		SELECT id, 'pending' FROM alerts
-		WHERE state='active' AND (status='firing' OR ends_at >= now() - $1::interval)
+		WHERE state='active' AND (status='firing' OR (status='resolved' AND ends_at >= now() - $1::interval))
 		ON CONFLICT (alert_id) DO NOTHING`, tailAfterResolve)
 	if err != nil {
 		return 0, fmt.Errorf("enqueueing metrics: %w", err)
