@@ -128,8 +128,13 @@ test.each([
   ],
   [
     'all that differs when no label is enough',
-    [a('job=x', 'severity=info', 'team=web'), a('job=x', 'severity=info', 'team=api'), a('job=x', 'team=api')],
+    [a('job=x', 'severity=info', 'team=web'), a('job=x', 'team=api', 'severity=info'), a('job=x', 'team=api')],
     ['A, severity=info, team=web', 'A, severity=info, team=api', 'A, team=api'],
+  ],
+  [
+    'a label though one of them is there twice',
+    [a('job=x', 'name=checkout'), a('job=x', 'name=checkout'), a('job=y', 'name=api')],
+    ['A, name=checkout', 'A, name=checkout', 'A, name=api'],
   ],
   ['nothing when nothing differs', [a('team!=web', 'team!=api'), a('team!=api', 'team!=web')], ['A', 'A']],
   ['nothing in two clusters', [a('team=web'), silence(ms('alertname=A', 'team=api'), 'prod-2')], ['A', 'A']],

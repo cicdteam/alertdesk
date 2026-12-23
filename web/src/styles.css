@@ -1682,6 +1682,23 @@ dialog .preview > * {
   color: var(--accent);
 }
 
+/* What it mutes stands on the line of the summary, which its overflow keeps
+   beside a float (WebKit has no flow-root list-item); what opens starts below
+   both, as wide as the cell. */
+.silence-table .muting {
+  float: left;
+  margin: 0.25rem 0.75rem 0 0;
+}
+
+.silence-table .muting + details > summary {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.silence-table details > :not(summary) {
+  clear: left;
+}
+
 .silence-table details p {
   margin: 0.5rem 0 0;
 }

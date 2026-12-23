@@ -264,9 +264,7 @@ func state(in Input, cluster string, statuses map[string]store.SourceStatus) (st
 	if len(sts) == 0 {
 		return stateNoData, time.Time{}, "no source"
 	}
-	stale := func(t time.Time) bool {
-		return t.IsZero() || in.Now.Sub(t) > stalePolls*in.Config.PollInterval
-	}
+	stale := func(t time.Time) bool { return Stale(in.Config, in.Now, t) }
 	for _, st := range sts {
 		if stale(st.LastPollOKAt) {
 			return stateNoData, st.LastPollOKAt, st.LastPollError
@@ -280,6 +278,12 @@ func state(in Input, cluster string, statuses map[string]store.SourceStatus) (st
 		}
 	}
 	return stateOK, time.Time{}, ""
+}
+
+// Stale reports whether a source whose last good poll or heartbeat was at t,
+// zero for none, is not heard from any more at now.
+func Stale(cfg *config.Config, now, t time.Time) bool {
+	return t.IsZero() || now.Sub(t) > stalePolls*cfg.PollInterval
 }
 
 // burst chains the starts of fresh firing alerts no more than burstGap apart

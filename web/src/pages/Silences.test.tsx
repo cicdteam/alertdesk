@@ -157,6 +157,20 @@ test('Silences puts the rules switched off apart, in a table of the same columns
   expect(calls.list).toEqual(['', '']);
 });
 
+test('Silences links to the alerts that a silence, or both of a deployment, mute now', async () => {
+  await open('/silences', {
+    silences: [{ ...own, muted: 2 }, { ...pods, muted: 2 }, { ...active, id: '1', muted: 0 }, { ...active, id: '2' }],
+    errors: [],
+  });
+  const link = screen.getByRole('link', { name: '2 alerts muted' });
+  expect(link.getAttribute('href')).toBe(
+    `/alerts?source=am-prod-1&silence=${own.id}&silence=${podsID}&status=firing&silenced=include`,
+  );
+  const said = screen.getAllByRole('rowheader').map((h) => /\d+ alerts? muted|mutes nothing now/.exec(h.textContent)?.[0]);
+  expect(said).toEqual(['2 alerts muted', 'mutes nothing now', undefined]);
+  expect(screen.queryByRole('link', { name: 'mutes nothing now' })).toBe(null);
+});
+
 test('Silences lists the conditions of a silence on demand', async () => {
   await open('/silences', { silences: [active], errors: [] });
   const details = screen.getByText('Conditions: 4').closest('details') as HTMLDetailsElement;

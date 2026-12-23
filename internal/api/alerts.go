@@ -29,6 +29,7 @@ type Reader interface {
 	Alert(ctx context.Context, id int64) (store.Alert, error)
 	SourceStatuses(ctx context.Context) ([]store.SourceStatus, error)
 	FiringCounts(ctx context.Context) ([]store.FiringCount, error)
+	MutedCounts(ctx context.Context) ([]store.MutedCount, error)
 	DashboardAlerts(ctx context.Context, known []string, cutoff time.Time) (fresh, chronic []store.Alert, truncated bool, err error)
 	SnapshotOf(ctx context.Context, alertID int64) (store.SnapshotView, error)
 	RequeueSnapshot(ctx context.Context, alertID int64) error
@@ -100,12 +101,7 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 // containers whose alerts are about something else than their own pod, and the
 // labels that name an app, to tell what a silence is about.
 func getSettings(cfg *config.Config) http.HandlerFunc {
-	// [], never null, when ingest drops nothing.
-	unstored := make([]string, 0, len(cfg.IgnoreAlertnames)+1)
-	unstored = append(unstored, cfg.IgnoreAlertnames...)
-	if cfg.HeartbeatOn() && !slices.Contains(unstored, cfg.HeartbeatAlertname) {
-		unstored = append(unstored, cfg.HeartbeatAlertname)
-	}
+	unstored := unstoredAlertnames(cfg)
 	return func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string][]string{
 			"app_labels":          append([]string{}, cfg.AppLabels...),
@@ -114,6 +110,17 @@ func getSettings(cfg *config.Config) http.HandlerFunc {
 			"unstored_alertnames": unstored,
 		})
 	}
+}
+
+// unstoredAlertnames are the alertnames ingest never stores: [], never null,
+// when it drops nothing.
+func unstoredAlertnames(cfg *config.Config) []string {
+	unstored := make([]string, 0, len(cfg.IgnoreAlertnames)+1)
+	unstored = append(unstored, cfg.IgnoreAlertnames...)
+	if cfg.HeartbeatOn() && !slices.Contains(unstored, cfg.HeartbeatAlertname) {
+		unstored = append(unstored, cfg.HeartbeatAlertname)
+	}
+	return unstored
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -199,14 +206,16 @@ func parseFilter(r *http.Request, now time.Time) (f store.Filter, msg string) {
 }
 
 const (
-	maxQuery  = 200 // bytes of q
-	maxLabels = 64  // label.<name> parameters
+	maxQuery    = 200 // bytes of q
+	maxLabels   = 64  // label.<name> parameters
+	maxSilences = 2   // silence parameters: the two of a deployment
 )
 
 var labelName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 // parseSearch fills the feed's search filters: severity, node, q, inhibited,
-// silenced (firing silenced alerts are hidden unless it is include) and
+// silenced (firing silenced alerts are hidden unless it is include), silence
+// (the firing alerts these mute, so none of them is hidden) and
 // label.<name>=<value> (each name given once).
 func parseSearch(q url.Values, f *store.Filter) string {
 	f.Severities, f.Node, f.Query = q["severity"], q.Get("node"), q.Get("q")
@@ -226,6 +235,12 @@ func parseSearch(q url.Values, f *store.Filter) string {
 	case "include":
 	default:
 		return "invalid silenced, want include"
+	}
+	if f.SilencedBy = q["silence"]; len(f.SilencedBy) > 0 {
+		if len(f.SilencedBy) > maxSilences || slices.ContainsFunc(f.SilencedBy, func(id string) bool { return !silence.ValidID(id) }) {
+			return "invalid silence, want at most two ids"
+		}
+		f.HideSilenced = false
 	}
 	var msg string
 	f.Labels, msg = parseLabels(q)

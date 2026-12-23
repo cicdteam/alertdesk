@@ -160,22 +160,24 @@ test('parseFeed drops a window that ends before it starts', () => {
 const startedWindow: FeedFilters = {
   cluster: 'dev',
   fingerprint: '0123456789abcdef',
+  silence: ['0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40', '7e2b9a10-1111-4222-8333-444455556666'],
   started_from: '2026-12-18T14:28:00.123456Z',
   started_to: '2026-12-18T14:58:00.123456Z',
   silenced: true,
 };
 
-test('feedUrl writes the fingerprint and the start window, and parseFeed reads them back', () => {
+test('feedUrl writes the fingerprint, the silences and the start window, and parseFeed reads them back', () => {
   const url = feedUrl(startedWindow);
   expect(url).toBe(
     '/alerts?cluster=dev&fingerprint=0123456789abcdef' +
+      '&silence=0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40&silence=7e2b9a10-1111-4222-8333-444455556666' +
       '&started_from=2026-12-18T14%3A28%3A00.123456Z&started_to=2026-12-18T14%3A58%3A00.123456Z&silenced=include',
   );
   expect(parseFeed(new URLSearchParams(url.slice(url.indexOf('?') + 1)))).toStrictEqual(startedWindow);
 });
 
-test('parseFeed drops a bad fingerprint, a bad start time and a start window that ends before it starts', () => {
-  expect(parseFeed(new URLSearchParams('fingerprint=xyz&started_from=x&started_to=2026-02-30T00:00:00Z'))).toStrictEqual(
+test('parseFeed drops a bad fingerprint, a bad silence, a bad start time and a start window that ends before it starts', () => {
+  expect(parseFeed(new URLSearchParams('fingerprint=xyz&silence=xyz&started_from=x&started_to=2026-02-30T00:00:00Z'))).toStrictEqual(
     {},
   );
   expect(parseFeed(new URLSearchParams('fingerprint=0123456789ABCDEF'))).toStrictEqual({});

@@ -17,6 +17,7 @@ import (
 
 	"github.com/cicdteam/alertdesk/internal/auth"
 	"github.com/cicdteam/alertdesk/internal/config"
+	"github.com/cicdteam/alertdesk/internal/screens"
 	"github.com/cicdteam/alertdesk/internal/silence"
 	"github.com/cicdteam/alertdesk/internal/store"
 )
@@ -334,6 +335,7 @@ type silenceItem struct {
 	Cluster      string `json:"cluster,omitempty"` // "": of several of its source
 	RuleDisabled bool   `json:"rule_disabled,omitempty"`
 	PairID       string `json:"pair_id,omitempty"` // of the other of the two silences of a deployment
+	Muted        *int   `json:"muted,omitempty"`   // firing alerts it mutes, a pair together; nil: not known
 }
 
 type sourceError struct {
@@ -363,6 +365,7 @@ func (a *silenceAPI) list(w http.ResponseWriter, r *http.Request) {
 	}
 	wg.Wait()
 
+	polled, counts := a.mutedNow(r.Context())
 	items := []silenceItem{}
 	failed := []sourceError{}
 	for i, n := range names {
@@ -373,14 +376,87 @@ func (a *silenceAPI) list(w http.ResponseWriter, r *http.Request) {
 		src, _ := a.source(n)
 		pairs := silence.Pairs(lists[i], src)
 		for _, s := range lists[i] {
+			both := []silence.Silence{s}
+			if j := slices.IndexFunc(lists[i], func(o silence.Silence) bool { return o.ID == pairs[s.ID] }); j >= 0 {
+				both = append(both, lists[i][j])
+			}
 			items = append(items, silenceItem{
 				Silence: s, Cluster: silence.Cluster(s.Matchers, src),
 				RuleDisabled: s.EndsAt.Sub(s.StartsAt) > ruleDisabledAge, PairID: pairs[s.ID],
+				Muted: a.muted(src, both, polled[n], counts),
 			})
 		}
 	}
 	slices.SortStableFunc(items, func(x, y silenceItem) int { return x.EndsAt.Compare(y.EndsAt) })
 	writeJSON(w, http.StatusOK, map[string]any{"silences": items, "errors": failed})
+}
+
+// mutedNow reads what muted needs: the last good poll by source and the counts
+// of the muted alerts. Without the database both are empty: no source was
+// polled then, as far as muted can tell.
+func (a *silenceAPI) mutedNow(ctx context.Context) (polled map[string]time.Time, counts []store.MutedCount) {
+	// The statuses first: the counts are then of these polls or of later ones.
+	statuses, err := a.rd.SourceStatuses(ctx)
+	if err == nil {
+		counts, err = a.rd.MutedCounts(ctx)
+	}
+	if err != nil {
+		slog.Error("counting muted alerts", "err", err)
+		return nil, nil
+	}
+	polled = make(map[string]time.Time, len(statuses))
+	for _, st := range statuses {
+		polled[st.Source] = st.LastPollOKAt
+	}
+	return polled, counts
+}
+
+// muted is how many alerts of src, last polled at polled, the silences ss mute
+// together, each alert once; nil when alertdesk does not know.
+func (a *silenceAPI) muted(src config.Source, ss []silence.Silence, polled time.Time, counts []store.MutedCount) *int {
+	if screens.Stale(a.cfg, a.d.Now(), polled) {
+		return nil
+	}
+	n := 0
+	for _, c := range counts {
+		if c.Source == src.Name && slices.ContainsFunc(ss, func(s silence.Silence) bool { return slices.Contains(c.SilencedBy, s.ID) }) {
+			n += c.N
+		}
+	}
+	for _, s := range ss {
+		if s.State != "active" || polled.Before(s.StartsAt) {
+			return nil
+		}
+		// A poll is recorded at its end, up to a poll_interval after it read the
+		// alerts: one that read them before s began finds nothing muted by s.
+		if n == 0 && (polled.Before(s.StartsAt.Add(a.cfg.PollInterval)) || a.mayMuteUnstored(s.Matchers, src)) {
+			return nil
+		}
+	}
+	return &n
+}
+
+// mayMuteUnstored reports whether a silence of src with matchers ms may mute
+// alerts that alertdesk does not store, so that none stored does not mean none:
+// src is read only in part, or an alertname that ingest drops passes ms.
+// ponytail: the other labels of dropped alerts are not known; a silence that
+// names no alertname but needs a label other than the cluster counts as not
+// theirs.
+func (a *silenceAPI) mayMuteUnstored(ms []silence.Matcher, src config.Source) bool {
+	if src.Receiver != "" {
+		return true
+	}
+	dropped := unstoredAlertnames(a.cfg)
+	named, needsLabel := false, false
+	for _, m := range ms {
+		if m.Name == "alertname" {
+			named = true
+			dropped = slices.DeleteFunc(dropped, func(name string) bool { return !m.Matches(name) })
+		} else if !slices.Contains(src.ClusterLabels, m.Name) && !m.Matches("") {
+			needsLabel = true
+		}
+	}
+	return len(dropped) > 0 && (named || !needsLabel)
 }
 
 // listError describes a failed source without any raw error text.

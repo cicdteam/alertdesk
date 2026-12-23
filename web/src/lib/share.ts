@@ -60,8 +60,8 @@ export function startedText(
   return to ? t('feed.startedBefore', { to: format(to) }) : undefined;
 }
 
-// FilterPart is one filter of the feed: its name and value as a chip and the
-// share text show it, the patch that removes it, and whether the filter bar
+// FilterPart is one filter of the feed: its name ('' when the value says it
+// all) and value as a chip and the share text show it, the patch that removes it, and whether the filter bar
 // has a control for it (a select, an input, checkboxes).
 export type FilterPart = { name: string; value: string; remove: FeedFilters; control: boolean };
 
@@ -82,6 +82,7 @@ export function filterParts(f: FeedFilters, t: TFunction): FilterPart[] {
   add('alertname', f.alertname, { alertname: undefined });
   add('node', f.node, { node: undefined }, true);
   add('fingerprint', f.fingerprint, { fingerprint: undefined });
+  add('', f.silence && t('feed.oneSilence'), { silence: undefined });
   add('status', f.status, { status: undefined }, true);
   add('severity', f.severity?.join('|'), { severity: undefined }, true);
   add('q', f.q, { q: undefined }, true);
@@ -98,9 +99,9 @@ export function filterParts(f: FeedFilters, t: TFunction): FilterPart[] {
   return parts;
 }
 
-// partText words p as "name=value"; the start window names itself.
+// partText words p as "name=value"; the start window and a silence name themselves.
 export function partText(p: FilterPart): string {
-  return p.name === 'started' ? p.value : `${p.name}=${p.value}`;
+  return !p.name || p.name === 'started' ? p.value : `${p.name}=${p.value}`;
 }
 
 // fixedWindow is the window of the feed showing f at now: a relative range

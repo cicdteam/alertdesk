@@ -18,6 +18,7 @@ The API serves:
 - `status`: `firing` or `resolved`; both when absent.
 - `source`, `cluster`, `alertname`, `app`, `node`: exact values.
 - `fingerprint`: the firings of one alert, 16 lowercase hex digits.
+- `silence`, repeatable, at most two: the firing alerts that any of these silences (Alertmanager ids) mutes, inhibited ones too; `silenced=include` is not needed. Resolved alerts are not listed with it.
 - `severity`, repeatable, any one matching: a value of `severity_order`, or `?` (sent as `%3F`) for an empty or unknown severity.
 - `label.<name>=<value>`: the alert has that label value; up to 64, each name once, names `[a-zA-Z_][a-zA-Z0-9_]*`.
 - `q`: up to 200 bytes, found case-insensitively in the alertname, app or node, or anywhere in the labels and annotations (names and values); `%`, `_` and `\` match themselves.
