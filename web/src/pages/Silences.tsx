@@ -15,7 +15,7 @@ import { useSession } from '../session';
 import { Chips } from '../silence/Matchers';
 import { halves } from '../silence/pair';
 import { RemoveSilence } from '../silence/RemoveSilence';
-import { silenceTitle } from '../silence/title';
+import { titledRows, type Title } from '../silence/title';
 
 // Row is one silence, or the two of a deployment as halves has them.
 type Row = ReturnType<typeof halves>;
@@ -66,15 +66,11 @@ function EndCell({ row: [s, pods], now }: { row: Row; now: Date }) {
 }
 
 // SilenceRow is a row of SilenceTable; a user with the right may remove it.
-function SilenceRow({ row, now, onRemove }: { row: Row; now: Date; onRemove: () => void }) {
+function SilenceRow({ row, title, now, onRemove }: { row: Row; title: Title; now: Date; onRemove: () => void }) {
   const { t } = useTranslation();
-  const { me, settings } = useSession();
+  const { me } = useSession();
   const [s, pods] = row;
-  const { before, name, after } = silenceTitle(
-    row.map((x) => x.matchers),
-    settings,
-    t,
-  );
+  const { before, name, after } = title;
   const where = s.cluster || s.source;
   return (
     <tr role="row">
@@ -151,7 +147,7 @@ function SilenceTable({
   onRemove,
 }: {
   title?: string;
-  rows: Row[];
+  rows: { row: Row; title: Title }[];
   now: Date;
   onRemove: (row: Row) => void;
 }) {
@@ -179,8 +175,14 @@ function SilenceTable({
           </tr>
         </thead>
         <tbody role="rowgroup">
-          {rows.map((r) => (
-            <SilenceRow key={`${r[0].source}/${r[0].id}`} row={r} now={now} onRemove={() => onRemove(r)} />
+          {rows.map(({ row, title }) => (
+            <SilenceRow
+              key={`${row[0].source}/${row[0].id}`}
+              row={row}
+              title={title}
+              now={now}
+              onRemove={() => onRemove(row)}
+            />
           ))}
         </tbody>
       </table>
@@ -207,6 +209,7 @@ function failure(e: SilencesResponse['errors'][number], t: TFunction): string {
 // to one cluster of its source is one of the silences of each of them.
 export function Silences() {
   const { t } = useTranslation();
+  const { settings } = useSession();
   useTitle(`${t('nav.silences')} - alertdesk`);
   const [params, setParams] = useSearchParams();
   const cluster = params.get('cluster') ?? '';
@@ -217,10 +220,12 @@ export function Silences() {
   const now = updatedAt ?? new Date();
   const silences = data?.silences ?? [];
   const errors = data?.errors ?? [];
-  const rows = silences
+  const halved = silences
     .map((s) => halves(s, silences))
     // Both halves lead to one row: it stands where the first of them does.
     .filter((row, i) => row.every((s) => silences.indexOf(s) >= i));
+  // Of all rows, so that a title does not change with the cluster chosen.
+  const rows = titledRows(halved, settings, t);
   const clusters = [
     ...new Set([cluster, ...sources.flatMap((s) => s.clusters ?? []), ...silences.map((s) => s.cluster ?? '')]),
   ]
@@ -229,7 +234,7 @@ export function Silences() {
   // A source may have alerts of cluster c ('' for any) unless known not to.
   const covers = (source: string, c: string) =>
     !c || (sources.find((s) => s.source === source)?.clusters?.includes(c) ?? true);
-  const rowsOf = (c: string) => rows.filter(([s]) => (c && s.cluster ? s.cluster === c : covers(s.source, c)));
+  const rowsOf = (c: string) => rows.filter(({ row: [s] }) => (c && s.cluster ? s.cluster === c : covers(s.source, c)));
   // A source that failed may have more: "2+?", or "?" for none known.
   const partial = (c: string) => errors.some((e) => covers(e.source, c));
   const count = (c: string) => {
@@ -237,8 +242,8 @@ export function Silences() {
     return partial(c) ? (n ? `${n}+?` : '?') : n;
   };
   const shown = rowsOf(cluster);
-  const off = shown.filter((row) => row.every((s) => s.rule_disabled));
-  const active = shown.filter((row) => !off.includes(row));
+  const off = shown.filter(({ row }) => row.every((s) => s.rule_disabled));
+  const active = shown.filter((r) => !off.includes(r));
   return (
     <div className="silences">
       <div className="line">
