@@ -11,7 +11,16 @@ import { Freshness, LoadFailed } from '../components/Freshness';
 import { SilenceButton } from '../components/SilenceButton';
 import { SkipLink } from '../components/SkipLink';
 import { FilterBar } from '../feed/FilterBar';
-import { appName, flapping, groupAlerts, keepUnchanged, subject, type Group, type GroupMode } from '../lib/feed';
+import {
+  appName,
+  flapping,
+  groupAlerts,
+  keepUnchanged,
+  subject,
+  unsilenced,
+  type Group,
+  type GroupMode,
+} from '../lib/feed';
 import { apiQuery, feedUrl, parseFeed, type FeedFilters } from '../lib/feedUrl';
 import { formatDuration, formatTime } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
@@ -92,7 +101,7 @@ const AlertRow = memo(function AlertRow({
       </td>
       <td className="act">
         {/* Without pod, node and app the label ends at the alertname. */}
-        {can_silence && a.status === 'firing' && (
+        {can_silence && unsilenced(a) && (
           <SilenceButton
             label={t('feed.silenceRow', { alertname: a.alertname, where: where || app }).trim()}
             onClick={() => onSilence({ alert: a, preset: 'alert' })}
@@ -156,15 +165,16 @@ function GroupView({
   const [first] = g.rows;
   const rows = all ? g.rows : g.rows.slice(0, shownRows);
   const link = groupLink(f, g, mode);
-  // An app group whose firing rows are of one deployment, as their snapshots
-  // found it, is silenced whole.
-  const ofDeployment = mode === 'app' ? g.rows.filter((a) => a.status === 'firing' && a.deployment) : [];
+  // An app group whose rows to silence are of one deployment, as their
+  // snapshots found it, is silenced whole.
+  const loud = g.rows.filter(unsilenced);
+  const ofDeployment = mode === 'app' ? loud.filter((a) => a.deployment) : [];
   const [whole] = new Set(ofDeployment.map((a) => a.deployment)).size === 1 ? ofDeployment : [];
   // Else the app or node preset of a row is the group key when the group holds
   // one alertname; with more it would silence only one of them. The app
   // preset matches the namespace too: an app without one has none. A group
-  // with nothing firing has nothing to silence, a user without the right
-  // nothing to silence with.
+  // with nothing firing, or all of it silenced, has nothing to silence, a user
+  // without the right nothing to silence with.
   const preset =
     mode === 'app' && g.alertnames.length === 1 && first
       ? first.app
@@ -208,7 +218,7 @@ function GroupView({
               onClick={() => onSilence({ alert: whole, preset: 'deployment' })}
             />
           )}
-          {can_silence && !whole && first && preset && g.firing > 0 && (
+          {can_silence && !whole && first && preset && loud.length > 0 && (
             <SilenceButton
               end
               label={t('feed.silenceGroup', { title: g.title })}

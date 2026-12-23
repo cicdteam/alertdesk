@@ -25,6 +25,9 @@ export type Group = {
 // usualFrom is how many firings that ended tell what is usual.
 export const usualFrom = 3;
 
+// unsilenced tells whether a fires and no silence mutes it yet.
+export const unsilenced = (a: Pick<Alert, 'status' | 'silenced_by'>) => a.status === 'firing' && !a.silenced_by.length;
+
 // flapping is how often a started in the last 24 h when that is flapping,
 // else 0.
 export function flapping(a: Pick<Alert, 'starts_24h'>): number {

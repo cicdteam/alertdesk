@@ -920,12 +920,12 @@ const silence = (id: string, p: Partial<Silence> = {}): Silence => ({
   ...p,
 });
 
-test('Card shows the silences of the alert and removes one', async () => {
+test('Card of a silenced alert removes the silence and then offers to silence', async () => {
   const id = '0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40';
   const lists: string[] = [];
   const deleted: string[] = [];
   await open('/a/7', {
-    alert: () => json(200, alert({ state: 'suppressed', silenced_by: [id] })),
+    alert: () => json(200, alert(deleted.length ? {} : { state: 'suppressed', silenced_by: [id] })),
     routes: {
       'GET /api/v1/silences': (req) => {
         lists.push(new URL(req.url).search);
@@ -942,16 +942,19 @@ test('Card shows the silences of the alert and removes one', async () => {
   // Once, at the top with its actions.
   expect(screen.getAllByText('alice until 16:00', { exact: false })).toHaveLength(1);
   expect(screen.getByText('silenced by alice until 16:00')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Silence' })).toBe(null);
   expect(screen.getByText('deploy of <b>checkout</b>')).toBeTruthy();
 
-  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  const remove = screen.getByRole('button', { name: 'Remove' });
+  remove.focus();
+  fireEvent.click(remove);
   const dialog = screen.getByRole('dialog');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
   await tick(0);
   expect(deleted).toEqual([`/api/v1/silences/am-prod-1/${id}`]);
   expect(screen.queryByRole('dialog')).toBe(null);
   expect(calls.alert).toBe(2);
-  expect(lists).toHaveLength(2);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Silence' }));
 });
 
 test('Card extends a silence of the alert', async () => {
