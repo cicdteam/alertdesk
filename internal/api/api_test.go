@@ -432,22 +432,22 @@ func TestGetSettings(t *testing.T) {
 			name:      "heartbeat already ignored",
 			ignore:    []string{"Watchdog", "InfoInhibitor"},
 			heartbeat: "Watchdog",
-			want:      `{"app_labels":["app","deployment"],"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["Watchdog","InfoInhibitor"]}`,
+			want:      `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["Watchdog","InfoInhibitor"]}`,
 		},
 		{
 			name:      "heartbeat not ignored",
 			ignore:    []string{"InfoInhibitor"},
 			heartbeat: "DeadMansSwitch",
-			want:      `{"app_labels":["app","deployment"],"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["InfoInhibitor","DeadMansSwitch"]}`,
+			want:      `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["InfoInhibitor","DeadMansSwitch"]}`,
 		},
 		{
 			name:      "heartbeat off, nothing ignored",
 			heartbeat: "-",
-			want:      `{"app_labels":["app","deployment"],"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
+			want:      `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
 		},
 		{
 			name: "heartbeat empty, nothing ignored",
-			want: `{"app_labels":["app","deployment"],"reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
+			want: `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
 		},
 	}
 	for _, tt := range tests {
@@ -459,7 +459,7 @@ func TestGetSettings(t *testing.T) {
 				IgnoreAlertnames:   tt.ignore,
 				HeartbeatAlertname: tt.heartbeat,
 				Snapshot:           config.Snapshot{ReporterContainers: []string{"exporter", "monitoring/agent"}},
-			}, &readerFake{}, api.Deps{})
+			}, &readerFake{}, api.Deps{MaxSilence: 36 * time.Hour})
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/settings", nil))
 			if want := tt.want + "\n"; w.Code != 200 || w.Body.String() != want {
