@@ -8,7 +8,8 @@ Connect directly or through PgBouncer in session mode. alertdesk applies `idle_i
 
 `postgres.enabled: true` installs Postgres 18 next to alertdesk with the [CloudPirates chart](https://github.com/CloudPirates-io/helm-charts/tree/main/charts/postgres), whose values go under `postgres:`; the chart then sets `database_url` itself. It is one pod with one volume (`postgres.persistence.size`, 8 GiB, and `storageClass`), without a replica, backups or TLS: while it is down so is alertdesk, and without the volume the history and the snapshots are gone (what still fires is read again from the Alertmanagers). When that is not enough, use a managed Postgres or an operator such as [CloudNativePG](https://cloudnative-pg.io/), and give its address as `database_url`.
 
-- The password is yours to set, in `postgres.auth.password` or in the key `postgres-password` of the Secret `postgres.auth.existingSecret`. It is used once, on an empty volume: a later change in the values does not change it.
+- The password is yours to set, in `postgres.auth.password` or in the key `postgres-password` of the Secret `postgres.auth.existingSecret`. It is used once, on an empty volume. Do not change it later in the values or the Secret: Postgres keeps the old one, and alertdesk cannot log in with the new one (`helm upgrade` ignores a new `postgres.auth.password`, a GitOps tool applies it).
+- Choose `postgres.persistence.size` before the install: Kubernetes refuses a later change of it, and `helm upgrade` fails.
 - On the first install alertdesk restarts a few times until Postgres is up.
 - `helm uninstall` leaves the volume (`data-<release>-postgres-0`). A new install under the same name finds the data again and needs the same password. Delete the PersistentVolumeClaim to start over.
 - Do not change `postgres.image.tag` to another major version: Postgres does not start on the data of the old one. Dump and restore instead.

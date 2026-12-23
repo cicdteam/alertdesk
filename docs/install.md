@@ -6,12 +6,12 @@ alertdesk runs in Kubernetes >= 1.30 from the chart `oci://ghcr.io/cicdteam/char
 
         kubectl apply -f https://github.com/cicdteam/alertdesk/releases/latest/download/rbac.yaml
 
-2. To use the chart's own Postgres, skip this step unless you have other secrets, and in step 4 replace `database_url` (and `existingSecret`) with
+2. To use the chart's own Postgres, skip this step unless you have other secrets. In step 4 leave out `database_url` (and `existingSecret`, without other secrets) and add, next to `config` and not in it:
 
         postgres:
           enabled: true
           auth:
-            password: <password>
+            password: "<password>"
 
    Otherwise put the secrets into a Secret. Every key becomes an environment variable of alertdesk, and the configuration refers to it as `${NAME}`:
 

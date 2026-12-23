@@ -29,12 +29,12 @@ postgres:
   auth:
     username: alertdesk
     database: alertdesk
-    # Required, one of the two; used when the volume is empty, later changes of
-    # it do nothing.
+    # Required, one of the two. Used when the volume is empty: do not change it
+    # later (docs/database.md).
     password: ""
     existingSecret: "" # its key postgres-password
   persistence:
-    size: 8Gi
+    size: 8Gi # cannot be changed later
     storageClass: "" # "": the cluster's default
   resources:
     requests:
