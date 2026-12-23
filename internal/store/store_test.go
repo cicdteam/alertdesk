@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/cicdteam/alertdesk/internal/store"
 	"github.com/cicdteam/alertdesk/internal/store/storetest"
@@ -194,7 +195,30 @@ func TestMigrateNamesDeployments(t *testing.T) {
 
 // Installed together with its database, alertdesk starts first.
 func TestOpenWaitsForTheDatabase(t *testing.T) {
-	u, err := url.Parse(storetest.URL(t, storetest.New(t)))
+	base := storetest.URL(t, storetest.New(t))
+	for _, tt := range []struct{ name, code string }{
+		{name: "no answer yet"},
+		{name: "starting up", code: "57P03"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			s, err := store.Open(ctx, lateDatabase(t, base, tt.code))
+			if err != nil {
+				t.Fatalf("Open() = %v, want nil once the server is up", err)
+			}
+			s.Close()
+		})
+	}
+}
+
+// lateDatabase returns databaseURL behind a proxy that drops the first
+// connection, with an error of that SQLSTATE unless code is empty. It keeps its
+// port all the time: one freed and bound again may be taken in between.
+func lateDatabase(t *testing.T, databaseURL, code string) string {
+	t.Helper()
+	u, err := url.Parse(databaseURL)
 	if err != nil {
 		t.Fatalf("parsing the test URL: %v", err)
 	}
@@ -203,46 +227,40 @@ func TestOpenWaitsForTheDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listening: %v", err)
 	}
+	t.Cleanup(func() { _ = ln.Close() })
 	u.Host = ln.Addr().String()
-	_ = ln.Close() // nobody listens until below
-
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	if s, err := store.Open(ctx, u.String()); err == nil {
-		s.Close()
-		t.Fatal("Open() without a server = nil, want an error once the context ends")
-	}
-
-	up := make(chan error, 1)
-	time.AfterFunc(500*time.Millisecond, func() {
-		ln, err := net.Listen("tcp", u.Host)
-		up <- err
-		if err != nil {
-			return
-		}
-		t.Cleanup(func() { _ = ln.Close() })
-		for {
+	go func() {
+		for first := true; ; first = false {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			go func() {
-				defer func() { _ = c.Close() }()
-				d, err := net.Dial("tcp", db)
-				if err != nil {
-					return
-				}
-				defer func() { _ = d.Close() }()
-				go func() { _, _ = io.Copy(d, c) }()
-				_, _ = io.Copy(c, d)
-			}()
+			if !first {
+				go proxy(c, db)
+				continue
+			}
+			if code != "" {
+				b := pgproto3.NewBackend(c, c)
+				_, _ = b.ReceiveStartupMessage()
+				b.Send(&pgproto3.ErrorResponse{Severity: "FATAL", Code: code, Message: "refused by the test server"})
+				_ = b.Flush()
+			}
+			_ = c.Close()
 		}
-	})
-	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	s, err := store.Open(ctx, u.String())
+	}()
+	return u.String()
+}
+
+// proxy copies between c and addr until either side closes.
+func proxy(c net.Conn, addr string) {
+	defer func() { _ = c.Close() }()
+	d, err := net.Dial("tcp", addr)
 	if err != nil {
-		t.Fatalf("Open() = %v, want nil once the server is up (listening: %v)", err, <-up)
+		return
 	}
-	s.Close()
+	go func() {
+		_, _ = io.Copy(d, c)
+		_ = d.Close()
+	}()
+	_, _ = io.Copy(c, d)
 }
