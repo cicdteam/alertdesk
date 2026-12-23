@@ -201,7 +201,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   // which takes poll_grace for the silenced and inhibited ones: the next run
   // starts on an empty database.
   return async () => {
-    const ctx = await request.newContext({ storageState: JSON.parse(process.env.E2E_STATE ?? '{}') });
+    const ctx = await request.newContext();
     try {
       const res = await ctx.delete(`${AM}/api/v2/silence/${process.env.E2E_SILENCE}`);
       if (!res.ok()) throw new Error(`expiring the seed's silence: Alertmanager answered ${res.status()}`);
