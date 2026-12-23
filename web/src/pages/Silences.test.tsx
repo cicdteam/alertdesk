@@ -405,7 +405,7 @@ test.each<[string, Silence[]]>([
       pair_id: s.pair_id && `new-${s.pair_id}`,
       ends_at: '2026-12-18T18:45:00Z',
     }));
-    const before = silences.map((s) => ({ ...s, ends_at }));
+    const before = silences.map((s) => (s === silences.at(-1) ? { ...s, ends_at } : s));
     return json(200, { silences: sent.length ? [other, ...extended] : [...before, other], errors: [] });
   };
   await open('/silences', list, extending((id) => json(201, { id: `new-${id}` })));
@@ -527,7 +527,7 @@ test.each([
     removed.push(new URL(req.url).pathname.replace(/.*\//, ''));
     return new Response(null, { status: 204 });
   };
-  await open('/silences', { silences, errors: [] }, {
+  await open('/silences', () => json(200, { silences: removed.length ? [] : silences, errors: [] }), {
     [`DELETE /api/v1/silences/am-prod-1/${own.id}`]: remove,
     [`DELETE /api/v1/silences/am-prod-1/${pods.id}`]: remove,
   });
@@ -542,7 +542,7 @@ test.each([
     'namespace=shoppod=~checkout-[a-z0-9]+',
   ]);
 
-  fireEvent.click(screen.getByRole('button', { name: /^Remove: / }));
+  await click(/^Remove: /);
   const dialog = screen.getByRole('dialog');
   expect(dialog.textContent).toContain('namespace=shop, deployment=checkout');
   expect(dialog.textContent).toContain('namespace=shop, pod=~checkout-[a-z0-9]+');
@@ -551,6 +551,8 @@ test.each([
   expect(removed).toEqual([own.id, pods.id]);
   expect(screen.queryByRole('dialog')).toBe(null);
   expect(calls.list).toHaveLength(2);
+  // The button that had the focus is gone.
+  expect(document.activeElement).toBe(screen.getByRole('main'));
 });
 
 test('Silences shows a silence whose other half is missing alone', async () => {

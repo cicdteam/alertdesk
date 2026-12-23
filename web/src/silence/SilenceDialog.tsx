@@ -72,7 +72,7 @@ const same = (a: Matcher[], b: Matcher[] | undefined) => JSON.stringify(a) === J
 
 type Props = {
   onClose: () => void;
-  onDone?: (id?: string) => void; // id: of the first silence extended or created, when known
+  onDone?: (id?: string) => void; // id: of a silence extended or created, when known
 } & (
   | { alert: Alert; preset?: 'alert' | 'app' | 'deployment' | 'node'; extend?: never }
   | { extend: ReturnType<typeof halves>; alert?: never; preset?: never }
@@ -248,11 +248,11 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
         confirmed: understood,
       });
     const all = pods
-      ? send(matchers, extend?.id).then((first) => {
+      ? send(matchers, extend?.id).then(() => {
           setHalf(true);
           setMatchers(pods);
           setPods(undefined);
-          return send(pods, extendPods?.id).then(() => first);
+          return send(pods, extendPods?.id);
         })
       : send(matchers, (half ? extendPods : extend)?.id);
     all.then(
