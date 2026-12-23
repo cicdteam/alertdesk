@@ -227,14 +227,14 @@ const foldedRows = 5;
 // of them). The dialog stays open when its row goes away;
 // onSilenced is called once it created a silence.
 export function FiringTable({
-  title,
+  name,
   rows,
   order,
   now,
   folds,
   onSilenced,
 }: {
-  title: string;
+  name: 'apps' | 'infra' | 'chronic';
   rows: Row[];
   order: string[];
   now: string;
@@ -244,8 +244,9 @@ export function FiringTable({
   const { t } = useTranslation();
   const { can_silence } = useSession().me;
   const [silencing, setSilencing] = useState<{ id: number; preset: 'app' | 'deployment' | 'node' }>();
-  const [all, setAll] = useKept(`${title}: all`, false);
-  const [unfolded, setUnfolded] = useKept(`${title}: unfolded`, false);
+  const title = t(`dashboard.${name}`);
+  const [all, setAll] = useKept(`${name}: all`, false);
+  const [unfolded, setUnfolded] = useKept(`${name}: unfolded`, false);
   const at = new Date(now);
   const more = rows.length - shownRows;
   const bySeverity: Record<string, number> = {};
@@ -466,10 +467,10 @@ export function Dashboard() {
           <Link to={feedUrl({ status: 'firing' })}>{t('dashboard.allInFeed')}</Link>
         </div>
         {/* A silenced row leaves the table at once, not at the next poll. */}
-        <FiringTable title={t('dashboard.apps')} rows={data.apps} order={order} now={data.now} onSilenced={reload} />
-        <FiringTable title={t('dashboard.infra')} rows={data.infra} order={order} now={data.now} onSilenced={reload} />
+        <FiringTable name="apps" rows={data.apps} order={order} now={data.now} onSilenced={reload} />
+        <FiringTable name="infra" rows={data.infra} order={order} now={data.now} onSilenced={reload} />
         <FiringTable
-          title={t('dashboard.chronic')}
+          name="chronic"
           rows={data.chronic}
           order={order}
           now={data.now}

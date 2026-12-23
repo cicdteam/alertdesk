@@ -2,6 +2,7 @@
 // Copyright 2026 Andrei Taranik
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import i18n from 'i18next';
 import { useEffect } from 'react';
 import { MemoryRouter, useNavigate } from 'react-router';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -25,6 +26,16 @@ const dashboard: Dashboard = {
   broken_rule_sources: [],
   truncated: false,
 };
+
+const boardRow = (i: number) => ({
+  cluster: 'prod-1',
+  app: `app-${i}`,
+  namespace: 'shop',
+  severity: 'warning',
+  since: now,
+  alertnames: [{ name: 'HighCPU', count: 1 }],
+  alert_id: i,
+});
 
 // What the server answers now; while answers is false it does not, and once
 // the session ended it is a 401.
@@ -178,19 +189,10 @@ test('After the way back the list holds still again', async () => {
 });
 
 test('Back brings the dashboard as it was left, before the server answers', async () => {
-  const row = (i: number) => ({
-    cluster: 'prod-1',
-    app: `app-${i}`,
-    namespace: 'shop',
-    severity: 'warning',
-    since: now,
-    alertnames: [{ name: 'HighCPU', count: 1 }],
-    alert_id: i,
-  });
   board = {
     ...dashboard,
-    apps: Array.from({ length: 20 }, (_, i) => row(i)) as unknown as Dashboard['apps'],
-    chronic: Array.from({ length: 8 }, (_, i) => row(i + 50)) as unknown as Dashboard['chronic'],
+    apps: Array.from({ length: 20 }, (_, i) => boardRow(i)) as unknown as Dashboard['apps'],
+    chronic: Array.from({ length: 8 }, (_, i) => boardRow(i + 50)) as unknown as Dashboard['chronic'],
   };
   await load('/');
   fireEvent.click(screen.getByRole('button', { name: '5 more' }));
@@ -220,6 +222,16 @@ test('Back brings the dashboard after many changes of the filters', async () => 
   go(-1);
   expect(document.querySelector('.dashboard')).toBeTruthy();
   expect(window.scrollY).toBe(900);
+});
+
+test('Back brings the tables of the dashboard as they were in another language', async () => {
+  board = { ...dashboard, apps: Array.from({ length: 20 }, (_, i) => boardRow(i)) as unknown as Dashboard['apps'] };
+  await load('/');
+  fireEvent.click(screen.getByRole('button', { name: '5 more' }));
+  go('/a/1');
+  await act(() => i18n.changeLanguage('ru'));
+  go(-1);
+  expect(screen.getByText('shop/app-19')).toBeTruthy();
 });
 
 test('A session that ended forgets the pages', async () => {
