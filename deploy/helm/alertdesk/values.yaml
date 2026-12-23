@@ -9,6 +9,8 @@ imagePullSecrets: []
 # The alertdesk configuration (see docs/ in the repository). Required, without
 # database_url when postgres.enabled. Put secrets in a Secret
 # and reference them as ${NAME}: alertdesk expands them from its environment.
+# retention (default 720h, 30 days) is how long resolved alerts are kept with
+# their snapshots, logs and graphs (docs/database.md).
 config: {}
 
 # A Secret whose keys become environment variables of alertdesk.

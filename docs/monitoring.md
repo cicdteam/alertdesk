@@ -20,5 +20,17 @@ alertdesk serves its metrics on `metrics_listen` (default `:9090`, no authentica
             for: 15m
             annotations:
               summary: Snapshots are queued faster than they are taken.
+          - alert: AlertdeskCleanupStale
+            expr: time() - max(alertdesk_cleanup_last_success_timestamp_seconds) > 3 * 3600
+            for: 2h
+            annotations:
+              summary: The database cleanup of alertdesk has not completed for hours, so the database grows; the log of the leader names the step that fails.
+          - alert: AlertdeskDatabaseLarge
+            expr: max(alertdesk_database_size_bytes) > 6e9
+            for: 1h
+            annotations:
+              summary: The alertdesk database takes {{ $value | humanize1024 }}B.
 
 `max` and `max by (source)` take the freshest value across replicas: only the leader polls, and a replica that led before keeps its last value. A poll counts only when every peer of the source answers, since closing an alert takes the word of every peer: one unreachable peer of an HA group fires `AlertdeskPollStale`. Adjust 300 if `poll_interval` is not the default minute.
+
+The leader cleans the database up every hour (see [Database](database.md#what-is-kept-and-for-how-long)); one failed run does not fire `AlertdeskCleanupStale`. After `retention` was lowered on a large database it can fire while the cleanup is still catching up: the log line `cleanup step failed` then has `deleted` above 0 and a deadline error, and the next run goes on from there. `alertdesk_cleanup_deleted_total` counts the deleted rows by `kind`. The 6e9 bytes of `AlertdeskDatabaseLarge` suit the 8 GiB volume of the chart: set it to about 70% of yours. The WAL, usually up to 1 GB, comes on top of the measured size.

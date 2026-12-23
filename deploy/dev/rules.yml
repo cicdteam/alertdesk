@@ -72,6 +72,18 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: Snapshots are queued faster than they are taken.
+      - alert: AlertdeskCleanupStale
+        expr: time() - max(alertdesk_cleanup_last_success_timestamp_seconds) > 3 * 3600
+        for: 2h
+        labels: {severity: warning}
+        annotations:
+          summary: The database cleanup of alertdesk has not completed for hours, so the database grows; the log of the leader names the step that fails.
+      - alert: AlertdeskDatabaseLarge
+        expr: max(alertdesk_database_size_bytes) > 6e9
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: The alertdesk database takes {{ $value | humanize1024 }}B.
   # Fails at every evaluation, not at load: up has a series per scrape target,
   # and on() matches them all to one another. A demo of a broken rule.
   - name: broken
