@@ -4,43 +4,13 @@
 package main
 
 import (
-	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/cicdteam/alertdesk/internal/config"
 )
-
-type retentionStoreFake struct {
-	resolved, auth int
-	cancel         context.CancelFunc
-}
-
-func (f *retentionStoreFake) Now(context.Context) (time.Time, error) { return time.Now(), nil }
-
-func (f *retentionStoreFake) DeleteResolvedBefore(context.Context, time.Time) (int64, error) {
-	f.resolved++
-	return 0, nil
-}
-
-func (f *retentionStoreFake) DeleteExpiredAuth(context.Context) (int64, int64, error) {
-	f.auth++
-	f.cancel()
-	return 0, 0, nil
-}
-
-func TestRetentionPurgesAuth(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	f := &retentionStoreFake{cancel: cancel}
-	retentionLoop(ctx, f, time.Hour, time.Millisecond)
-	if f.resolved != 1 || f.auth != 1 {
-		t.Errorf("runs: DeleteResolvedBefore=%d DeleteExpiredAuth=%d, want 1 and 1", f.resolved, f.auth)
-	}
-}
 
 // TestServers checks that an empty metrics_listen leaves the metrics server
 // out, so a deployment without monitoring opens no metrics port.

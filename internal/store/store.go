@@ -141,6 +141,13 @@ func (s *Store) Now(ctx context.Context) (time.Time, error) {
 	return t, err
 }
 
+// DatabaseSize returns the size of the database in bytes, without the WAL.
+func (s *Store) DatabaseSize(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, "SELECT pg_database_size(current_database())").Scan(&n)
+	return n, err
+}
+
 // ConnConfig returns a copy of the connection config, with the same session
 // settings as the pool, for a dedicated connection via pgx.ConnectConfig.
 func (s *Store) ConnConfig() *pgx.ConnConfig { return s.connConfig.Copy() }

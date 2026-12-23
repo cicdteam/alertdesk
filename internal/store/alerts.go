@@ -657,7 +657,9 @@ func decodeCursor(c string) (time.Time, int64, error) {
 const deleteBatch = 5000
 
 // DeleteResolvedBefore removes resolved alerts whose ends_at < cutoff, in
-// transactions of at most batchLimit (source, fingerprint) pairs.
+// transactions of at most batchLimit (source, fingerprint) pairs. Their
+// snapshots stay for DeleteOrphanSnapshots. It returns how many it removed,
+// also next to an error.
 func (s *Store) DeleteResolvedBefore(ctx context.Context, cutoff time.Time) (int64, error) {
 	var total int64
 	for {
@@ -667,7 +669,7 @@ func (s *Store) DeleteResolvedBefore(ctx context.Context, cutoff time.Time) (int
 			return total, fmt.Errorf("deleting resolved alerts: %w", err)
 		}
 		if !more {
-			return total, s.deleteOrphanSnapshots(ctx, cutoff)
+			return total, nil
 		}
 	}
 }

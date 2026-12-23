@@ -558,14 +558,36 @@ func TestRetentionDeletesOrphanSnapshots(t *testing.T) {
 	}
 	// a and c resolve long ago; b stays firing and keeps the shared snapshot.
 	sqlExec(t, s, "UPDATE alerts SET status='resolved', ends_at=$2, resolved_by='poll' WHERE id=ANY($1)", []int64{a, c}, t0.Add(time.Minute))
+	sqlExec(t, s, `INSERT INTO snapshots (cluster, target_key, status, taken_at, data)
+		VALUES ('a', 'ns/fresh', 'ok', $1, '{}')`, t0.Add(2*time.Hour))
 	if _, err := s.DeleteResolvedBefore(ctx, t0.Add(time.Hour)); err != nil {
 		t.Fatalf("DeleteResolvedBefore() = %v", err)
 	}
-	if n := queryInt(t, s, "SELECT count(*) FROM snapshots"); n != 1 {
-		t.Errorf("snapshots left = %d, want 1 (the shared one)", n)
+	if n := queryInt(t, s, "SELECT count(*) FROM snapshots"); n != 3 {
+		t.Errorf("snapshots after DeleteResolvedBefore() = %d, want all 3", n)
+	}
+	n, err := s.DeleteOrphanSnapshots(ctx, t0.Add(time.Hour))
+	if err != nil || n != 1 {
+		t.Errorf("DeleteOrphanSnapshots() = %d, %v, want 1, nil", n, err)
+	}
+	if n := queryInt(t, s, "SELECT count(*) FROM snapshots"); n != 2 {
+		t.Errorf("snapshots left = %d, want 2 (the shared and the fresh one)", n)
 	}
 	if n := queryInt(t, s, "SELECT count(*) FROM snapshots WHERE id=$1", shared); n != 1 {
 		t.Error("shared snapshot was deleted")
+	}
+}
+
+func TestDeleteOrphanSnapshotsMoreThanOneBatch(t *testing.T) {
+	s := storetest.New(t)
+	sqlExec(t, s, `INSERT INTO snapshots (cluster, target_key, status, taken_at, data)
+		SELECT 'a', 'ns/' || g, 'ok', $1, '{}' FROM generate_series(1, 5001) g`, t0)
+	n, err := s.DeleteOrphanSnapshots(context.Background(), t0.Add(time.Hour))
+	if err != nil || n != 5001 {
+		t.Errorf("DeleteOrphanSnapshots() = %d, %v, want 5001, nil", n, err)
+	}
+	if left := queryInt(t, s, "SELECT count(*) FROM snapshots"); left != 0 {
+		t.Errorf("snapshots left = %d, want 0", left)
 	}
 }
 
@@ -595,7 +617,10 @@ func TestCompleteKeepsSharedSnapshotFromOrphanSweep(t *testing.T) {
 	}
 	derr := make(chan error, 1)
 	go func() {
-		_, err := s.DeleteResolvedBefore(ctx, t0.Add(time.Hour))
+		n, err := s.DeleteOrphanSnapshots(ctx, t0.Add(time.Hour))
+		if n != 0 {
+			t.Errorf("DeleteOrphanSnapshots() = %d, want 0", n)
+		}
 		derr <- err
 	}()
 	mon := dial(t, s)
@@ -612,7 +637,7 @@ func TestCompleteKeepsSharedSnapshotFromOrphanSweep(t *testing.T) {
 		t.Fatalf("Rollback() = %v", err)
 	}
 	if err := <-derr; err != nil {
-		t.Errorf("DeleteResolvedBefore() = %v, want nil", err)
+		t.Errorf("DeleteOrphanSnapshots() = %v, want nil", err)
 	}
 	if got := get(t, s, x).SnapshotID; got != shared {
 		t.Errorf("alert snapshot_id = %d, want %d", got, shared)
