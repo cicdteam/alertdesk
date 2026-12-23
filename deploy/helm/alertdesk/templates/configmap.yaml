@@ -37,7 +37,7 @@ data:
   # The password is in PGPASSWORD. A pool of 10: the default grows with the
   # CPUs of the node, past the 100 connections of the server.
   {{- with .Subcharts.postgres }}
-  {{- $url := printf "postgres://%s@%s:%v/%s?sslmode=disable&pool_max_conns=10" .Values.auth.username (include "postgres.fullname" .) .Values.service.port .Values.auth.database }}
+  {{- $url := printf "postgres://%s@%s:%v/%s?sslmode=disable&pool_max_conns=10" (include "postgres.username" .) (include "postgres.fullname" .) .Values.service.port (include "postgres.database" .) }}
   {{- $_ := set $config "database_url" $url }}
   {{- end }}
   {{- end }}
