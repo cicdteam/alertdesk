@@ -4,6 +4,50 @@ alertdesk keeps all state in Postgres, given as `database_url`. Pool settings ri
 
 Connect directly or through PgBouncer in session mode. alertdesk applies `idle_in_transaction_session_timeout`, `tcp_user_timeout` and `tcp_keepalives_*` with `SET` after connecting, unless the URL sets them; behind PgBouncer those TCP settings cover only the PgBouncer to Postgres hop, so a dead alertdesk client is detected by PgBouncer's own `tcp_keepalive` settings (`tcp_keepidle`, `tcp_keepintvl`, `tcp_keepcnt`, `tcp_user_timeout`).
 
+## What is kept, and for how long
+
+alertdesk cleans its database up by itself: the leader does it 30 seconds after it takes the lead, then every hour. No CronJob is needed.
+
+- Deleted: alerts that resolved longer than `retention` ago, with their graph points; snapshots older than that, container logs included, once no alert uses them; expired sessions and login failures.
+- Never deleted: a firing alert and its snapshot, however old.
+
+`retention` in the configuration is one period for alerts, snapshots and graphs: `720h` (30 days) by default, `24h` at least, given in hours (`336h` is 14 days; `14d` is an error, and alertdesk does not start with it). Sessions and login failures go when they expire. Every run logs a line `cleanup finished` with what it deleted, and a step that fails logs `cleanup step failed`; for the metrics and alerts see [Monitoring](monitoring.md).
+
+A typical alert takes about 28 kB on disk with its snapshot and graph, one with long logs up to four times that. An estimate from a test database:
+
+| New alerts per day | 30 days | 90 days | 180 days |
+|---|---|---|---|
+| 20 | 17 MB | 50 MB | 100 MB |
+| 1,000 | 0.8 GB | 2.5 GB | 5 GB |
+| 10,000 | 8.4 GB | 25 GB | 50 GB |
+
+At 30 days the 8 GiB volume of the chart suits up to about 7,000 typical alerts a day, or 1,800 with long logs. Its size cannot be changed later.
+
+### Lower `retention`
+
+The first cleanup after the restart deletes what is older than the new period, for good. Take a backup (`pg_dump`) first. To restore it later, set the old `retention` before, or the next cleanup deletes the same alerts again. To see how many alerts would go, here for `336h` (14 days):
+
+    SELECT count(*), min(ends_at), max(ends_at) FROM alerts
+    WHERE status = 'resolved' AND ends_at < now() - interval '336 hours';
+
+With the Postgres of the chart, for the release and namespace `alertdesk`, the backup and a SQL prompt are:
+
+    kubectl -n alertdesk exec alertdesk-postgres-0 -- pg_dump -U alertdesk -Fc alertdesk > alertdesk.dump
+    kubectl -n alertdesk exec -it alertdesk-postgres-0 -- psql -U alertdesk alertdesk
+
+### Give disk space back
+
+The files of the database do not shrink after a deletion, since Postgres keeps the space for new rows; in regular use that is fine. To give the space back once, for example after lowering `retention`:
+
+1. Check the free disk space. `VACUUM FULL` writes a new copy of each table, one after another, and the WAL grows meanwhile: have free at least the size of the largest of the three tables plus 1 GB. **With less, do not run it**: if the disk fills up, Postgres can stop and not start again until the volume is larger. Dump the database and restore it into a new volume instead.
+
+       SELECT relname, pg_size_pretty(pg_total_relation_size(oid)) FROM pg_class
+       WHERE relkind = 'r' AND relname IN ('alerts', 'alert_metrics', 'snapshots');
+
+2. Wait for a line `cleanup finished` with `"ok":true`, then scale alertdesk to 0.
+3. Run `VACUUM FULL alerts, alert_metrics, snapshots;`. It locks each table while it rewrites it.
+4. Scale alertdesk back up.
+
 ## The Postgres of the chart
 
 `postgres.enabled: true` installs Postgres 18 next to alertdesk with the [CloudPirates chart](https://github.com/CloudPirates-io/helm-charts/tree/main/charts/postgres), whose values go under `postgres:`; the chart then sets `database_url` itself. It is one pod with one volume (`postgres.persistence.size`, 8 GiB, and `storageClass`), without a replica, backups or TLS: while it is down so is alertdesk, and without the volume the history and the snapshots are gone (what still fires is read again from the Alertmanagers). When that is not enough, use a managed Postgres or an operator such as [CloudNativePG](https://cloudnative-pg.io/), and give its address as `database_url`.
