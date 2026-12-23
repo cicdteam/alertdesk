@@ -436,10 +436,10 @@ test('Silences extends only what can end later and says why not the rest', async
     },
     { 'GET /api/v1/settings': () => json(200, { severity_order: [], max_silence: '3h59m30s' }) },
   );
-  const over = 'Extend3h 59m limit reachedRemove';
-  expect(rows()[0]?.map((r) => r[5])).toEqual(['ExtendRemove', over, over, over, 'Extendnot started yetRemove']);
   const buttons = screen.getAllByRole<HTMLButtonElement>('button', { name: /^Extend: / });
-  expect(buttons.map((b) => b.disabled)).toEqual([false, true, true, true, true]);
+  const why = (b: HTMLElement) => document.getElementById(b.getAttribute('aria-describedby') ?? '')?.textContent;
+  const over = '3h 59m limit reached';
+  expect(buttons.map((b) => b.disabled && why(b))).toEqual([false, over, over, over, 'not started yet']);
 });
 
 // The link to this very page is not dead: it shows what became of the silence.

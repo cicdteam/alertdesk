@@ -925,7 +925,8 @@ test('Card of a silenced alert removes the silence and then offers to silence', 
   const lists: string[] = [];
   const deleted: string[] = [];
   await open('/a/7', {
-    alert: () => json(200, alert(deleted.length ? {} : { state: 'suppressed', silenced_by: [id] })),
+    // The first answer after the removal comes too early to tell of it.
+    alert: () => json(200, alert(deleted.length && calls.alert > 2 ? {} : { state: 'suppressed', silenced_by: [id] })),
     routes: {
       'GET /api/v1/silences': (req) => {
         lists.push(new URL(req.url).search);
@@ -955,6 +956,7 @@ test('Card of a silenced alert removes the silence and then offers to silence', 
   expect(deleted).toEqual([`/api/v1/silences/am-prod-1/${id}`]);
   expect(screen.queryByRole('dialog')).toBe(null);
   expect(calls.alert).toBe(2);
+  await tick(15_000);
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Silence' }));
 
   // Silenced and removed again without the focus on the button, as by a click in
@@ -1064,7 +1066,11 @@ test('Card shows the silences of the alert but no silence action to a user witho
     },
   });
   expect(screen.getByText('silenced by alice until 16:00')).toBeTruthy();
-  expect(screen.queryAllByRole('button', { name: /^(Silence|Extend|Remove)/ })).toEqual([]);
+  const actions = () => screen.queryAllByRole('button', { name: /^(Silence|Extend|Remove)/ });
+  expect(actions()).toEqual([]);
+  cleanup();
+  await open('/a/7', { routes: cannotSilence });
+  expect(actions()).toEqual([]);
 });
 
 // The history counts the alert in its app or on its node, not one pod: its
