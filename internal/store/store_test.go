@@ -199,6 +199,8 @@ func TestOpenWaitsForTheDatabase(t *testing.T) {
 	for _, tt := range []struct{ name, code string }{
 		{name: "no answer yet"},
 		{name: "starting up", code: "57P03"},
+		{name: "shut down by an administrator", code: "57P01"},
+		{name: "shut down by a crash", code: "57P02"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

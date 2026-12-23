@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,8 +28,8 @@ var safetyDefaults = [...][2]string{
 	{"tcp_keepalives_count", "3"},
 }
 
-// cannotConnectNow is the SQLSTATE of a server that starts up or shuts down.
-const cannotConnectNow = "57P03"
+// restarting are the SQLSTATEs of a server that shuts down, crashed or starts up.
+var restarting = []string{"57P01", "57P02", "57P03"}
 
 // Store is a Postgres-backed alert store. It is safe for concurrent use.
 type Store struct {
@@ -102,7 +103,7 @@ func Open(ctx context.Context, databaseURL string, opts ...Option) (*Store, erro
 
 // waitReady returns nil once the database answers. Installed or restarted
 // together with alertdesk it may come up later, so it is asked again until ctx
-// ends. What it refuses for another reason than starting up, such as a wrong
+// ends. What it refuses for another reason than a restart, such as a wrong
 // password, is an error at once.
 func (s *Store) waitReady(ctx context.Context) error {
 	for {
@@ -110,7 +111,7 @@ func (s *Store) waitReady(ctx context.Context) error {
 		err := s.Ping(pctx)
 		cancel()
 		var refused *pgconn.PgError
-		if err == nil || errors.As(err, &refused) && refused.Code != cannotConnectNow {
+		if err == nil || errors.As(err, &refused) && !slices.Contains(restarting, refused.Code) {
 			return err
 		}
 		slog.Warn("waiting for the database", "err", err)
