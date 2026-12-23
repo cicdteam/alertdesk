@@ -29,6 +29,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          # A key of its own: the jobs share the one of go.sum, and the first
+          # to end, chart, saves a cache with next to nothing built. The
+          # Makefile has the versions of the tools built here.
+          cache-dependency-path: |
+            go.sum
+            Makefile
       - name: Format
         run: make fmt && git diff --exit-code
       - run: make vet lint vuln

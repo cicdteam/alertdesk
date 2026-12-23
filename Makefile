@@ -105,8 +105,9 @@ build: ## Build static binary into ./bin/alertdesk
 test: ## Run unit tests (Postgres tests need make db-up)
 	$(GO) test ./...
 
+# -count=1: Go does not know that a result depends on the database.
 test-race: ## Run unit tests with -race
-	$(GO) test -race ./...
+	$(GO) test -race -count=1 ./...
 
 test-integration: $(TEST_CERTS) ## Run the LDAP integration test (needs make ldap-up)
 	ALERTDESK_TEST_LDAP_URL=ldaps://127.0.0.1:50636 $(GO) test -race -count=1 ./internal/auth/

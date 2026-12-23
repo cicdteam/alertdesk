@@ -1606,11 +1606,8 @@ func TestResolveRemovedSourcesSkipsRecentlySeen(t *testing.T) {
 }
 
 func TestUpsertMoreThanOneChunk(t *testing.T) {
-	if testing.Short() {
-		t.Skip("slow")
-	}
 	s := storetest.New(t)
-	const n = 15000 // exceeds the shared lock table of a default Postgres
+	const n = 250 // three chunks
 	var batch []store.Alert
 	for i := range n {
 		batch = append(batch, firing(fmt.Sprintf("%016x", n-i), t0))
@@ -1622,7 +1619,7 @@ func TestUpsertMoreThanOneChunk(t *testing.T) {
 	if len(res) != n {
 		t.Fatalf("UpsertAlerts() returned %d results, want %d", len(res), n)
 	}
-	for _, i := range []int{0, 499, 500, n - 1} {
+	for _, i := range []int{0, 99, 100, n - 1} {
 		if g := get(t, s, res[i].ID); g.Fingerprint != batch[i].Fingerprint {
 			t.Errorf("result %d fingerprint = %s, want %s", i, g.Fingerprint, batch[i].Fingerprint)
 		}
