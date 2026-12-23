@@ -956,12 +956,11 @@ test('Card shows the silences of the alert and removes one', async () => {
 
 test('Card extends a silence of the alert', async () => {
   const id = '0b9f4c1e-6a7d-4f3b-9c2e-1d5a8e7f6b40';
+  let ends_at = '2026-12-18T16:00:00Z';
   await open('/a/7', {
     alert: () => json(200, alert({ state: 'suppressed', silenced_by: [id] })),
     routes: {
-      'GET /api/v1/silences': () => json(200, { silences: [silence(id)], errors: [] }),
-      'GET /api/v1/alerts/7/silence': () =>
-        json(200, { source: 'am-prod-1', presets: [], default_duration: '1h', max_duration: '168h' }),
+      'GET /api/v1/silences': () => json(200, { silences: [silence(id, { ends_at })], errors: [] }),
       'POST /api/v1/silences/preview': () =>
         json(200, { matched: 1, unanswered_peers: 0, alerts: [], confirm_reasons: [] }),
     },
@@ -970,6 +969,10 @@ test('Card extends a silence of the alert', async () => {
   await tick(0);
   const dialog = screen.getByRole('dialog');
   expect((within(dialog).getByLabelText('Comment (required)') as HTMLTextAreaElement).value).toBe('deploy of <b>checkout</b>');
+  // Edited in Alertmanager meanwhile: an hour past the old end would cut it.
+  ends_at = '2026-12-18T20:00:00Z';
+  await tick(15_000);
+  expect(within(dialog).getByText('ends 21:00')).toBeTruthy();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
   expect(screen.queryByRole('dialog')).toBe(null);
 });
@@ -990,8 +993,6 @@ test('Card removes and extends the silence of a deployment with its other half',
           ],
           errors: [],
         }),
-      'GET /api/v1/alerts/7/silence': () =>
-        json(200, { source: 'am-prod-1', presets: [], default_duration: '1h', max_duration: '168h' }),
       'POST /api/v1/silences/preview': () =>
         json(200, { matched: 1, unanswered_peers: 0, alerts: [], confirm_reasons: [] }),
     },

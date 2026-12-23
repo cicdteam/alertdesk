@@ -4,19 +4,23 @@
 import type { TFunction } from 'i18next';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { ApiError, sendJSON } from '../api/client';
-import type { Alert, Matcher, PresetsResponse, PreviewResponse, Silence } from '../api/types';
+import type { Alert, Matcher, PresetsResponse, PreviewResponse } from '../api/types';
 import { Modal } from '../components/ConfirmDialog';
 import { formatDuration, formatTime, goDuration } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
-import { Chips, MatcherEditor, validMatchers } from './Matchers';
-import { deploymentOf } from './pair';
+import { useSession } from '../session';
+import { Chips, hasExact, MatcherEditor, validMatchers } from './Matchers';
+import { deploymentOf, earliestEnd, longestSilence, whereText, type halves } from './pair';
 import { Preview, type Confirm } from './Preview';
 
 // The durations offered, as Go writes them; those that would end past the
 // maximum from now are not.
 const durations = ['1h', '4h', '24h', '168h'];
+
+// The longest comment in bytes, as internal/silence/rules.go has it.
+const maxComment = 1000;
 
 // errorText tells why a silence request failed. A 404 is a silence that is
 // gone; silence_forbidden a user without the right to silence. The words of
@@ -66,6 +70,14 @@ function merged(all: PreviewResponse[]): PreviewResponse {
 
 const same = (a: Matcher[], b: Matcher[] | undefined) => JSON.stringify(a) === JSON.stringify(b);
 
+type Props = {
+  onClose: () => void;
+  onDone?: (id?: string) => void; // id: of a silence extended or created, when known
+} & (
+  | { alert: Alert; preset?: 'alert' | 'app' | 'deployment' | 'node'; extend?: never }
+  | { extend: ReturnType<typeof halves>; alert?: never; preset?: never }
+);
+
 // SilenceDialog creates a silence for alert from one of its presets (preset,
 // else the first; a preset asked for but missing picks none, so that it never
 // mutes something else), or extends the silences extend, one or the two of a
@@ -76,26 +88,18 @@ const same = (a: Matcher[], b: Matcher[] | undefined) => JSON.stringify(a) === J
 // never sent again by itself. The preset of a deployment is two silences, one
 // for it and one for its pods (pods), with one end and comment: when only the
 // first is created or extended the dialog goes on with the second alone.
-export function SilenceDialog({
-  alert,
-  preset,
-  extend: extended,
-  onClose,
-  onDone,
-}: {
-  alert: Alert;
-  preset?: 'alert' | 'app' | 'deployment' | 'node';
-  extend?: Silence[];
-  onClose: () => void;
-  onDone?: () => void;
-}) {
+export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone }: Props) {
   const { t } = useTranslation();
+  const { settings } = useSession();
+  const { pathname } = useLocation();
   const blockedId = useId();
   const [extend, extendPods] = extended ?? [];
-  const source = extend?.source ?? alert.source;
-  // The presets also tell the default and the longest duration.
-  const p = usePoll<PresetsResponse>(`/api/v1/alerts/${alert.id}/silence`, { until: () => true });
+  const source = extended ? extended[0].source : alert.source;
+  // The presets also tell the default and the longest duration; what is
+  // extended has none.
+  const p = usePoll<PresetsResponse>(alert ? `/api/v1/alerts/${alert.id}/silence` : null, { until: () => true });
   const ps = p.data;
+  const loaded = !!extend || !!ps;
   const [matchers, setMatchers] = useState(extend?.matchers);
   const [pods, setPods] = useState(extendPods?.matchers);
   const [half, setHalf] = useState(false);
@@ -123,13 +127,13 @@ export function SilenceDialog({
     setMatchers(first?.matchers ?? []);
     setPods(first?.pod_matchers);
   }
-  const missing = !!ps && !extend && !!preset && !ps.presets.some((x) => x.kind === preset);
-  const valid = !!matchers && validMatchers(matchers);
+  const missing = !!ps && !!preset && !ps.presets.some((x) => x.kind === preset);
+  const valid = !!matchers && validMatchers(matchers, !!extend);
 
   // Previewed at once, then 400 ms after the last change. Matchers the
   // server would refuse are not previewed: the form says to fix them.
   useEffect(() => {
-    if (!matchers || !validMatchers(matchers)) {
+    if (!matchers || !valid) {
       return;
     }
     let stale = false;
@@ -157,7 +161,7 @@ export function SilenceDialog({
       stale = true;
       clearTimeout(timer);
     };
-  }, [source, matchers, pods, edited]);
+  }, [source, matchers, pods, edited, valid]);
 
   const change = (ms: Matcher[], ofPods?: Matcher[]) => {
     setMatchers(ms);
@@ -168,7 +172,7 @@ export function SilenceDialog({
     setUnderstood(false);
   };
 
-  const max = ps ? goDuration(ps.max_duration) : 0;
+  const max = ps ? goDuration(ps.max_duration) : longestSilence(settings);
   const maxText = formatDuration(max);
   // An extension counts from the silence's end, the later one of two, or from
   // now if it has ended since; the server takes an end at most max from now.
@@ -177,7 +181,7 @@ export function SilenceDialog({
   const dur = choice ?? (ps && offered.includes(ps.default_duration) ? ps.default_duration : (offered[0] ?? 'until'));
   // No duration fits below the maximum: the end field opens at the latest
   // end, not empty, once.
-  if (ps && !choice && offered.length === 0 && base - now < max) {
+  if (loaded && !choice && offered.length === 0 && base - now < max) {
     setChoice('until');
     setUntil(localInput(new Date(now + max)));
   }
@@ -188,15 +192,14 @@ export function SilenceDialog({
     setChoice(v);
   };
   const end = dur !== 'until' ? new Date(base + goDuration(dur)) : until ? new Date(until) : undefined;
-  // The earliest end: none shorter than a minute, as the server says, and in
-  // the whole minutes of the field.
-  const earliest = Math.ceil(Math.max(base, now + 60_000) / 60_000) * 60_000;
+  const earliest = earliestEnd(extended ?? [], now);
+  const commentBytes = new TextEncoder().encode(comment.trim()).length;
 
   const confirm: Confirm | undefined = conflict ?? preview?.data;
   const reasons = confirm?.confirm_reasons ?? [];
   // blocked is the first reason the silence cannot be sent yet: the state of
   // the request, then the form from top to bottom.
-  const blocked = !ps
+  const blocked = !loaded
     ? t(p.error ? 'poll.failed' : 'silence.loading')
     : mayExist
       ? t('silence.mayExist')
@@ -205,7 +208,8 @@ export function SilenceDialog({
         : !matchers?.length
           ? t('silence.blocked.preset')
           : !valid || preview?.error?.status === 400
-            ? t('silence.blocked.matchers')
+            ? // Only Alertmanager takes every silence, and what is extended has no editor.
+              t(`silence.blocked.${!extend ? 'matchers' : hasExact(matchers) ? 'notTaken' : 'noExact'}`)
             : base - now >= max
               ? t('silence.blocked.maxed', { max: maxText })
               : !end
@@ -214,11 +218,13 @@ export function SilenceDialog({
                   ? t('silence.blocked.tooLong', { max: maxText })
                   : end.getTime() < earliest
                     ? t('silence.blocked.notBefore', { time: formatTime(new Date(earliest).toISOString()) })
-                    : comment.trim() === ''
+                    : !commentBytes
                       ? t('silence.blocked.comment')
-                      : reasons.length > 0 && !understood
-                        ? t('silence.blocked.confirm')
-                        : undefined;
+                      : commentBytes > maxComment
+                        ? t('silence.blocked.commentLong', { n: commentBytes, max: maxComment })
+                        : reasons.length > 0 && !understood
+                          ? t('silence.blocked.confirm')
+                          : undefined;
   const ready = !blocked;
 
   const submit = () => {
@@ -233,7 +239,7 @@ export function SilenceDialog({
     // Alertmanager may replace what it updates: the old id sent again would
     // make a second silence.
     const send = (ms?: Matcher[], id?: string) =>
-      sendJSON('POST', '/api/v1/silences', {
+      sendJSON<{ id: string }>('POST', '/api/v1/silences', {
         source,
         ...(id && { id }),
         matchers: ms,
@@ -250,9 +256,9 @@ export function SilenceDialog({
         })
       : send(matchers, (half ? extendPods : extend)?.id);
     all.then(
-      () => {
+      ({ id }) => {
         onClose();
-        onDone?.();
+        onDone?.(id);
       },
       (e: unknown) => {
         if (!(e instanceof ApiError)) {
@@ -302,7 +308,7 @@ export function SilenceDialog({
     >
       <h2>{t(extend ? 'silence.extendTitle' : 'silence.title')}</h2>
       {/* Until the presets load, the line by the buttons says why. */}
-      {!ps ? (
+      {!loaded ? (
         p.error && (
           <button type="button" onClick={p.reload}>
             {t('poll.retry')}
@@ -312,14 +318,15 @@ export function SilenceDialog({
         <>
           {missing && (
             <p className="notice banner">
-              {t('silence.noPreset', { preset: t(`silence.preset.${preset}`, { name: alert.deployment }) })}
+              {t('silence.noPreset', { preset: t(`silence.preset.${preset}`, { name: alert?.deployment }) })}
             </p>
           )}
           {half && !sending && !mayExist && (
             <p className="notice banner">{t(extend ? 'silence.halfExtended' : 'silence.half')}</p>
           )}
           {extend && pods && <p>{t('silence.extendBoth', { name: deploymentOf(extend.matchers) })}</p>}
-          {!extend && !half && ps.presets.length > 0 && (
+          {extend && <p className="text">{whereText(extend, t)}</p>}
+          {!half && !!ps?.presets.length && (
             <fieldset>
               {ps.presets.map((x) => (
                 <label key={x.kind}>
@@ -345,11 +352,11 @@ export function SilenceDialog({
           )}
           <p className="line">
             <label>
-              {t('silence.duration')}{' '}
+              {t(extend ? 'silence.extend' : 'silence.duration')}{' '}
               <select value={dur} onChange={(e) => pick(e.target.value)}>
                 {offered.map((d) => (
                   <option key={d} value={d}>
-                    {formatDuration(goDuration(d))}
+                    {extend ? t('silence.by', { time: formatDuration(goDuration(d)) }) : formatDuration(goDuration(d))}
                   </option>
                 ))}
                 <option value="until">{t('silence.untilOption')}</option>
@@ -380,6 +387,7 @@ export function SilenceDialog({
           </label>
           {valid && (
             <Preview
+              ofAlert={!extend}
               data={preview?.data}
               error={preview?.error && errorText(preview.error, t)}
               confirm={confirm}
@@ -397,20 +405,23 @@ export function SilenceDialog({
       {/* It is the reason the button is off: the button points at it. */}
       {mayExist && (
         <p id={blockedId} role="alert">
-          {t('silence.mayExist')}{' '}
+          {t(extend ? 'silence.mayExtend' : 'silence.mayExist')}{' '}
           {(pods || half) && `${t(extend ? `silence.extended.${half ? 'half' : 'none'}Unknown` : 'silence.two')} `}
-          <Link to="/silences">{t('nav.silences')}</Link>
+          {/* On that very page it only closes the dialog, which has the list load again. */}
+          <Link to="/silences" onClick={pathname === '/silences' ? close : undefined}>
+            {t('nav.silences')}
+          </Link>
         </p>
       )}
       {blocked && !mayExist && (
         // Presets that failed to load are an error to announce.
-        <p id={blockedId} className="muted" role={p.error && !ps ? 'alert' : undefined}>
+        <p id={blockedId} className="muted" role={p.error && !loaded ? 'alert' : undefined}>
           {blocked}
         </p>
       )}
       <p className="line">
         <button type="button" className="primary" disabled={!ready} aria-describedby={blocked && blockedId} onClick={submit}>
-          {t(extend ? 'silence.update' : 'silence.create')}
+          {t(extend ? 'silence.extend' : 'silence.create')}
         </button>
         <button type="button" disabled={sending} aria-describedby={sending ? blockedId : undefined} onClick={close}>
           {t('dialog.cancel')}

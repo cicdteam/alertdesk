@@ -2,7 +2,7 @@
 // Copyright 2026 Andrei Taranik
 
 import type { TFunction } from 'i18next';
-import { Fragment, useId, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import type { Silence, SilencesResponse, SourceStatus } from '../api/types';
@@ -14,12 +14,15 @@ import { usePoll } from '../lib/usePoll';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { Chips } from '../silence/Matchers';
-import { halves } from '../silence/pair';
+import { asListed, earliestEnd, halves, longestSilence } from '../silence/pair';
 import { RemoveSilence } from '../silence/RemoveSilence';
+import { SilenceDialog } from '../silence/SilenceDialog';
 import { titledRows, type Title } from '../silence/title';
 
 // Row is one silence, or the two of a deployment as halves has them.
 type Row = ReturnType<typeof halves>;
+
+type Action = 'extend' | 'remove';
 
 const yearMs = 365.25 * 86_400_000;
 
@@ -87,15 +90,30 @@ function Muted({ row }: { row: Row }) {
   );
 }
 
-// SilenceRow is a row of SilenceTable; a user with the right may remove it.
-function SilenceRow({ row, title, now, onRemove }: { row: Row; title: Title; now: Date; onRemove: () => void }) {
+// SilenceRow is a row of SilenceTable; a user with the right may remove it, and
+// extend it once it has started and while it can still end later.
+function SilenceRow({
+  row,
+  title,
+  now,
+  onAct,
+}: {
+  row: Row;
+  title: Title;
+  now: Date;
+  onAct: (action: Action) => void;
+}) {
   const { t } = useTranslation();
-  const { me } = useSession();
+  const { me, settings } = useSession();
   const [s, pods] = row;
   const { before, name, after } = title;
   const where = s.cluster || s.source;
+  // An update starts at once: one that has not started would mute from now.
+  const extendable =
+    s.state !== 'pending' && earliestEnd(row, now.getTime()) <= now.getTime() + longestSilence(settings);
+  const actions: Action[] = extendable ? ['extend', 'remove'] : ['remove'];
   return (
-    <tr role="row">
+    <tr role="row" data-ids={row.map((x) => x.id).join(' ')}>
       <td role="cell">
         <span className="cluster">{where}</span>
         {!s.cluster && (
@@ -148,13 +166,18 @@ function SilenceRow({ row, title, now, onRemove }: { row: Row; title: Title; now
       <EndCell row={row} now={now} />
       {me.can_silence && (
         <td role="cell">
-          <button
-            type="button"
-            aria-label={t('silences.remove', { what: before + name + after, where, who: s.created_by })}
-            onClick={onRemove}
-          >
-            {t('silence.remove')}
-          </button>
+          <div className="actions">
+            {actions.map((action) => (
+              <button
+                key={action}
+                type="button"
+                aria-label={t(`silences.${action}`, { what: before + name + after, where, who: s.created_by })}
+                onClick={() => onAct(action)}
+              >
+                {t(`silence.${action}`)}
+              </button>
+            ))}
+          </div>
         </td>
       )}
     </tr>
@@ -167,12 +190,12 @@ function SilenceTable({
   title,
   rows,
   now,
-  onRemove,
+  onAct,
 }: {
   title?: string;
   rows: { row: Row; title: Title }[];
   now: Date;
-  onRemove: (row: Row) => void;
+  onAct: (action: Action, row: Row) => void;
 }) {
   const { t } = useTranslation();
   const { can_silence } = useSession().me;
@@ -204,7 +227,7 @@ function SilenceTable({
               row={row}
               title={title}
               now={now}
-              onRemove={() => onRemove(row)}
+              onAct={(action) => onAct(action, row)}
             />
           ))}
         </tbody>
@@ -239,7 +262,28 @@ export function Silences() {
   const { data, error, updatedAt, offline, reload } = usePoll<SilencesResponse>('/api/v1/silences');
   // The configured sources, once: their clusters show without silences too.
   const sources = usePoll<SourceStatus[]>('/api/v1/sources', { until: () => true }).data ?? [];
-  const [removing, setRemoving] = useState<Silence[]>();
+  const [acting, setActing] = useState<{ action: Action; row: Row }>();
+  const close = () => setActing(undefined);
+  const act = (action: Action, row: Row) => setActing({ action, row });
+  // A silence extended has a new id, so its row is a new one, and one removed
+  // has none: the button that had the focus is gone with the old row. The
+  // focus goes to the new row, else to the page.
+  const changed = useRef<{ id?: string }>(undefined);
+  const done = (id?: string) => {
+    changed.current = { id };
+    reload();
+  };
+  useEffect(() => {
+    if (changed.current && document.activeElement === document.body) {
+      const button = document.querySelector<HTMLElement>(`[data-ids~="${changed.current.id}"] .actions button`);
+      if (button) {
+        button.focus();
+      } else {
+        document.getElementById('main')?.focus({ preventScroll: true });
+      }
+    }
+    changed.current = undefined;
+  }, [data]);
   const now = updatedAt ?? new Date();
   const silences = data?.silences ?? [];
   const errors = data?.errors ?? [];
@@ -298,12 +342,15 @@ export function Silences() {
         ))}
       </div>
       {!data && error && <LoadFailed onRetry={reload} />}
-      {active.length > 0 && <SilenceTable rows={active} now={now} onRemove={setRemoving} />}
+      {active.length > 0 && <SilenceTable rows={active} now={now} onAct={act} />}
       {off.length > 0 && (
-        <SilenceTable title={t('silences.ruleOff')} rows={off} now={now} onRemove={setRemoving} />
+        <SilenceTable title={t('silences.ruleOff')} rows={off} now={now} onAct={act} />
       )}
       {data && shown.length === 0 && !partial(cluster) && <p className="muted">{t('silences.none')}</p>}
-      {removing && <RemoveSilence silences={removing} onClose={() => setRemoving(undefined)} onDone={reload} />}
+      {acting?.action === 'extend' && (
+        <SilenceDialog extend={asListed(acting.row, silences)} onClose={close} onDone={done} />
+      )}
+      {acting?.action === 'remove' && <RemoveSilence silences={acting.row} onClose={close} onDone={() => done()} />}
     </div>
   );
 }

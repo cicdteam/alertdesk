@@ -15,15 +15,18 @@ const reasonKeys: Record<string, string> = {
   no_cluster: 'silence.reasons.noCluster',
 };
 
-// Preview tells what the matchers mute (data), or why that is unknown
-// (error), and asks to confirm what confirm gives reasons for.
+// Preview tells what the matchers mute (data), and whether that is more than
+// the alert to silence (ofAlert), or why it is unknown (error), and asks to
+// confirm what confirm gives reasons for.
 export function Preview({
+  ofAlert,
   data,
   error,
   confirm,
   understood,
   onUnderstood,
 }: {
+  ofAlert: boolean;
   data?: PreviewResponse;
   error?: { text: string; title?: string };
   confirm?: Confirm;
@@ -43,7 +46,7 @@ export function Preview({
       {data && (
         <>
           <p>{t('silence.matches', { count: data.matched })}</p>
-          {data.matched > 1 && <p className="notice banner">{t('silence.many')}</p>}
+          {ofAlert && data.matched > 1 && <p className="notice banner">{t('silence.many')}</p>}
           <ul className="matched">
             {data.alerts.map((l, i) => (
               <li key={i} className="text">

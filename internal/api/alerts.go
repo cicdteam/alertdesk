@@ -89,7 +89,7 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	mux.HandleFunc("POST /api/v1/clusters/{cluster}/refresh", refreshCluster(cfg, d))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/context", getContext(cfg, r, d))
 	mux.HandleFunc("GET /api/v1/resolve", resolveLink(cfg, r, d))
-	mux.HandleFunc("GET /api/v1/settings", getSettings(cfg))
+	mux.HandleFunc("GET /api/v1/settings", getSettings(cfg, d.MaxSilence))
 	if d.Silences != nil {
 		registerSilences(mux, cfg, r, d)
 	}
@@ -98,13 +98,15 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 // getSettings answers with the configuration a client needs: to bucket and
 // rank severities (config.Load never leaves severity_order empty), the
 // alertnames ingest never stores, whose rules have no feed to link to, the
-// containers whose alerts are about something else than their own pod, and the
-// labels that name an app, to tell what a silence is about.
-func getSettings(cfg *config.Config) http.HandlerFunc {
+// containers whose alerts are about something else than their own pod, the
+// labels that name an app, to tell what a silence is about, and the longest
+// silence, to tell which can be extended.
+func getSettings(cfg *config.Config, maxSilence time.Duration) http.HandlerFunc {
 	unstored := unstoredAlertnames(cfg)
 	return func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string][]string{
+		writeJSON(w, http.StatusOK, map[string]any{
 			"app_labels":          append([]string{}, cfg.AppLabels...),
+			"max_silence":         shortDuration(maxSilence),
 			"reporter_containers": append([]string{}, cfg.Snapshot.ReporterContainers...),
 			"severity_order":      cfg.SeverityOrder,
 			"unstored_alertnames": unstored,

@@ -18,12 +18,14 @@ export type Me = {
 // GET /api/v1/settings; unstored_alertnames are the alertnames ingest drops
 // (ignored ones and the heartbeat), reporter_containers ("container" or
 // "namespace/container") the exporters, whose alerts are not about their pod,
-// app_labels the labels that name an app, the first that is set.
+// app_labels the labels that name an app, the first that is set, max_silence
+// the longest silence a user may make ("168h").
 export type Settings = {
   severity_order: string[];
   app_labels?: string[];
   unstored_alertnames?: string[];
   reporter_containers?: string[];
+  max_silence?: string;
 };
 
 // internal/snapshot/summary.go: the snapshot hint of an alert or a row.
