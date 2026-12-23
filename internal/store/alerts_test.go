@@ -163,6 +163,8 @@ func TestUpsertOverlappingPolls(t *testing.T) {
 		{"earlier stored last", []write{later, earlier}, "suppressed"},
 		{"earlier stored last, alert known", []write{hook, later, earlier}, "suppressed"},
 		{"webhook after both", []write{earlier, later, hook}, "active"},
+		// A removed silence: Alertmanager notifies again at once.
+		{"webhook, then earlier", []write{poll(before, t0.Add(time.Second)), hook, poll(after, t0)}, "active"},
 		{"clock stepped back", []write{ahead, earlier}, "active"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
