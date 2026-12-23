@@ -23,7 +23,7 @@ export default defineConfig({
     { name: 'chromium', use: { browserName: 'chromium' } },
     // Safari's engine keeps a Secure cookie only over https: the login over
     // the stand's http is its check. It runs in the Playwright image, which
-    // has WebKit's libraries (make e2e-webkit).
+    // has WebKit's libraries (make e2e-all).
     { name: 'webkit', use: { browserName: 'webkit' }, grep: /signed out/ },
   ],
 });

@@ -630,7 +630,9 @@ func TestUpsertRefireAfterEndIsNewRow(t *testing.T) {
 func TestResolveStale(t *testing.T) {
 	s := storetest.New(t)
 	ctx := context.Background()
-	old := upsert(t, s, firing("aaaaaaaaaaaaaaa1", t0), web)
+	silenced := firing("aaaaaaaaaaaaaaa1", t0)
+	silenced.State, silenced.SilencedBy = "suppressed", []string{"s1"}
+	old := upsert(t, s, silenced, store.UpsertOptions{Origin: store.OriginPoll, PollStart: t0})
 	fresh := upsert(t, s, firing("aaaaaaaaaaaaaaa2", t0), web)
 	other := firing("aaaaaaaaaaaaaaa3", t0)
 	other.Source = "other"

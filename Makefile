@@ -19,7 +19,7 @@ LDAP_TEST_IMAGE     := smblds/smblds@sha256:af3586e5b73b159556af30b77bb73207cb60
 # ver_ok VERSION FLOOR: true when VERSION >= FLOOR (sort -V).
 ver_ok = [ "$$(printf '%s\n%s\n' "$(2)" "$(1)" | sort -V | head -n1)" = "$(2)" ]
 
-.PHONY: help web web-test web-lint e2e e2e-webkit image chart-lint build test test-race test-integration fmt vet lint vuln clean db-up db-down ldap-up ldap-down dev-up dev-down
+.PHONY: help web web-test web-lint e2e e2e-all e2e-reset image chart-lint build test test-race test-integration fmt vet lint vuln clean db-up db-down ldap-up ldap-down dev-up dev-down
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -79,21 +79,23 @@ TEST_CERTS := internal/auth/testdata/key.pem
 
 # Each run starts on an empty database: alertdesk-e2e migrates it at start
 # and serves only after that.
-e2e: web/node_modules/.package-lock.json ## Run the browser tests against the dev stack's alertdesk-e2e, emptied first (needs make dev-up)
+e2e-reset:
 	$(DEV_COMPOSE) stop alertdesk-e2e
 	$(DEV_COMPOSE) exec -T postgres dropdb -U postgres --if-exists alertdesk_e2e
 	$(DEV_COMPOSE) exec -T postgres createdb -U postgres alertdesk_e2e
 	$(DEV_COMPOSE) start alertdesk-e2e
 	@for i in $$(seq 30); do curl -fs -o /dev/null http://127.0.0.1:$${ALERTDESK_E2E_PORT:-8082}/readyz && exit 0; sleep 1; done; \
 	  echo "alertdesk-e2e is not ready after 30 s: $(DEV_COMPOSE) logs alertdesk-e2e"; exit 1
+
+e2e: web/node_modules/.package-lock.json e2e-reset ## Run the browser tests against the dev stack's alertdesk-e2e, emptied first (needs make dev-up)
 	cd web && npx playwright install chromium && npm run e2e -- --project=chromium
 
-e2e-webkit: web/node_modules/.package-lock.json ## Run the login browser test in WebKit, Safari's engine, in the Playwright image (needs make dev-up)
+e2e-all: web/node_modules/.package-lock.json e2e-reset ## The same plus the login in WebKit, Safari's engine, in the Playwright image, as CI does
 	docker run --rm --network host --user $$(id -u):$$(id -g) -e HOME=/tmp \
 	  -e ALERTDESK_E2E_PORT -e AM_E2E_PORT -e ALERTDESK_PORT -e ALERTDESK_B_PORT \
 	  -v $(CURDIR)/web:/web -w /web \
 	  mcr.microsoft.com/playwright:v$$(node -p "require('./web/node_modules/playwright/package.json').version")-noble \
-	  npx playwright test --project=webkit
+	  npx playwright test
 
 # npm ci writes node_modules/.package-lock.json: reinstall when the lockfile changes.
 web/node_modules/.package-lock.json: web/package-lock.json
