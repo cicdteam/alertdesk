@@ -68,7 +68,7 @@ spec:
             - name: metrics
               containerPort: 9090
             {{- end }}
-          # Startup runs the migrations, bounded at 2 min.
+          # Startup waits for the database and runs the migrations, together at most 2 min.
           startupProbe:
             httpGet: {path: /healthz, port: http}
             periodSeconds: 5
