@@ -20,6 +20,10 @@ import (
 
 const testRetention = 720 * time.Hour
 
+// dbAhead is how far the fake database clock is ahead of the local one, so a
+// cutoff by the wrong clock shows.
+const dbAhead = time.Hour
+
 var allCalls = []string{"Now", "DeleteResolvedBefore", "DeleteOrphanSnapshots", "DeleteExpiredAuth", "DatabaseSize"}
 
 // retentionStoreFake records its calls and returns what the test set.
@@ -51,7 +55,7 @@ func (f *retentionStoreFake) Now(ctx context.Context) (time.Time, error) {
 	if f.nowErr != nil {
 		return time.Time{}, f.nowErr
 	}
-	return time.Now(), nil
+	return time.Now().Add(dbAhead), nil
 }
 
 func (f *retentionStoreFake) DeleteResolvedBefore(ctx context.Context, cutoff time.Time) (int64, error) {
@@ -145,7 +149,7 @@ func TestRetentionRun(t *testing.T) {
 		if diff := cmp.Diff(allCalls, f.calls); diff != "" {
 			t.Errorf("calls mismatch (-want +got):\n%s", diff)
 		}
-		cutoff := time.Now().Add(-testRetention)
+		cutoff := time.Now().Add(dbAhead - testRetention)
 		if diff := cmp.Diff([]time.Time{cutoff, cutoff}, f.cutoffs); diff != "" {
 			t.Errorf("cutoffs mismatch (-want +got):\n%s", diff)
 		}
@@ -217,8 +221,10 @@ func TestRetentionStepTimeout(t *testing.T) {
 		if got := time.Since(start); got != 5*time.Minute {
 			t.Errorf("the run took %v, want 5m", got)
 		}
-		if got := f.left["DeleteOrphanSnapshots"]; got != 5*time.Minute {
-			t.Errorf("time left for the snapshots = %v, want 5m", got)
+		for _, name := range []string{"DeleteOrphanSnapshots", "DeleteExpiredAuth"} {
+			if got := f.left[name]; got != 5*time.Minute {
+				t.Errorf("time left for %s = %v, want 5m", name, got)
+			}
 		}
 		checkDeleted(t, m, map[string]float64{"alerts": 300})
 		if l := logged("ERROR"); len(l) != 1 || l[0]["step"] != "alerts" || l[0]["deleted"] != 300.0 {

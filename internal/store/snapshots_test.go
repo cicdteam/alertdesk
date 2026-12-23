@@ -578,6 +578,19 @@ func TestRetentionDeletesOrphanSnapshots(t *testing.T) {
 	}
 }
 
+func TestDeleteOrphanSnapshotsMoreThanOneBatch(t *testing.T) {
+	s := storetest.New(t)
+	sqlExec(t, s, `INSERT INTO snapshots (cluster, target_key, status, taken_at, data)
+		SELECT 'a', 'ns/' || g, 'ok', $1, '{}' FROM generate_series(1, 5001) g`, t0)
+	n, err := s.DeleteOrphanSnapshots(context.Background(), t0.Add(time.Hour))
+	if err != nil || n != 5001 {
+		t.Errorf("DeleteOrphanSnapshots() = %d, %v, want 5001, nil", n, err)
+	}
+	if left := queryInt(t, s, "SELECT count(*) FROM snapshots"); left != 0 {
+		t.Errorf("snapshots left = %d, want 0", left)
+	}
+}
+
 // TestCompleteKeepsSharedSnapshotFromOrphanSweep: the sweep reads an old
 // snapshot as an orphan, then a job links it before the sweep reaches it. The
 // sweep must see the link and keep it.
