@@ -43,13 +43,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [reload]);
   // After a logout the session is what a 401 would make it: no user, and
   // the gate sends any page to /login.
-  const signedOut = useCallback(() => {
-    forgetKept();
-    setState((s) => ({ settings: s.settings, error: new ApiError(401, 'unauthenticated') }));
-  }, []);
+  const signedOut = useCallback(
+    () => setState((s) => ({ settings: s.settings, error: new ApiError(401, 'unauthenticated') })),
+    [],
+  );
 
   const onLogin = location.pathname === '/login';
   const to = loginPath(location);
+  // A logout and a 401 both lead to /login, and another user may sign in.
+  useEffect(() => {
+    if (onLogin) {
+      forgetKept();
+    }
+  }, [onLogin]);
   useEffect(() => {
     if (!onLogin) {
       return onUnauthorized(() => navigate(to, { replace: true }));

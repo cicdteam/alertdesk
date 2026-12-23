@@ -26,10 +26,12 @@ const dashboard: Dashboard = {
   truncated: false,
 };
 
-// What the server answers now; while answers is false it does not.
+// What the server answers now; while answers is false it does not, and once
+// the session ended it is a 401.
 let list: Page;
 let board: Dashboard;
 let answers = true;
+let ended = false;
 let go: (to: string | number) => void;
 
 function Navigator() {
@@ -55,7 +57,7 @@ function scrollTo(y: number) {
 }
 
 async function load(path: string) {
-  const later = (r: () => Response) => (answers ? r() : pending());
+  const later = (r: () => Response) => (ended ? json(401, { error: 'unauthenticated' }) : answers ? r() : pending());
   fetchStub({
     ...signedIn,
     'POST /api/v1/auth/logout': () => new Response(null, { status: 204 }),
@@ -79,6 +81,7 @@ async function load(path: string) {
 beforeEach(async () => {
   await initI18n('en');
   answers = true;
+  ended = false;
   list = page([makeAlert({ id: 1 }), makeAlert({ id: 2, app: 'shop' })]);
   board = dashboard;
   vi.useFakeTimers({
@@ -217,6 +220,22 @@ test('Back brings the dashboard after many changes of the filters', async () => 
   go(-1);
   expect(document.querySelector('.dashboard')).toBeTruthy();
   expect(window.scrollY).toBe(900);
+});
+
+test('A session that ended forgets the pages', async () => {
+  await load('/alerts');
+  go('/');
+  ended = true;
+  await tick(15_000);
+  ended = false;
+  fireEvent.change(screen.getByLabelText('Login'), { target: { value: 'viewer' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'x' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+  await tick(0);
+  answers = false;
+  go(-1);
+  expect(document.querySelector('.feed')).toBeTruthy();
+  expect(shows(1)).toBe(false);
 });
 
 test('Signing out forgets the pages', async () => {
