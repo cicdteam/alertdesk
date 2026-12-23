@@ -91,7 +91,7 @@ e2e: web/node_modules/.package-lock.json e2e-reset ## Run the browser tests agai
 	cd web && npx playwright install chromium && npm run e2e -- --project=chromium
 
 e2e-all: web/node_modules/.package-lock.json e2e-reset ## The same plus the login in WebKit, Safari's engine, in the Playwright image, as CI does
-	docker run --rm --network host --ipc host --user $$(id -u):$$(id -g) -e HOME=/tmp \
+	docker run --rm --network host --user $$(id -u):$$(id -g) -e HOME=/tmp \
 	  -e ALERTDESK_E2E_PORT -e AM_E2E_PORT -e ALERTDESK_PORT -e ALERTDESK_B_PORT \
 	  -v $(CURDIR)/web:/web -w /web \
 	  mcr.microsoft.com/playwright:v$$(node -p "require('./web/node_modules/playwright/package.json').version")-noble \

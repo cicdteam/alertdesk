@@ -21,6 +21,8 @@ auth:
     silence_groups: ["CN=oncall-team,CN=Users,DC=example,DC=test"]
 poll_interval: 10s
 poll_grace: 30s
+# The shortest: the banner of broken rules waits for it.
+rules_interval: 15s
 sources:
   - name: e2e
     cluster: e2e

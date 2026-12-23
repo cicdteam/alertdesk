@@ -286,7 +286,7 @@ test('dashboard: the critical bucket of the resolved opens that many resolved cr
 
 test('dashboard: the broken rules banner leads to the broken rule', async ({ page }) => {
   // Right after the stack starts, vmalert evaluates the rule within 15 s and
-  // alertdesk polls it within 10 s more: the dashboard shows it on a later poll.
+  // alertdesk reads it within 15 s more: the dashboard shows it on a later poll.
   test.setTimeout(90_000);
   await page.goto('/');
   // vmalert-e2e's one rule, which fails at every evaluation (deploy/dev/rules-e2e.yml).

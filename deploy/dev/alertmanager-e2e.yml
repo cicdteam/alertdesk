@@ -2,7 +2,8 @@
 # alertdesk-e2e.yaml.
 route:
   receiver: alertdesk
-  group_by: [alertname]
+  # By run too: a late notification of the last run holds up none of this one.
+  group_by: [alertname, e2e_run]
   group_wait: 1s
   group_interval: 5s
   repeat_interval: 1h

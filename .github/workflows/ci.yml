@@ -30,11 +30,8 @@ jobs:
         with:
           go-version-file: go.mod
           # A key of its own: the jobs share the one of go.mod, and the first
-          # to end, chart, saves a cache with next to nothing built. The
-          # Makefile has the versions of the tools built here.
-          cache-dependency-path: |
-            go.sum
-            Makefile
+          # to end, chart, saves a cache with next to nothing built.
+          cache-dependency-path: go.sum
       # Go drops what it has not used for 5 days, by the times of the files, and
       # the restored ones have those of the day the cache was saved.
       - name: Keep the restored build cache
