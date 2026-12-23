@@ -79,7 +79,7 @@ groups:
         annotations:
           summary: The database cleanup of alertdesk has not completed for hours, so the database grows; the log of the leader names the step that fails.
       - alert: AlertdeskDatabaseLarge
-        expr: max(alertdesk_database_size_bytes) > 6e9
+        expr: max(max_over_time(alertdesk_database_size_bytes[2h])) > 6e9
         for: 1h
         labels: {severity: warning}
         annotations:
