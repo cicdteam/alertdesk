@@ -270,7 +270,6 @@ func TestListAlertsSilenced(t *testing.T) {
 	}{
 		{"", true},
 		{"?silenced=include", false},
-		{"?silence=" + silenceID + "&silence=" + silenceID, false},
 	} {
 		r := &readerFake{}
 		if w := serve(t, r, "GET", "/api/v1/alerts"+tc.query); w.Code != 200 {

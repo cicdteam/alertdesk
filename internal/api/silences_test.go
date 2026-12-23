@@ -484,8 +484,8 @@ func TestListSilencesMuted(t *testing.T) {
 			// Of a pair the later start counts.
 			list("early half", shop, m("deployment", "api")),
 			started(list("late half", shop, pods("api")), polled.Add(time.Second)),
-			list("heartbeat", m("alertname", "Watchdog")),
-			list("regex with the heartbeat", re("alertname", "Watch.*|HighCPU")),
+			list("heartbeat", m("alertname", "Watchdog"), m("severity", "none")),
+			list("regex with the heartbeat", re("alertname", "Watch.*|HighCPU"), silence.Matcher{Name: "alertname", Value: "High.*", IsRegex: true}),
 			list("whole cluster", m("cluster", "prod-1")),
 			list("cluster but a namespace", m("cluster", "prod-1"), silence.Matcher{Name: "namespace", Value: "shop"}),
 		},
