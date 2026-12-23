@@ -78,7 +78,7 @@ function differences(rows: Map<string, string>[]): string[] {
     }))
     .filter(({ added }) => kinds > 1 && new Set(added).size === kinds)
     .sort((a, b) => a.scrape - b.scrape || a.added.join('').length - b.added.join('').length);
-  return best?.added ?? rows.map((row) => written([...row.keys()].filter((text) => !rows.every((r) => r.has(text)))));
+  return best?.added ?? rows.map((row) => written([...row.keys()].filter((text) => !rows.every((r) => r.has(text))).sort()));
 }
 
 // titledRows gives each of rows, all the page has, its silenceTitle. Those

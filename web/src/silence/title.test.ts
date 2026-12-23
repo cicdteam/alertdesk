@@ -128,7 +128,7 @@ test.each([
   ],
   [
     'all that differs when no label is enough',
-    [a('job=x', 'severity=info', 'team=web'), a('job=x', 'severity=info', 'team=api'), a('job=x', 'team=api')],
+    [a('job=x', 'severity=info', 'team=web'), a('job=x', 'team=api', 'severity=info'), a('job=x', 'team=api')],
     ['A, severity=info, team=web', 'A, severity=info, team=api', 'A, team=api'],
   ],
   [
