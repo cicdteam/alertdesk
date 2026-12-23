@@ -355,11 +355,19 @@ test('Silences removes a silence only after the confirmation', async () => {
   expect(calls.list).toHaveLength(2); // asked again at once
 });
 
-// Rows look alike: the button says which silence it removes, where and whose.
+// Rows look alike: the button says which silence it removes, where and whose,
+// by the title of its row, which tells it from one in the other table too.
 test('Silences names on the remove button what it removes', async () => {
-  await open('/silences', { silences: [own, pods, ruleOff], errors: [] });
+  const info = { ...ruleOff, id: '1', rule_disabled: undefined, matchers: [...ruleOff.matchers, eq('severity', 'info')] };
+  await open('/silences', { silences: [own, pods, info, ruleOff], errors: [] });
+  expect(Array.from(document.querySelectorAll('th .title'), (e) => e.textContent)).toEqual([
+    'Deployment shop/checkout and its pods',
+    'CPUThrottlingHigh, severity=info',
+    'CPUThrottlingHigh',
+  ]);
   expect(screen.getAllByRole('button', { name: /^Remove/ }).map((b) => b.ariaLabel)).toEqual([
     'Remove: Deployment shop/checkout and its pods (prod-1, alice)',
+    'Remove: CPUThrottlingHigh, severity=info (prod-2, bob)',
     'Remove: CPUThrottlingHigh (prod-2, bob)',
   ]);
 });
