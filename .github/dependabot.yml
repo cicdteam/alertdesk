@@ -44,12 +44,9 @@ updates:
       dev-stack:
         update-types: [minor, patch]
 
-  # The Postgres of the chart. A new major version does not start on the data
-  # of installed releases (make chart-lint refuses it).
+  # The chart of the bundled Postgres. Not its image: Dependabot does not read
+  # postgres.image in values.yaml, minor releases of Postgres go in by hand.
   - package-ecosystem: helm
     directory: /deploy/helm/alertdesk
     schedule:
       interval: weekly
-    ignore:
-      - dependency-name: "*postgres*"
-        update-types: [version-update:semver-major]
