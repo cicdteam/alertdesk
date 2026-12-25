@@ -28,17 +28,21 @@ import (
 )
 
 // resourcesQuerierStub answers every query with series, but those that contain
-// fail with an error.
+// fail with an error. With partial the answers are partial ones.
 type resourcesQuerierStub struct {
-	exprs  []string
-	series []prom.Series
-	fail   string
+	exprs   []string
+	series  []prom.Series
+	fail    string
+	partial bool
 }
 
 func (q *resourcesQuerierStub) QueryRange(_ context.Context, expr string, _, _ time.Time, _ time.Duration) ([]prom.Series, error) {
 	q.exprs = append(q.exprs, expr)
 	if q.fail != "" && strings.Contains(expr, q.fail) {
 		return nil, errors.New("boom")
+	}
+	if q.partial {
+		return q.series, prom.ErrPartial
 	}
 	return q.series, nil
 }
@@ -561,6 +565,29 @@ func TestResourcesNotSaved(t *testing.T) {
 				t.Errorf("saves = %d, want 0", len(r.savedResources))
 			}
 		})
+	}
+}
+
+// A storage node of the TSDB is down: what it holds must not be missing for good.
+func TestResourcesPartialAnswer(t *testing.T) {
+	r := shopReader(t, graphStarts, graphNow.Add(-30*time.Minute))
+	q := &resourcesQuerierStub{series: appSeries(graphStarts), partial: true}
+	get := resourcesServer(t, r, map[string]series.Querier{"prod-1": q})
+	for i := 1; i <= 2; i++ {
+		w := get()
+		var b resourcesBody
+		if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+			t.Fatal(err)
+		}
+		if b.Status != "ok" || b.Source != "live" || len(b.Lines) != 1 || len(b.Failed) != 0 {
+			t.Errorf("GET %d = %+v, want ok and live with a line and none failed", i, b)
+		}
+		if strings.Contains(strings.ToLower(w.Body.String()), "partial") {
+			t.Errorf("GET %d = %s, want no word of partial", i, w.Body)
+		}
+		if len(q.exprs) != 3*i || len(r.savedResources) != 0 {
+			t.Errorf("after GET %d: queries, saves = %d, %d, want %d, 0", i, len(q.exprs), len(r.savedResources), 3*i)
+		}
 	}
 }
 

@@ -32,6 +32,10 @@ const (
 // ErrTooHeavy is returned, without sending anything, for a query that could load the TSDB too much.
 var ErrTooHeavy = errors.New("query refused: too heavy")
 
+// ErrPartial comes with the series of an answer that lacks some data, as when a
+// storage node of a VictoriaMetrics cluster is down.
+var ErrPartial = errors.New("partial answer")
+
 // Series is one result series; points are [unix seconds, value], non-finite values dropped.
 type Series struct {
 	Labels map[string]string `json:"labels"`
@@ -105,6 +109,7 @@ func New(o Options, m *Metrics) (*Client, error) {
 // QueryRange runs a range query. It refuses (ErrTooHeavy) a span over 7 h,
 // a step below 10 s, below span/1100 or over the span, before any request.
 // A window-less rollup reads one step, so the step bound is a window bound too.
+// With ErrPartial it returns the series that the backend does have.
 func (c *Client) QueryRange(ctx context.Context, expr string, start, end time.Time, step time.Duration) ([]Series, error) {
 	span := end.Sub(start)
 	if span <= 0 {
@@ -131,7 +136,8 @@ func (c *Client) QueryRange(ctx context.Context, expr string, start, end time.Ti
 			Values [][2]any          `json:"values"`
 		} `json:"result"`
 	}
-	if err := c.get(ctx, "query_range", "/api/v1/query_range", q, queryBodyLimit, &data); err != nil {
+	partial, err := c.get(ctx, "query_range", "/api/v1/query_range", q, queryBodyLimit, &data)
+	if err != nil {
 		return nil, err
 	}
 	if data.ResultType != "matrix" {
@@ -144,6 +150,9 @@ func (c *Client) QueryRange(ctx context.Context, expr string, start, end time.Ti
 			return nil, fmt.Errorf("prom %q: %w", c.o.Name, err)
 		}
 		out = append(out, Series{Labels: r.Metric, Points: pts})
+	}
+	if partial {
+		return out, fmt.Errorf("prom %q: %w", c.o.Name, ErrPartial)
 	}
 	return out, nil
 }
@@ -195,7 +204,7 @@ func (c *Client) Rules(ctx context.Context) ([]RuleGroup, error) {
 			Rules []wireRule `json:"rules"`
 		} `json:"groups"`
 	}
-	if err := c.get(ctx, "rules", "/api/v1/rules", url.Values{"type": {"alert"}}, rulesBodyLimit, &data); err != nil {
+	if _, err := c.get(ctx, "rules", "/api/v1/rules", url.Values{"type": {"alert"}}, rulesBodyLimit, &data); err != nil {
 		return nil, err
 	}
 	out := make([]RuleGroup, 0, len(data.Groups))
@@ -224,13 +233,14 @@ func (c *Client) count(op, result string) {
 	}
 }
 
-// get sends one bounded GET and decodes the "data" member of the API envelope into data.
-func (c *Client) get(ctx context.Context, op, path string, q url.Values, limit int64, data any) (err error) {
+// get sends one bounded GET and decodes the "data" member of the API envelope
+// into data. partial is the isPartial of a VictoriaMetrics cluster.
+func (c *Client) get(ctx context.Context, op, path string, q url.Values, limit int64, data any) (partial bool, err error) {
 	select {
 	case c.sem <- struct{}{}:
 		defer func() { <-c.sem }()
 	case <-ctx.Done():
-		return fmt.Errorf("prom %q: waiting for a slot: %w", c.o.Name, ctx.Err())
+		return false, fmt.Errorf("prom %q: waiting for a slot: %w", c.o.Name, ctx.Err())
 	}
 	began := time.Now()
 	defer func() {
@@ -249,10 +259,11 @@ func (c *Client) get(ctx context.Context, op, path string, q url.Values, limit i
 	defer cancel()
 	body, code, err := c.fetch(ctx, op, path, q, limit)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var env struct {
 		Status    string          `json:"status"`
+		IsPartial bool            `json:"isPartial"`
 		ErrorType string          `json:"errorType"`
 		Error     string          `json:"error"`
 		Data      json.RawMessage `json:"data"`
@@ -260,17 +271,17 @@ func (c *Client) get(ctx context.Context, op, path string, q url.Values, limit i
 	jsonErr := json.Unmarshal(body, &env)
 	if code/100 != 2 || (jsonErr == nil && env.Status == "error") {
 		if jsonErr == nil && env.ErrorType != "" {
-			return fmt.Errorf("prom %q: %s: HTTP %d: %s: %s", c.o.Name, op, code, env.ErrorType, cut(env.Error))
+			return false, fmt.Errorf("prom %q: %s: HTTP %d: %s: %s", c.o.Name, op, code, env.ErrorType, cut(env.Error))
 		}
-		return fmt.Errorf("prom %q: %s: HTTP %d: %s", c.o.Name, op, code, cut(string(body)))
+		return false, fmt.Errorf("prom %q: %s: HTTP %d: %s", c.o.Name, op, code, cut(string(body)))
 	}
 	if jsonErr != nil {
-		return fmt.Errorf("prom %q: decoding %s response: %w", c.o.Name, op, jsonErr)
+		return false, fmt.Errorf("prom %q: decoding %s response: %w", c.o.Name, op, jsonErr)
 	}
 	if err := json.Unmarshal(env.Data, data); err != nil {
-		return fmt.Errorf("prom %q: decoding %s data: %w", c.o.Name, op, err)
+		return false, fmt.Errorf("prom %q: decoding %s data: %w", c.o.Name, op, err)
 	}
-	return nil
+	return env.IsPartial, nil
 }
 
 // cut limits backend error text to maxErrText bytes.

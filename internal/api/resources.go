@@ -168,7 +168,7 @@ func complete(res series.Resources, until time.Time, wins []series.Window) bool 
 }
 
 // fetch asks the TSDB, once for all viewers of the alert, and stores an answer
-// that has lines and no failed metric.
+// that has lines, no failed metric and is not partial.
 func (h *resourcesHandler) fetch(ctx context.Context, id int64, now time.Time, wins []series.Window, query resourcesQuery) (series.Resources, error) {
 	deadline, _ := ctx.Deadline() // set by serve
 	return h.resources.get(ctx, id, now, func(ctx context.Context) (series.Resources, bool, error) {
@@ -179,7 +179,7 @@ func (h *resourcesHandler) fetch(ctx context.Context, id int64, now time.Time, w
 			// Nobody checked whether the failed ones have data: not no_data.
 			err = errors.New("no data, failed queries: " + strings.Join(res.Failed, ", "))
 		}
-		whole := err == nil && len(res.Failed) == 0
+		whole := err == nil && len(res.Failed) == 0 && !res.Partial
 		if whole && len(res.Lines) > 0 {
 			until := now.Add(-resourcesSettle)
 			if end := wins[len(wins)-1].End; end.Before(until) {

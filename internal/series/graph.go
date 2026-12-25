@@ -141,7 +141,7 @@ func fetch(ctx context.Context, q Querier, c condition, wins []Window, now time.
 			w.Start = start // the client refuses a step over the span: widen to one step
 		}
 		got, err := q.QueryRange(ctx, g.Query, w.Start, w.End, w.Step)
-		if err != nil {
+		if err != nil && !errors.Is(err, prom.ErrPartial) { // some points are better than none
 			return Graph{}, fmt.Errorf("query window %s: %w", w.Start.Format(time.RFC3339), err)
 		}
 		slices.SortFunc(got, func(a, b prom.Series) int {
@@ -153,7 +153,7 @@ func fetch(ctx context.Context, q Querier, c condition, wins []Window, now time.
 		}
 		if g.Bound != "" {
 			bound, err := q.QueryRange(ctx, g.BoundQuery, w.Start, w.End, w.Step)
-			if err != nil {
+			if err != nil && !errors.Is(err, prom.ErrPartial) {
 				return Graph{}, fmt.Errorf("query threshold of window %s: %w", w.Start.Format(time.RFC3339), err)
 			}
 			if len(bound) == 1 && paired(c.match, got, bound[0]) {

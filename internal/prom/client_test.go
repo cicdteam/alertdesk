@@ -76,6 +76,20 @@ func TestQueryRange(t *testing.T) {
 	}
 }
 
+// A VictoriaMetrics cluster without one of its storage nodes answers with what
+// the others have.
+func TestQueryRangePartial(t *testing.T) {
+	c := newTestClient(t, serveFile(t, "query_range_partial.json", nil), nil)
+	got, err := c.QueryRange(context.Background(), "up", t0, t0.Add(time.Hour), 15*time.Second)
+	if !errors.Is(err, ErrPartial) {
+		t.Errorf("QueryRange() error = %v, want %v", err, ErrPartial)
+	}
+	want := []Series{{Labels: map[string]string{"job": "api"}, Points: [][2]float64{{1700000000, 1.5}}}}
+	if d := cmp.Diff(want, got); d != "" {
+		t.Errorf("QueryRange() mismatch (-want +got):\n%s", d)
+	}
+}
+
 func TestQueryRangeSendsExtraLabels(t *testing.T) {
 	var q url.Values
 	srv := serveFile(t, "query_range.json", &q)

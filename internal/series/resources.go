@@ -57,6 +57,8 @@ type Resources struct {
 	Total   int              `json:"total"`            // lines before the cut to 5, and wanted ones not queried
 	Failed  []string         `json:"failed,omitempty"` // "memory", "cpu", "throttling"
 	Windows []ResourceWindow `json:"windows"`
+	// Partial tells that the TSDB marked an answer as partial: ask again later.
+	Partial bool `json:"-"`
 }
 
 // FetchResources queries the resources of the first 5 wanted lines in every
@@ -89,6 +91,9 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 			}
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return Resources{}, ctx.Err()
+			}
+			if errors.Is(err, prom.ErrPartial) {
+				res.Partial, err = true, nil
 			}
 			if err != nil {
 				res.Failed = append(res.Failed, rq.name)
