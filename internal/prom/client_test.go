@@ -76,6 +76,20 @@ func TestQueryRange(t *testing.T) {
 	}
 }
 
+// A VictoriaMetrics cluster without one of its storage nodes answers with what
+// the others have.
+func TestQueryRangePartial(t *testing.T) {
+	c := newTestClient(t, serveFile(t, "query_range_partial.json", nil), nil)
+	got, err := c.QueryRange(context.Background(), "up", t0, t0.Add(time.Hour), 15*time.Second)
+	if !errors.Is(err, ErrPartial) {
+		t.Errorf("QueryRange() error = %v, want %v", err, ErrPartial)
+	}
+	want := []Series{{Labels: map[string]string{"job": "api"}, Points: [][2]float64{{1700000000, 1.5}}}}
+	if d := cmp.Diff(want, got); d != "" {
+		t.Errorf("QueryRange() mismatch (-want +got):\n%s", d)
+	}
+}
+
 func TestQueryRangeSendsExtraLabels(t *testing.T) {
 	var q url.Values
 	srv := serveFile(t, "query_range.json", &q)
@@ -155,6 +169,33 @@ func TestQueryRangeError(t *testing.T) {
 		if strings.Contains(err.Error(), "query=") || strings.Contains(err.Error(), srv.URL) {
 			t.Errorf("%s: error leaks URL: %v", tc.name, err)
 		}
+	}
+}
+
+// The callers tell a backend that hangs from one that answers with an error.
+func TestQueryRangeTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sent string // before it hangs
+	}{
+		{name: "before the headers"},
+		{name: "in the body", sent: `{"status":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.sent != "" {
+					_, _ = w.Write([]byte(tc.sent))
+					w.(http.Flusher).Flush()
+				}
+				<-r.Context().Done()
+			}))
+			t.Cleanup(srv.Close)
+			c := newTestClient(t, srv, func(o *Options) { o.Timeout = 20 * time.Millisecond })
+			_, err := c.QueryRange(context.Background(), "up", t0, t0.Add(time.Hour), 15*time.Second)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("QueryRange() error = %v, want %v", err, context.DeadlineExceeded)
+			}
+		})
 	}
 }
 

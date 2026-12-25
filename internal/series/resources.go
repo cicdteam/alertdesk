@@ -57,12 +57,14 @@ type Resources struct {
 	Total   int              `json:"total"`            // lines before the cut to 5, and wanted ones not queried
 	Failed  []string         `json:"failed,omitempty"` // "memory", "cpu", "throttling"
 	Windows []ResourceWindow `json:"windows"`
+	// Partial tells that the TSDB marked an answer as partial: ask again later.
+	Partial bool `json:"-"`
 }
 
 // FetchResources queries the resources of the first 5 wanted lines in every
 // window. A metric whose query fails, or that is not finished at the deadline of
 // ctx, is named in Failed, logged and not queried again; it is an error only when
-// no query was answered.
+// no query was answered. A timeout before any answer is that error at once.
 func FetchResources(ctx context.Context, q Querier, namespace string, want []Line, wins []Window) (Resources, error) {
 	if len(wins) == 0 {
 		return Resources{}, errors.New("no window")
@@ -81,14 +83,15 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 			if slices.Contains(res.Failed, rq.name) {
 				continue
 			}
-			var got []prom.Series
-			err := ctx.Err() // past the deadline nothing more is sent
-			if err == nil {
-				got, err = q.QueryRange(ctx, fmt.Sprintf(rq.expr, sel),
-					time.Unix(w.Start, 0), time.Unix(w.End, 0), time.Duration(w.Step)*time.Second)
-			}
+			got, err := queryWindow(ctx, q, fmt.Sprintf(rq.expr, sel), w)
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return Resources{}, ctx.Err()
+			}
+			if errors.Is(err, prom.ErrPartial) {
+				res.Partial, err = true, nil
+			}
+			if !answered && errors.Is(err, context.DeadlineExceeded) {
+				return Resources{}, fmt.Errorf("query %s: %w", rq.name, err) // it hangs: so would the others
 			}
 			if err != nil {
 				res.Failed = append(res.Failed, rq.name)
@@ -120,6 +123,14 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 		w.Throttling = rows(data[i][2], res.Lines, w)
 	}
 	return res, nil
+}
+
+// queryWindow queries expr on the grid of w; past the deadline nothing is sent.
+func queryWindow(ctx context.Context, q Querier, expr string, w ResourceWindow) ([]prom.Series, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return q.QueryRange(ctx, expr, time.Unix(w.Start, 0), time.Unix(w.End, 0), time.Duration(w.Step)*time.Second)
 }
 
 // resourceSelector matches the pods and containers of want, or any container

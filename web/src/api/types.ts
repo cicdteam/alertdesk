@@ -500,8 +500,9 @@ export type Series = {
 // internal/api/resources.go: GET /api/v1/alerts/{id}/resources
 export type ResourcesResponse = {
   status: 'ok' | 'pending' | 'no_target' | 'not_configured' | 'no_data' | 'error';
-  reason?: string;
-  source?: 'live';
+  reason?: string; // with stored: why the TSDB was of no use
+  source?: 'live' | 'stored';
+  until?: string; // of stored: complete up to here
   firing?: { start: string; end?: string };
   limits?: { memory?: number; cpu?: number }[]; // by the index of lines; bytes, cores
   lines?: { pod: string; container: string }[];

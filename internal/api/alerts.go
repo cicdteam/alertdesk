@@ -35,6 +35,8 @@ type Reader interface {
 	RequeueSnapshot(ctx context.Context, alertID int64) error
 	ClusterStatuses(ctx context.Context) ([]store.ClusterStatus, error)
 	AlertMetricsOf(ctx context.Context, alertID int64) (store.AlertMetrics, error)
+	AlertResourcesOf(ctx context.Context, alertID int64) (store.AlertResources, error)
+	SaveAlertResources(ctx context.Context, alertID int64, r store.AlertResources) error
 	Rules(ctx context.Context, cluster string) ([]store.Rule, error)
 	RuleSources(ctx context.Context) ([]store.RuleSource, error)
 	BrokenRuleCount(ctx context.Context) (int, error)

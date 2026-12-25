@@ -339,7 +339,8 @@
     "notStarted": "No metrics: the container did not start ({{reason}})",
     "ownNotStarted": "No metrics of {{pod}}: the container did not start ({{reason}})",
     "ownMissing": "No metrics of {{pod}} for this time",
-    "failed": "Could not get the metrics"
+    "failed": "Could not get the metrics",
+    "stored": "Stored charts, data until {{time}}"
   },
   "logs": {
     "title": "Logs around the start",

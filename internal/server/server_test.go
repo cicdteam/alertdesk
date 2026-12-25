@@ -367,6 +367,12 @@ func (storeFake) AlertMetricsOf(context.Context, int64) (store.AlertMetrics, err
 	return store.AlertMetrics{}, store.ErrNotFound
 }
 
+func (storeFake) AlertResourcesOf(context.Context, int64) (store.AlertResources, error) {
+	return store.AlertResources{}, store.ErrNotFound
+}
+
+func (storeFake) SaveAlertResources(context.Context, int64, store.AlertResources) error { return nil }
+
 func (storeFake) Rules(context.Context, string) ([]store.Rule, error) { return nil, nil }
 
 func (storeFake) RuleSources(context.Context) ([]store.RuleSource, error) { return nil, nil }

@@ -8,12 +8,12 @@ Connect directly or through PgBouncer in session mode. alertdesk applies `idle_i
 
 alertdesk cleans its database up by itself: the leader does it 30 seconds after it takes the lead, then every hour. No CronJob is needed.
 
-- Deleted: alerts that resolved longer than `retention` ago, with their graph points; snapshots older than that, container logs included, once no alert uses them; expired sessions and login failures.
+- Deleted: alerts that resolved longer than `retention` ago, with their graph points and pod resources; snapshots older than that, container logs included, once no alert uses them; expired sessions and login failures.
 - Never deleted: a firing alert and its snapshot, however old.
 
-`retention` in the configuration is one period for alerts, snapshots and graphs: `720h` (30 days) by default, `24h` at least, given in hours (`336h` is 14 days; `14d` is an error, and alertdesk does not start with it). Sessions and login failures go when they expire. Every run logs a line `cleanup finished` with what it deleted, and a step that fails logs `cleanup step failed`; for the metrics and alerts see [Monitoring](monitoring.md).
+`retention` in the configuration is one period for alerts, snapshots, graphs and pod resources: `720h` (30 days) by default, `24h` at least, given in hours (`336h` is 14 days; `14d` is an error, and alertdesk does not start with it). Sessions and login failures go when they expire. Every run logs a line `cleanup finished` with what it deleted, and a step that fails logs `cleanup step failed`; for the metrics and alerts see [Monitoring](monitoring.md).
 
-A typical alert takes about 28 kB on disk with its snapshot and graph, one with long logs up to four times that. An estimate from a test database:
+A typical alert takes about 28 kB on disk with its snapshot and graph, one with long logs up to four times that. The [pod resources](metrics-and-rules.md#pod-resources), stored when its card is opened, add some more: usually 1 to 4 kB, up to about 20 kB for 5 containers over 6 h. An estimate from a test database, without them:
 
 | New alerts per day | 30 days | 90 days | 180 days |
 |---|---|---|---|
@@ -39,13 +39,13 @@ With the Postgres of the chart, for the release and namespace `alertdesk`, the b
 
 The files of the database do not shrink after a deletion, since Postgres keeps the space for new rows; in regular use that is fine. To give the space back once, for example after lowering `retention`:
 
-1. Check the free disk space. `VACUUM FULL` writes a new copy of each table, one after another, and the WAL grows meanwhile: have free at least the size of the largest of the three tables plus 1 GB. **With less, do not run it**: if the disk fills up, Postgres can stop and not start again until the volume is larger. Dump the database and restore it into a new volume instead.
+1. Check the free disk space. `VACUUM FULL` writes a new copy of each table, one after another, and the WAL grows meanwhile: have free at least the size of the largest of the four tables plus 1 GB. **With less, do not run it**: if the disk fills up, Postgres can stop and not start again until the volume is larger. Dump the database and restore it into a new volume instead.
 
        SELECT relname, pg_size_pretty(pg_total_relation_size(oid)) FROM pg_class
-       WHERE relkind = 'r' AND relname IN ('alerts', 'alert_metrics', 'snapshots');
+       WHERE relkind = 'r' AND relname IN ('alerts', 'alert_metrics', 'alert_resources', 'snapshots');
 
 2. Wait for a line `cleanup finished` with `"ok":true`, then scale alertdesk to 0.
-3. Run `VACUUM FULL alerts, alert_metrics, snapshots;`. It locks each table while it rewrites it.
+3. Run `VACUUM FULL alerts, alert_metrics, alert_resources, snapshots;`. It locks each table while it rewrites it.
 4. Scale alertdesk back up.
 
 ## The Postgres of the chart

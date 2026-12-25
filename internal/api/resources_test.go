@@ -4,9 +4,11 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,17 +28,21 @@ import (
 )
 
 // resourcesQuerierStub answers every query with series, but those that contain
-// fail with an error.
+// fail with an error. With partial the answers are partial ones.
 type resourcesQuerierStub struct {
-	exprs  []string
-	series []prom.Series
-	fail   string
+	exprs   []string
+	series  []prom.Series
+	fail    string
+	partial bool
 }
 
 func (q *resourcesQuerierStub) QueryRange(_ context.Context, expr string, _, _ time.Time, _ time.Duration) ([]prom.Series, error) {
 	q.exprs = append(q.exprs, expr)
 	if q.fail != "" && strings.Contains(expr, q.fail) {
 		return nil, errors.New("boom")
+	}
+	if q.partial {
+		return q.series, prom.ErrPartial
 	}
 	return q.series, nil
 }
@@ -84,19 +90,27 @@ type resourcesBody struct {
 	Lines  []series.Line
 	Total  int
 	Failed []string
+	Until  time.Time
 }
 
 // resourcesServer returns a GET of the resources of alert 5. Cluster prod-1
 // excludes kube-system, prod-2 billing.
 func resourcesServer(t *testing.T, r *readerFake, qs map[string]series.Querier) func() *httptest.ResponseRecorder {
 	t.Helper()
+	get := resourcesServerCtx(t, r, qs)
+	return func() *httptest.ResponseRecorder { return get(context.Background()) }
+}
+
+// resourcesServerCtx is resourcesServer with the context of each request.
+func resourcesServerCtx(t *testing.T, r *readerFake, qs map[string]series.Querier) func(context.Context) *httptest.ResponseRecorder {
+	t.Helper()
 	mux := http.NewServeMux()
 	api.Register(mux, &config.Config{Clusters: []config.Cluster{
 		{Name: "prod-1", ExcludeNamespaces: []string{"kube-system"}}, {Name: "prod-2", ExcludeNamespaces: []string{"billing"}},
 	}}, r, api.Deps{Now: func() time.Time { return graphNow }, Queriers: qs})
-	return func() *httptest.ResponseRecorder {
+	return func(ctx context.Context) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/alerts/5/resources", nil))
+		mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/alerts/5/resources", nil))
 		return w
 	}
 }
@@ -424,8 +438,9 @@ func TestResourcesCached(t *testing.T) {
 		series []prom.Series
 		fail   string
 		want   int
+		saves  int
 	}{
-		{name: "ok", series: containerSeries("api-1/app"), want: 3},
+		{name: "ok", series: containerSeries("api-1/app"), want: 3, saves: 1},
 		{name: "no data", want: 3},
 		{name: "one metric failed", series: containerSeries("api-1/app"), fail: "container_memory", want: 6},
 		{name: "no data, one metric failed", fail: "container_memory", want: 6},
@@ -439,6 +454,9 @@ func TestResourcesCached(t *testing.T) {
 			if len(q.exprs) != tc.want {
 				t.Errorf("queries of two GETs = %d, want %d", len(q.exprs), tc.want)
 			}
+			if len(r.savedResources) != tc.saves {
+				t.Errorf("saves of two GETs = %d, want %d", len(r.savedResources), tc.saves)
+			}
 			if first != second {
 				t.Errorf("second answer = %s, want that of the first: %s", second, first)
 			}
@@ -449,5 +467,403 @@ func TestResourcesCached(t *testing.T) {
 func TestResourcesNotFound(t *testing.T) {
 	if w := resourcesServer(t, &readerFake{alertErr: store.ErrNotFound}, nil)(); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"error":"not found"`) {
 		t.Errorf("unknown alert = %d %s, want 404 from the handler", w.Code, w.Body)
+	}
+}
+
+// shopReader is of an alert about the pod api-1, whose container app has a
+// memory limit.
+func shopReader(t *testing.T, starts, ends time.Time) *readerFake {
+	t.Helper()
+	pod := podView("api-1", false)
+	pod.Containers = []kube.Container{{Name: "app", Limits: map[string]string{"memory": "1Ki"}}}
+	r := resourcesReader(t, shopDoc(pod), map[string]string{"namespace": "shop", "pod": "api-1"})
+	r.alert.StartsAt, r.alert.EndsAt = starts, ends
+	return r
+}
+
+// appSeries has one point of api-1/app, at a time in the first window.
+func appSeries(at time.Time) []prom.Series {
+	s := containerSeries("api-1/app")
+	s[0].Points[0][0] = float64(at.Unix())
+	return s
+}
+
+// storedLines is what storedRow holds.
+var storedLines = []series.Line{{Pod: "api-1", Container: "app"}}
+
+func storedRow(t *testing.T, until time.Time) store.AlertResources {
+	t.Helper()
+	b, err := json.Marshal(series.Resources{
+		Lines: storedLines, Total: 2,
+		Windows: []series.ResourceWindow{{Start: 60, End: 60, Step: 30, Memory: [][]*float64{{new(7.0)}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.AlertResources{Until: until, Data: b}
+}
+
+func TestResourcesSavedUntil(t *testing.T) {
+	ago := func(d time.Duration) time.Time { return graphNow.Add(-d) }
+	for _, tc := range []struct {
+		name         string
+		starts, ends time.Time
+		want         time.Time
+		wantWindows  int
+	}{
+		{name: "firing", starts: ago(time.Hour), want: ago(time.Minute), wantWindows: 1},
+		{name: "resolved 10m ago", starts: ago(time.Hour), ends: ago(10 * time.Minute), want: ago(time.Minute), wantWindows: 1},
+		{name: "resolved 15m30s ago", starts: ago(time.Hour), ends: ago(15*time.Minute + 30*time.Second), want: ago(time.Minute), wantWindows: 1},
+		{name: "resolved 16m ago", starts: ago(time.Hour), ends: ago(16 * time.Minute), want: ago(time.Minute), wantWindows: 1},
+		{name: "resolved 3h ago", starts: ago(4 * time.Hour), ends: ago(3 * time.Hour), want: ago(165 * time.Minute), wantWindows: 1},
+		{name: "two windows", starts: ago(12 * time.Hour), ends: ago(3 * time.Hour), want: ago(165 * time.Minute), wantWindows: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := shopReader(t, tc.starts, tc.ends)
+			w := resourcesServer(t, r, map[string]series.Querier{"prod-1": &resourcesQuerierStub{series: appSeries(tc.starts)}})()
+			var answer, saved series.Resources
+			if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil {
+				t.Fatal(err)
+			}
+			if len(r.savedResources) != 1 {
+				t.Fatalf("saves = %d, want 1", len(r.savedResources))
+			}
+			if got := r.savedResources[0].Until; !got.Equal(tc.want) {
+				t.Errorf("saved until = %v, want %v", got, tc.want)
+			}
+			if err := json.Unmarshal(r.savedResources[0].Data, &saved); err != nil {
+				t.Fatal(err)
+			}
+			if len(saved.Lines) != 1 || len(saved.Windows) != tc.wantWindows {
+				t.Errorf("saved %d lines and %d windows, want 1 and %d", len(saved.Lines), len(saved.Windows), tc.wantWindows)
+			}
+			if d := cmp.Diff(answer, saved); d != "" {
+				t.Errorf("saved data (-answer +saved):\n%s", d)
+			}
+		})
+	}
+}
+
+func TestResourcesNotSaved(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		series     []prom.Series
+		fail       string
+		wantStatus string
+	}{
+		{name: "no data", wantStatus: "no_data"},
+		{name: "one metric failed", series: appSeries(graphStarts), fail: "container_memory", wantStatus: "ok"},
+		{name: "all failed", series: appSeries(graphStarts), fail: "container_", wantStatus: "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := shopReader(t, graphStarts, time.Time{})
+			b := getResources(t, r, &resourcesQuerierStub{series: tc.series, fail: tc.fail})
+			if b.Status != tc.wantStatus {
+				t.Errorf("status = %q, want %q", b.Status, tc.wantStatus)
+			}
+			if len(r.savedResources) != 0 {
+				t.Errorf("saves = %d, want 0", len(r.savedResources))
+			}
+		})
+	}
+}
+
+// A storage node of the TSDB is down: what it holds must not be missing for good.
+func TestResourcesPartialAnswer(t *testing.T) {
+	r := shopReader(t, graphStarts, graphNow.Add(-30*time.Minute))
+	q := &resourcesQuerierStub{series: appSeries(graphStarts), partial: true}
+	get := resourcesServer(t, r, map[string]series.Querier{"prod-1": q})
+	for i := 1; i <= 2; i++ {
+		w := get()
+		var b resourcesBody
+		if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+			t.Fatal(err)
+		}
+		if b.Status != "ok" || b.Source != "live" || len(b.Lines) != 1 || len(b.Failed) != 0 {
+			t.Errorf("GET %d = %+v, want ok and live with a line and none failed", i, b)
+		}
+		if strings.Contains(strings.ToLower(w.Body.String()), "partial") {
+			t.Errorf("GET %d = %s, want no word of partial", i, w.Body)
+		}
+		if len(q.exprs) != 3*i || len(r.savedResources) != 0 {
+			t.Errorf("after GET %d: queries, saves = %d, %d, want %d, 0", i, len(q.exprs), len(r.savedResources), 3*i)
+		}
+	}
+}
+
+func TestResourcesStoredComplete(t *testing.T) {
+	r := shopReader(t, graphStarts, graphNow.Add(-30*time.Minute))
+	r.resources = storedRow(t, r.alert.EndsAt.Add(15*time.Minute))
+	q := &resourcesQuerierStub{series: appSeries(graphStarts)}
+	b := getResources(t, r, q)
+	if b.Status != "ok" || b.Source != "stored" || b.Reason != "" || !b.Until.Equal(r.resources.Until) || b.Firing["end"] == "" {
+		t.Errorf("got %+v, want ok, stored, no reason, until %v and the end of the firing", b, r.resources.Until)
+	}
+	if d := cmp.Diff(storedLines, b.Lines); d != "" {
+		t.Errorf("lines (-want +got):\n%s", d)
+	}
+	if b.Total != 2 {
+		t.Errorf("total = %d, want the stored 2", b.Total)
+	}
+	if d := cmp.Diff([]map[string]float64{{"memory": 1024}}, b.Limits); d != "" {
+		t.Errorf("limits (-want +got):\n%s", d)
+	}
+	if len(q.exprs) != 0 || len(r.savedResources) != 0 {
+		t.Errorf("queries, saves = %d, %d, want 0, 0", len(q.exprs), len(r.savedResources))
+	}
+}
+
+// What is stored of an alert over 6 hours has two windows, the last one around its end.
+func TestResourcesStoredCompleteLong(t *testing.T) {
+	r := shopReader(t, graphNow.Add(-12*time.Hour), graphNow.Add(-3*time.Hour))
+	b := getResources(t, r, &resourcesQuerierStub{series: appSeries(r.alert.StartsAt)})
+	if b.Source != "live" || len(r.savedResources) != 1 {
+		t.Fatalf("first: source = %q, saves = %d, want live and 1", b.Source, len(r.savedResources))
+	}
+	r.resources = r.savedResources[0]
+
+	q := &resourcesQuerierStub{series: appSeries(r.alert.StartsAt)}
+	b = getResources(t, r, q)
+	if b.Status != "ok" || b.Source != "stored" || b.Reason != "" || len(q.exprs) != 0 {
+		t.Errorf("again: status = %q, source = %q, reason = %q after %d queries, want ok and stored without a reason after 0", b.Status, b.Source, b.Reason, len(q.exprs))
+	}
+}
+
+// An alert fires again in the same row: what was complete is not any more.
+func TestResourcesReopened(t *testing.T) {
+	starts, resolved := graphNow.Add(-5*time.Hour), graphNow.Add(-4*time.Hour)
+	for _, tc := range []struct {
+		name string
+		ends time.Time
+		want time.Time
+	}{
+		{name: "fires", want: graphNow.Add(-time.Minute)},
+		{name: "resolved again", ends: resolved.Add(2 * time.Hour), want: resolved.Add(2*time.Hour + 15*time.Minute)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := shopReader(t, starts, tc.ends)
+			r.resources = storedRow(t, resolved.Add(15*time.Minute))
+			q := &resourcesQuerierStub{series: appSeries(starts)}
+			b := getResources(t, r, q)
+			if b.Status != "ok" || b.Source != "live" || len(q.exprs) != 3 {
+				t.Errorf("status = %q, source = %q after %d queries, want ok and live after 3", b.Status, b.Source, len(q.exprs))
+			}
+			if len(r.savedResources) != 1 {
+				t.Fatalf("saves = %d, want 1", len(r.savedResources))
+			}
+			if got := r.savedResources[0].Until; !got.Equal(tc.want) {
+				t.Errorf("saved until = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResourcesFallsBackToStored(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail string
+		want string
+	}{
+		{name: "TSDB fails", fail: "container_", want: "tsdb: query memory: boom"},
+		{name: "no data", want: "no data in the TSDB for this window"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := shopReader(t, graphStarts, time.Time{})
+			r.resources = storedRow(t, graphNow.Add(-20*time.Minute))
+			b := getResources(t, r, &resourcesQuerierStub{fail: tc.fail})
+			if b.Status != "ok" || b.Source != "stored" || b.Reason != tc.want || !b.Until.Equal(r.resources.Until) {
+				t.Errorf("got %+v, want ok, stored, reason %q and until %v", b, tc.want, r.resources.Until)
+			}
+			if d := cmp.Diff(storedLines, b.Lines); d != "" {
+				t.Errorf("lines (-want +got):\n%s", d)
+			}
+			if d := cmp.Diff([]map[string]float64{{"memory": 1024}}, b.Limits); d != "" {
+				t.Errorf("limits (-want +got):\n%s", d)
+			}
+			if len(r.savedResources) != 0 {
+				t.Errorf("saves = %d, want 0", len(r.savedResources))
+			}
+		})
+	}
+}
+
+// A namespace may be excluded after its charts were stored.
+func TestResourcesStoredExcluded(t *testing.T) {
+	pod := withContainers(podView("api-1", false), "app")
+	pod.Namespace = "kube-system"
+	doc := shopDoc(pod)
+	doc.Target.Namespace = "kube-system"
+	for _, tc := range []struct {
+		name   string
+		labels map[string]string
+	}{
+		{name: "by the labels", labels: map[string]string{"namespace": "kube-system", "pod": "api-1"}},
+		{name: "by the snapshot", labels: map[string]string{"namespace": "shop", "deployment": "api"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := resourcesReader(t, doc, tc.labels)
+			r.alert.EndsAt = graphNow.Add(-30 * time.Minute)
+			r.resources = storedRow(t, r.alert.EndsAt.Add(15*time.Minute))
+			b := getResources(t, r, &resourcesQuerierStub{})
+			if b.Status != "no_target" || len(b.Lines) != 0 || b.Source != "" {
+				t.Errorf("got %+v, want no_target without lines", b)
+			}
+		})
+	}
+}
+
+func TestResourcesStoredBroken(t *testing.T) {
+	for _, tc := range []struct {
+		data         string
+		wantWarnings int
+	}{
+		{data: `{"lines":7}`, wantWarnings: 1},
+		{data: `{"lines":[]}`},
+		{data: `{"lines":[{"pod":"api-1","container":"app"}]}`}, // no windows
+	} {
+		t.Run(tc.data, func(t *testing.T) {
+			logs := captureLogs(t)
+			r := shopReader(t, graphStarts, graphNow.Add(-30*time.Minute))
+			r.resources = store.AlertResources{Until: graphNow, Data: json.RawMessage(tc.data)}
+			q := &resourcesQuerierStub{series: appSeries(graphStarts)}
+			b := getResources(t, r, q)
+			if b.Status != "ok" || b.Source != "live" || len(q.exprs) != 3 {
+				t.Errorf("status = %q, source = %q after %d queries, want ok and live after 3", b.Status, b.Source, len(q.exprs))
+			}
+			if n := strings.Count(logs.String(), "level=WARN"); n != tc.wantWarnings {
+				t.Errorf("warnings = %d, want %d:\n%s", n, tc.wantWarnings, logs)
+			}
+		})
+	}
+}
+
+// An alert is often resolved with an end in the past: a card opened before, while
+// it fired, may have stored nothing around that end.
+func TestResourcesResolvedBackInTime(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		firing      time.Duration // since the start
+		wantSource  string
+		wantQueries int
+	}{
+		{name: "the end is between the stored windows", firing: 12 * time.Hour, wantSource: "live", wantQueries: 6},
+		{name: "one stored window covers more than is due", firing: 4 * time.Hour, wantSource: "stored"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := shopReader(t, graphNow.Add(-tc.firing), time.Time{})
+			getResources(t, r, &resourcesQuerierStub{series: appSeries(r.alert.StartsAt)})
+			if len(r.savedResources) != 1 {
+				t.Fatalf("saves while firing = %d, want 1", len(r.savedResources))
+			}
+			r.resources = r.savedResources[0]
+			r.alert.EndsAt = graphNow.Add(-3 * time.Hour)
+
+			q := &resourcesQuerierStub{series: appSeries(r.alert.StartsAt)}
+			b := getResources(t, r, q)
+			if b.Status != "ok" || b.Source != tc.wantSource || len(q.exprs) != tc.wantQueries {
+				t.Errorf("status = %q, source = %q after %d queries, want ok and %s after %d", b.Status, b.Source, len(q.exprs), tc.wantSource, tc.wantQueries)
+			}
+		})
+	}
+}
+
+// What is stored does not stand in for a state told before it.
+func TestResourcesStoredStates(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		view store.SnapshotStatus
+		q    series.Querier
+		want string
+	}{
+		{name: "snapshot pending", view: store.SnapshotPending, q: &resourcesQuerierStub{}, want: "pending"},
+		{name: "no querier", view: store.SnapshotNoTarget, want: "not_configured"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := shopReader(t, graphStarts, graphNow.Add(-30*time.Minute))
+			r.view = store.SnapshotView{Status: tc.view}
+			r.resources = storedRow(t, r.alert.EndsAt.Add(15*time.Minute))
+			b := getResources(t, r, tc.q)
+			if b.Status != tc.want || len(b.Lines) != 0 || b.Source != "" {
+				t.Errorf("got %+v, want %s without lines", b, tc.want)
+			}
+		})
+	}
+}
+
+// The queries of a viewer who leaves are paid for: their answer is stored.
+func TestResourcesSavedForLeftViewer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
+		r := shopReader(t, graphStarts, time.Time{})
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, cancel)
+		resourcesServerCtx(t, r, map[string]series.Querier{"prod-1": lateQuerierStub{series: appSeries(graphStarts)}})(ctx)
+		if took := time.Since(began); took != time.Second {
+			t.Fatalf("the viewer left after %v, want 1s", took)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if len(r.savedResources) != 1 || r.saveCtxErr != nil {
+			t.Errorf("saves = %d on a context with error %v, want 1 on a live one", len(r.savedResources), r.saveCtxErr)
+		}
+	})
+}
+
+func TestResourcesStoredReadFails(t *testing.T) {
+	r := shopReader(t, graphStarts, time.Time{})
+	r.resourcesErr = errors.New("pq: secret")
+	w := resourcesServer(t, r, map[string]series.Querier{"prod-1": &resourcesQuerierStub{}})()
+	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "secret") {
+		t.Errorf("GET resources = %d %s, want 500 without the detail", w.Code, w.Body)
+	}
+}
+
+// lateQuerierStub answers each query after 14.5 s: the three end 1.5 s before
+// no more is asked of the TSDB.
+type lateQuerierStub struct{ series []prom.Series }
+
+func (q lateQuerierStub) QueryRange(context.Context, string, time.Time, time.Time, time.Duration) ([]prom.Series, error) {
+	time.Sleep(14500 * time.Millisecond)
+	return q.series, nil
+}
+
+// captureLogs returns what is logged until the end of the test.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &logs
+}
+
+func TestResourcesSaveFails(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   error
+		hangs bool
+		want  time.Duration
+	}{
+		{name: "error", err: errors.New("boom"), want: 43500 * time.Millisecond},
+		{name: "hangs", hangs: true, want: 45500 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logs := captureLogs(t)
+			synctest.Test(t, func(t *testing.T) {
+				began := time.Now()
+				r := shopReader(t, graphStarts, time.Time{})
+				r.saveErr, r.saveHangs = tc.err, tc.hangs
+				b := getResources(t, r, lateQuerierStub{series: appSeries(graphStarts)})
+				if b.Status != "ok" || b.Source != "live" || b.Reason != "" {
+					t.Errorf("got %+v, want ok and live without a reason", b)
+				}
+				if took := time.Since(began); took != tc.want {
+					t.Errorf("answered after %v, want %v", took, tc.want)
+				}
+			})
+			if n := strings.Count(logs.String(), "level=WARN"); n != 1 {
+				t.Errorf("warnings = %d, want 1:\n%s", n, logs)
+			}
+		})
 	}
 }
