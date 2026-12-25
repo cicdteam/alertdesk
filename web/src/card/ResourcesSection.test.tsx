@@ -383,29 +383,24 @@ test('ResourcesSection says why there are no metrics', async () => {
   expect(screen.getByText('No metrics for this time')).toBeTruthy();
 });
 
-// The numbers of a neighbor are not to be read as those of the alert's pod.
 test("ResourcesSection says that the alert's own pod has no metrics", async () => {
-  const text = (c: HTMLElement) => c.querySelector('section > p')?.textContent;
-  const own = { pod: 'checkout-2' };
-  let { container } = await show([resources()], { ...own, waiting: 'ImagePullBackOff' });
-  expect(text(container)).toBe('No metrics of checkout-2: the container did not start (ImagePullBackOff)');
-  expect(captions(container)[0]).toBe('Memory 512 MiB of 512 MiB');
-  // One line, yet each caption names it.
-  const names = () => screen.queryAllByRole('img').map((s) => s.getAttribute('aria-label'));
-  expect(names()).toEqual(Array(3).fill('checkout-1 / app'));
+  const none = resources({ status: 'no_data', lines: [], limits: undefined, total: 1 });
+  await show([none], { pod: 'checkout-1', waiting: 'ImagePullBackOff' });
+  expect(screen.getByText('No metrics of checkout-1: the container did not start (ImagePullBackOff)')).toBeTruthy();
   cleanup();
-
-  ({ container } = await show([resources()], own));
-  expect(text(container)).toBe('No metrics of checkout-2, the charts are of its neighbors');
-  expect(names()).toHaveLength(3);
+  await show([none], { pod: 'checkout-1' });
+  expect(screen.getByText('No metrics of checkout-1 for this time')).toBeTruthy();
   cleanup();
+  await initI18n('ru');
+  await show([none], { pod: 'checkout-1' });
+  expect(screen.getByText('Метрик checkout-1 за это время нет')).toBeTruthy();
+});
 
-  // It has a line, or the alert names no pod.
-  for (const about of [{ pod: 'checkout-1', waiting: 'ImagePullBackOff' }, { waiting: 'ImagePullBackOff' }]) {
-    ({ container } = await show([resources()], about));
-    expect([text(container), names()]).toEqual([undefined, []]);
-    cleanup();
-  }
+// A pod alert gets the lines of its pod alone: there is nothing to say above them.
+test('ResourcesSection says nothing above the charts', async () => {
+  const { container } = await show([resources()], { pod: 'checkout-2', waiting: 'ImagePullBackOff' });
+  expect(container.querySelector('section > p')).toBe(null);
+  expect(screen.queryByRole('img')).toBe(null);
 });
 
 test('ResourcesSection is not there without pods', async () => {

@@ -624,27 +624,19 @@ test("Card tells why the alert's own pod has no metrics, not why another has non
     problem: waiting,
     containers: [{ name: 'app', ready: !waiting, restart_count: 0, ...(waiting && { state: 'waiting', state_reason: 'ImagePullBackOff' }) }],
   });
-  const show = (waits: string, resources: object) => {
+  const show = (waits: string) => {
     const pods = ['checkout-1', 'checkout-2'].map((n) => p(n, n === waits));
     return open('/a/7', {
       alert: () => json(200, alert({ hint: { pods: 2, waiting: { reason: 'ImagePullBackOff' } } })),
-      resources: () => json(200, resources),
+      resources: () => json(200, { status: 'no_data', lines: [], total: 1, windows: [] }),
       snapshot: snapshot('ok', { status: 'skipped' }, waits, { status: 'ok', data: { total: 2, pods } }),
     });
   };
-  const start = Date.parse('2026-12-18T14:58:00Z') / 1000;
-  const values = [[1, 2]];
-  await show('checkout-1', {
-    status: 'ok',
-    lines: [{ pod: 'checkout-2', container: 'app' }],
-    limits: [{}],
-    total: 2,
-    windows: [{ start, end: start + 60, step: 60, memory: values, cpu: values, throttling: values }],
-  });
+  await show('checkout-1');
   expect(screen.getByText('No metrics of checkout-1: the container did not start (ImagePullBackOff)')).toBeTruthy();
   cleanup();
-  await show('checkout-2', { status: 'no_data', lines: [], total: 0, windows: [] });
-  expect(screen.getByText('No metrics for this time')).toBeTruthy();
+  await show('checkout-2');
+  expect(screen.getByText('No metrics of checkout-1 for this time')).toBeTruthy();
 });
 
 test('Card sets its sections apart as panels and the parts of the snapshot under them', async () => {

@@ -338,7 +338,7 @@
     "noData": "No metrics for this time",
     "notStarted": "No metrics: the container did not start ({{reason}})",
     "ownNotStarted": "No metrics of {{pod}}: the container did not start ({{reason}})",
-    "ownMissing": "No metrics of {{pod}}, the charts are of its neighbors",
+    "ownMissing": "No metrics of {{pod}} for this time",
     "failed": "Could not get the metrics"
   },
   "logs": {
