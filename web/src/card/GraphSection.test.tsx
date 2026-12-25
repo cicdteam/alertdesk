@@ -268,6 +268,20 @@ test('GraphSection names the start and the last hour of a long firing', async ()
   expect(screen.getByText('Last hour: 14:18 - 15:00 (11h 18m skipped)')).toBeTruthy();
 });
 
+// Side by side where there is room, as the charts of the pod resources.
+test('GraphSection puts the charts of both windows into one row', async () => {
+  answers(graph([win('02:00', '03:00', [own]), win('14:18', '15:00', [own])]));
+  const { container } = await show();
+  const rows = [...container.querySelectorAll('.chart-windows')];
+  expect(rows.map((r) => [...r.children].map((c) => c.tagName))).toEqual([['FIGURE', 'FIGURE']]);
+  expect(UPlotFake.made.map((c) => c.opts.height)).toEqual([140, 140]);
+  // Room for the plot and for three labels of its value axis.
+  expect(UPlotFake.made[0]?.opts.axes?.map((a) => [a.size, a.space])).toEqual([
+    [30, undefined],
+    [expect.any(Function), 15],
+  ]);
+});
+
 test('GraphSection gives one window its time alone', async () => {
   answers(graph([win('14:18', '15:00', [own])]));
   await show();

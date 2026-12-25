@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import type { Graph, GraphResponse, Series, WindowData } from '../api/types';
 import { formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
-import { Chart, labelText, num, windowTitle, zoneEdge } from './Chart';
+import { Chart, labelText, lineColor, num, windowTitle, zoneEdge } from './Chart';
 import { Section } from './Section';
 
 type Labels = Record<string, string>;
@@ -116,43 +116,45 @@ export function GraphSection({
           {t('graph.stored')}
         </p>
       )}
-      {windows.map(({ w, owned }, i) => (
-        <figure key={w.start} className="chart">
-          <figcaption className="line">
-            <span>{windowTitle(windows.map((x) => x.w), i, t)}</span>
-            {w.total > w.series.length && (
-              <span>{t('graph.cut', { count: w.total, shown: w.series.length })}</span>
+      <div className="chart-windows">
+        {windows.map(({ w, owned }, i) => (
+          <figure key={w.start} className="chart">
+            <figcaption className="line">
+              <span>{windowTitle(windows.map((x) => x.w), i, t)}</span>
+              {w.total > w.series.length && (
+                <span>{t('graph.cut', { count: w.total, shown: w.series.length })}</span>
+              )}
+            </figcaption>
+            {w.series.some((s) => s.points.length > 0) ? (
+              <>
+                <Chart w={w} owned={owned} op={g?.op} threshold={g?.threshold} firing={r?.firing} />
+                <ul className="legend">
+                  {w.series.map((s, i) => (
+                    <li key={i}>
+                      <span className="swatch" style={{ borderColor: `var(${lineColor(i)})` }} />
+                      {labelText(s)}
+                    </li>
+                  ))}
+                  {bound && (g?.threshold !== undefined || w.bound) && (
+                    <li>
+                      <span className={`swatch threshold${zoneEdge(g?.op) ? ' zone' : ''}`} />
+                      {bound}
+                    </li>
+                  )}
+                  {r?.firing && (
+                    <li>
+                      <span className="swatch fire" />
+                      {t('graph.fireBand')}
+                    </li>
+                  )}
+                </ul>
+              </>
+            ) : (
+              <p className="muted">{t('graph.noPoints')}</p>
             )}
-          </figcaption>
-          {w.series.some((s) => s.points.length > 0) ? (
-            <>
-              <Chart w={w} owned={owned} op={g?.op} threshold={g?.threshold} firing={r?.firing} />
-              <ul className="legend">
-                {w.series.map((s, i) => (
-                  <li key={i}>
-                    <span className="swatch" style={{ borderColor: `var(--chart-${i + 1})` }} />
-                    {labelText(s)}
-                  </li>
-                ))}
-                {bound && (g?.threshold !== undefined || w.bound) && (
-                  <li>
-                    <span className={`swatch threshold${zoneEdge(g?.op) ? ' zone' : ''}`} />
-                    {bound}
-                  </li>
-                )}
-                {r?.firing && (
-                  <li>
-                    <span className="swatch fire" />
-                    {t('graph.fireBand')}
-                  </li>
-                )}
-              </ul>
-            </>
-          ) : (
-            <p className="muted">{t('graph.noPoints')}</p>
-          )}
-        </figure>
-      ))}
+          </figure>
+        ))}
+      </div>
       {g?.more && <p className="muted">{t('graph.more')}</p>}
       {(g || r?.rule) && (
         <details>

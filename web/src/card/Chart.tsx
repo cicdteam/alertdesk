@@ -62,10 +62,14 @@ function loneValues(ys: (number | null)[]): number[] {
   return ys.flatMap((y, i) => (y !== null && ys[i - 1] == null && ys[i + 1] == null ? [i] : []));
 }
 
+// lineColor is the CSS variable with the color of line i.
+export const lineColor = (i: number) => `--chart-${i + 1}`;
+
 type ChartProps = {
   w: ChartWindow;
   owned: number; // this many series, first, are the alert's own
   op?: string;
+  colorOf?: typeof lineColor;
   threshold?: number; // else w.bound, if any
   thresholdColor?: string; // the CSS variable
   firing?: GraphResponse['firing'];
@@ -82,11 +86,12 @@ export function Chart({
   w,
   owned,
   op,
+  colorOf = lineColor,
   threshold,
   thresholdColor = '--fire',
   firing,
   format = num,
-  height = 200,
+  height = 140,
   fromZero = false,
   shared,
   markLone = false,
@@ -116,7 +121,7 @@ export function Chart({
     const series: uPlot.Series[] = [
       {},
       ...w.series.map((s, i) => {
-        const stroke = color(`--chart-${i + 1}`);
+        const stroke = color(colorOf(i));
         return {
           label: labelText(s),
           stroke,
@@ -195,8 +200,6 @@ export function Chart({
       const below = u.over.clientHeight - top - 12;
       tip.style.top = `${tip.offsetHeight > below ? Math.max(0, top - 12 - tip.offsetHeight) : top + 12}px`;
     };
-    // The axes of uPlot leave a low chart half its height and one value label.
-    const low = height < 200;
     const u = new uPlot(
       {
         width: el.clientWidth,
@@ -210,13 +213,16 @@ export function Chart({
           {
             ...axis,
             values: (_: uPlot, splits: number[]) => timeTicks(splits),
-            ...(low && { size: 30 }),
+            // The axes of uPlot leave a chart this low half its height and one
+            // value label.
+            size: 30,
           },
           {
             ...axis,
             values: (_: uPlot, splits: number[]) => splits.map((v) => format(v)),
             size: (u: uPlot, labels: string[] | null) => shared?.width(u, labels) ?? axisWidth(labels),
-            ...(low && { space: 20 }),
+            // Closer on a scale that may start anywhere: three labels at least.
+            space: fromZero ? 20 : 15,
           },
         ],
         series,
@@ -237,7 +243,7 @@ export function Chart({
       leave?.();
       u.destroy();
     };
-  }, [w, owned, op, threshold, thresholdColor, firing, format, height, fromZero, shared, markLone, theme]);
+  }, [w, owned, op, colorOf, threshold, thresholdColor, firing, format, height, fromZero, shared, markLone, theme]);
   return <div ref={ref} />;
 }
 
