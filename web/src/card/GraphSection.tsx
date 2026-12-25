@@ -132,14 +132,16 @@ function Chart({ w, owned, op, threshold, firing }: ChartProps) {
         label: op,
         stroke: fire,
         dash: [6, 4],
-        width: 1,
+        width: 2, // as the alert's own line, to be seen on top of it
         points: { show: false },
-        ...(edge && { fill: `${fire}1f`, fillTo: (u: uPlot) => u.scales.y?.[edge] ?? 0 }),
+        ...(edge && { fill: `${color('--muted')}26`, fillTo: (u: uPlot) => u.scales.y?.[edge] ?? 0 }),
       });
       data.push(bounds);
     }
-    // The firing interval: a strip along the top of the plot (a threshold of 0
-    // is at its bottom), and a line at each end of it that is on the plot.
+    // uPlot gives these a scale of 0 - 100.
+    const onlyZeros = [...ys, bounds ?? []].every((line) => line.every((v) => !v));
+    // The firing interval: a red tint of the whole height, over the neutral zone
+    // of the threshold, and a line at each end of it that is on the plot.
     const markFiring = (u: uPlot) => {
       if (!firing) {
         return;
@@ -153,7 +155,9 @@ function Chart({ w, owned, op, threshold, firing }: ChartProps) {
         const px = window.devicePixelRatio;
         u.ctx.save();
         u.ctx.fillStyle = fire;
-        u.ctx.fillRect(x0, top, x1 - x0, 4 * px);
+        u.ctx.globalAlpha = 0.15;
+        u.ctx.fillRect(x0, top, x1 - x0, height);
+        u.ctx.globalAlpha = 1;
         if (from >= left) {
           u.ctx.fillRect(x0, top, px, height);
         }
@@ -193,7 +197,10 @@ function Chart({ w, owned, op, threshold, firing }: ChartProps) {
         width: el.clientWidth,
         height,
         legend: { show: false },
-        scales: { x: { time: true, range: [Date.parse(w.start) / 1000, Date.parse(w.end) / 1000] } },
+        scales: {
+          x: { time: true, range: [Date.parse(w.start) / 1000, Date.parse(w.end) / 1000] },
+          ...(onlyZeros && { y: { range: [0, 1] } }),
+        },
         axes: [
           {
             ...axis,

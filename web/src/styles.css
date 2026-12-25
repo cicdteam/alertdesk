@@ -1304,12 +1304,15 @@ button[aria-pressed='true'] {
 /* The side of the threshold where the condition holds, tinted as on the chart. */
 .swatch.zone {
   height: 0.5rem;
-  background: color-mix(in srgb, var(--fire) 12%, transparent);
+  background: color-mix(in srgb, var(--muted) 15%, transparent);
 }
 
-/* The firing time: a strip, as the chart draws it. */
+/* The firing time, tinted as on the chart. */
 .swatch.fire {
-  border-top: 4px solid var(--fire);
+  height: 0.5rem;
+  border-top: 0;
+  border-left: 1px solid var(--fire);
+  background: color-mix(in srgb, var(--fire) 15%, transparent);
 }
 
 .conditions {
