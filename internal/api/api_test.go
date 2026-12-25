@@ -343,6 +343,35 @@ func TestListSources(t *testing.T) {
 	}
 }
 
+// A source is stale by the rule that gives its clusters no data on the dashboard.
+func TestListSourcesStale(t *testing.T) {
+	now := mustTime(t, "2026-01-01T00:00:00Z")
+	mux := http.NewServeMux()
+	api.Register(mux, &config.Config{
+		PollInterval: time.Minute,
+		Sources:      []config.Source{{Name: "heard", Cluster: "a"}, {Name: "lost", Cluster: "b"}, {Name: "never", Cluster: "c"}},
+	}, &readerFake{statuses: []store.SourceStatus{
+		{Source: "heard", LastPollOKAt: now.Add(-3 * time.Minute), LastPollErrorAt: now},
+		{Source: "lost", LastPollOKAt: now.Add(-3*time.Minute - time.Second)},
+	}}, api.Deps{Now: func() time.Time { return now }})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/sources", nil))
+	var got []struct {
+		Source string `json:"source"`
+		Stale  bool   `json:"stale"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	stale := map[string]bool{}
+	for _, s := range got {
+		stale[s.Source] = s.Stale
+	}
+	if diff := cmp.Diff(map[string]bool{"heard": false, "lost": true, "never": true}, stale); diff != "" {
+		t.Errorf("stale mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestGetSnapshot(t *testing.T) {
 	decode := func(w *httptest.ResponseRecorder) map[string]any {
 		t.Helper()

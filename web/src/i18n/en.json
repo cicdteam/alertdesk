@@ -14,6 +14,13 @@
   },
   "source": "Source code on GitHub",
   "version": "Version {{version}}",
+  "lost": {
+    "one": "No contact: {{name}}",
+    "some_one": "No contact: {{lost}} of {{count}} cluster",
+    "some_other": "No contact: {{lost}} of {{count}} clusters",
+    "all": "No contact with any cluster",
+    "short": "Lost: {{lost}}"
+  },
   "theme": {
     "toDark": "Dark theme",
     "toLight": "Light theme"

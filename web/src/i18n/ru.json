@@ -14,6 +14,15 @@
   },
   "source": "Исходный код на GitHub",
   "version": "Версия {{version}}",
+  "lost": {
+    "one": "Нет связи: {{name}}",
+    "some_one": "Нет связи: {{lost}} из {{count}} кластера",
+    "some_few": "Нет связи: {{lost}} из {{count}} кластеров",
+    "some_many": "Нет связи: {{lost}} из {{count}} кластеров",
+    "some_other": "Нет связи: {{lost}} из {{count}} кластеров",
+    "all": "Нет связи со всеми кластерами",
+    "short": "Нет связи: {{lost}}"
+  },
   "theme": {
     "toDark": "Тёмная тема",
     "toLight": "Светлая тема"

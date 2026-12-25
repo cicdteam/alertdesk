@@ -38,12 +38,13 @@ export function pending(): Promise<Response> {
 
 const me: Me = { login: 'oncall', name: 'On Call', auth_mode: 'ldap', can_silence: true };
 
-// signedIn answers me and settings for a user signed in through LDAP, with
-// the right to silence.
+// signedIn answers what every page asks for a user signed in through LDAP,
+// with the right to silence; no source is configured.
 export const signedIn = {
   'GET /api/v1/auth/me': () => json(200, me),
   'GET /api/v1/settings': () =>
     json(200, { severity_order: ['critical', 'warning', 'info'], unstored_alertnames: ['Watchdog'] }),
+  'GET /api/v1/sources': () => json(200, []),
 } satisfies Routes;
 
 // cannotSilence answers me for the user of signedIn without the right to

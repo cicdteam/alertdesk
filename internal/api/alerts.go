@@ -79,7 +79,7 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	}
 	mux.HandleFunc("GET /api/v1/alerts", listAlerts(cfg, r))
 	mux.HandleFunc("GET /api/v1/alerts/{id}", getAlert(r))
-	mux.HandleFunc("GET /api/v1/sources", listSources(cfg, r))
+	mux.HandleFunc("GET /api/v1/sources", listSources(cfg, r, d.Now))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/snapshot", getSnapshot(r))
 	mux.HandleFunc("POST /api/v1/alerts/{id}/snapshot", requeueSnapshot(r))
 	mux.HandleFunc("GET /api/v1/clusters", listClusters(cfg, r))

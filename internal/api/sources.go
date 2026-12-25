@@ -5,19 +5,22 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/cicdteam/alertdesk/internal/config"
+	"github.com/cicdteam/alertdesk/internal/screens"
 	"github.com/cicdteam/alertdesk/internal/store"
 )
 
 type sourceItem struct {
 	store.SourceStatus
 	Clusters []string `json:"clusters"`
+	Stale    bool     `json:"stale,omitempty"` // not heard from: its clusters have no data
 }
 
 // listSources answers with every configured source in config order, merged
 // with its stored status and its clusters; sources only in the database are not listed.
-func listSources(cfg *config.Config, rd Reader) http.HandlerFunc {
+func listSources(cfg *config.Config, rd Reader, now func() time.Time) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		stored, err := rd.SourceStatuses(r.Context())
 		if err != nil {
@@ -32,7 +35,7 @@ func listSources(cfg *config.Config, rd Reader) http.HandlerFunc {
 		for _, s := range cfg.Sources {
 			st := byName[s.Name]
 			st.Source = s.Name
-			out = append(out, sourceItem{SourceStatus: st, Clusters: s.ClusterNames()})
+			out = append(out, sourceItem{SourceStatus: st, Clusters: s.ClusterNames(), Stale: screens.Stale(cfg, now(), st.LastPollOKAt)})
 		}
 		writeJSON(w, http.StatusOK, out)
 	}

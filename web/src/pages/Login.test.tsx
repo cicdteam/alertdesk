@@ -38,6 +38,7 @@ function stubLogin(answer: () => Response): () => unknown {
     'GET /api/v1/settings': () => (session ? signedIn['GET /api/v1/settings']() : unauthenticated()),
     'GET /api/v1/dashboard': pending,
     'GET /api/v1/alerts': pending,
+    'GET /api/v1/sources': pending,
     'POST /api/v1/auth/login': async (req) => {
       body = await req.json();
       const res = answer();

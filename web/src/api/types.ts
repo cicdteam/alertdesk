@@ -106,6 +106,7 @@ export type NoisyRow = {
 export type SourceStatus = {
   source: string;
   clusters?: string[]; // of its alerts
+  stale?: boolean; // not heard from: its clusters have no data
   last_webhook_at?: string;
   last_poll_ok_at?: string;
   last_poll_error_at?: string;

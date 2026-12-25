@@ -155,6 +155,13 @@ header .version {
   white-space: nowrap;
 }
 
+/* A 40 px target around the badge. */
+header .lost {
+  padding: 0.5rem 0;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
 /* The header is dark in both themes: its focus ring is white. */
 header :focus-visible {
   outline: 2px solid #ffffff;
@@ -188,6 +195,18 @@ header .controls > .notice {
 header .narrow-only {
   display: none;
   vertical-align: middle;
+}
+
+/* The lost clusters are a number where their names would push the controls
+   to a line of their own. */
+@media (max-width: 1200px) {
+  header .lost .wide-only {
+    display: none;
+  }
+
+  header .lost .narrow-only {
+    display: inline;
+  }
 }
 
 /* On a phone the controls keep to one line under the menu: tighter, the theme

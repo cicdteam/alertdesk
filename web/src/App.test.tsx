@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { expect, test, vi } from 'vitest';
@@ -97,6 +97,61 @@ test('App tells its version beside the GitHub mark', async () => {
     expect([version, el.getAttribute('href') ?? undefined, el.title]).toEqual([version, href, `Версия ${version}`]);
     cleanup();
   }
+});
+
+const lost = (...names: string[]) => names.map((c) => ({ source: `am-${c}`, clusters: [c], stale: true }));
+const heard = (...names: string[]) => names.map((c) => ({ source: `am-${c}`, clusters: [c] }));
+
+// One short notice, however many clusters are lost.
+test('App tells the clusters it has lost on every page but the dashboard', async () => {
+  await initI18n('ru');
+  const cases: [string, unknown[], string | undefined, string | undefined, string | undefined][] = [
+    ['none', heard('a', 'b'), undefined, undefined, undefined],
+    ['no source', [], undefined, undefined, undefined],
+    ['one', [...heard('a', 'b'), ...lost('c')], 'Нет связи: c', 'Нет связи: 1', 'c'],
+    ['two', [...heard('a'), ...lost('c', 'b')], 'Нет связи: 2 из 3 кластеров', 'Нет связи: 2', 'b, c'],
+    ['all', lost('a', 'b'), 'Нет связи со всеми кластерами', 'Нет связи: 2', 'a, b'],
+    ['the only one', lost('a'), 'Нет связи: a', 'Нет связи: 1', 'a'],
+    // As on the dashboard, one lost source of a cluster is enough.
+    ['one source of two', [...lost('a'), ...heard('a', 'b')], 'Нет связи: a', 'Нет связи: 1', 'a'],
+  ];
+  for (const [name, sources, wide, narrow, title] of cases) {
+    fetchStub({ ...signedIn, 'GET /api/v1/silences': pending, 'GET /api/v1/sources': () => json(200, sources) });
+    render(
+      <MemoryRouter initialEntries={['/silences']}>
+        <App />
+      </MemoryRouter>,
+    );
+    await screen.findByRole('link', { name: 'Дашборд' });
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+    const link = document.querySelector('header .lost');
+    expect([
+      name,
+      link?.querySelector('.wide-only')?.textContent,
+      link?.querySelector('.narrow-only')?.textContent,
+      link?.getAttribute('title') ?? undefined,
+      link?.getAttribute('href') ?? undefined,
+      link?.getAttribute('aria-label') ?? undefined,
+    ]).toEqual([name, wide, narrow, title, wide && '/', wide]);
+    cleanup();
+  }
+});
+
+test('App leaves the lost clusters to the tiles on the dashboard', async () => {
+  await initI18n('ru');
+  fetchStub({
+    ...signedIn,
+    'GET /api/v1/dashboard': pending,
+    'GET /api/v1/silences': pending,
+    'GET /api/v1/sources': () => json(200, lost('a')),
+  });
+  render(
+    <MemoryRouter initialEntries={['/silences']}>
+      <App />
+    </MemoryRouter>,
+  );
+  await userEvent.click(await screen.findByRole('link', { name: 'Нет связи: a' }));
+  expect(screen.queryByRole('link', { name: 'Нет связи: a' })).toBe(null);
 });
 
 // A lost page says so and leads home.

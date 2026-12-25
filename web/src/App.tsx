@@ -5,6 +5,7 @@ import { Component, startTransition, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router';
 import { ApiError, sendJSON } from './api/client';
+import { LostClusters } from './components/LostClusters';
 import { SkipLink } from './components/SkipLink';
 import { setLanguage } from './i18n';
 import { Card } from './pages/Card';
@@ -204,6 +205,8 @@ function Shell() {
           <NavLink to="/silences">{t('nav.silences')}</NavLink>
         </nav>
         <div className="controls">
+          {/* The dashboard has a tile for each of them. */}
+          {pathname !== '/' && <LostClusters />}
           <User />
           <SourceLink />
           <Version />
