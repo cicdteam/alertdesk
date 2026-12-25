@@ -345,6 +345,26 @@ test('GraphSection puts a box that fits neither below nor above the cursor under
   expect([move(50, 18), move(500, 75)]).toEqual([['62px', '123px'], ['338px', '123px']]);
 });
 
+// The window of jsdom is 768 px high; under the plot the box takes 94 px.
+test('GraphSection puts the box above a plot at the bottom of the window', async () => {
+  const move = await tipPlace(93, 64);
+  const plotAt = (top: number, bottom: number) =>
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top, bottom } as DOMRect);
+  const cases: [top: number, bottom: number, place: string][] = [
+    [581, 674, '123px'], // room under it, to the last pixel
+    [582, 675, '-64px'],
+    [64, 675, '-64px'], // room above it, to the last pixel
+    [63, 675, '123px'], // no room on either side
+  ];
+  for (const [top, bottom, place] of cases) {
+    plotAt(top, bottom);
+    expect([top, bottom, move(50, 45)[1]]).toEqual([top, bottom, place]);
+  }
+  // Beside the cursor it is on the plot, wherever that stands.
+  plotAt(582, 675);
+  expect([move(50, 17)[1], move(50, 76)[1]]).toEqual(['29px', '0px']);
+});
+
 test('GraphSection draws the chart again in the colors of a new theme, its cursor box too', async () => {
   answers(graph([win('14:18', '15:00', [own])]));
   const root = document.documentElement.style;

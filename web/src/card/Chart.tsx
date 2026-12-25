@@ -196,14 +196,17 @@ export function Chart({
       }
       tip.textContent = graphTip(x, told.map((y) => y[idx]), names, format);
       // Below right of the cursor, or left of it and above it where the plot
-      // has no room. With no room above either it stands under the time axis, not
-      // to hide the lines.
+      // has no room. With no room above either it stands off the plot, not to
+      // hide the lines: under the time axis, or above the plot where the window
+      // would cut it there.
       const room = u.over.clientWidth - left - 12;
       tip.style.left = `${tip.offsetWidth > room ? Math.max(0, left - 12 - tip.offsetWidth) : left + 12}px`;
       const plot = u.over.clientHeight;
       const above = top - 12 - tip.offsetHeight;
-      const under = above < 0 ? plot + timeAxisHeight : above;
-      tip.style.top = `${tip.offsetHeight > plot - top - 12 ? under : top + 12}px`;
+      const at = u.over.getBoundingClientRect();
+      const cut = at.bottom + timeAxisHeight + tip.offsetHeight > window.innerHeight && at.top >= tip.offsetHeight;
+      const off = cut ? -tip.offsetHeight : plot + timeAxisHeight;
+      tip.style.top = `${tip.offsetHeight <= plot - top - 12 ? top + 12 : above >= 0 ? above : off}px`;
     };
     const u = new uPlot(
       {
