@@ -586,6 +586,22 @@ func TestResourcesStoredComplete(t *testing.T) {
 	}
 }
 
+// What is stored of an alert over 6 hours has two windows, the last one around its end.
+func TestResourcesStoredCompleteLong(t *testing.T) {
+	r := shopReader(t, graphNow.Add(-12*time.Hour), graphNow.Add(-3*time.Hour))
+	b := getResources(t, r, &resourcesQuerierStub{series: appSeries(r.alert.StartsAt)})
+	if b.Source != "live" || len(r.savedResources) != 1 {
+		t.Fatalf("first: source = %q, saves = %d, want live and 1", b.Source, len(r.savedResources))
+	}
+	r.resources = r.savedResources[0]
+
+	q := &resourcesQuerierStub{series: appSeries(r.alert.StartsAt)}
+	b = getResources(t, r, q)
+	if b.Status != "ok" || b.Source != "stored" || b.Reason != "" || len(q.exprs) != 0 {
+		t.Errorf("again: status = %q, source = %q, reason = %q after %d queries, want ok and stored without a reason after 0", b.Status, b.Source, b.Reason, len(q.exprs))
+	}
+}
+
 // An alert fires again in the same row: what was complete is not any more.
 func TestResourcesReopened(t *testing.T) {
 	starts, resolved := graphNow.Add(-5*time.Hour), graphNow.Add(-4*time.Hour)
