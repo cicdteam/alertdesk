@@ -65,6 +65,8 @@ function loneValues(ys: (number | null)[]): number[] {
 // lineColor is the CSS variable with the color of line i.
 export const lineColor = (i: number) => `--chart-${i + 1}`;
 
+const timeAxisHeight = 30; // px
+
 type ChartProps = {
   w: ChartWindow;
   owned: number; // this many series, first, are the alert's own
@@ -194,11 +196,14 @@ export function Chart({
       }
       tip.textContent = graphTip(x, told.map((y) => y[idx]), names, format);
       // Below right of the cursor, or left of it and above it where the plot
-      // has no room.
+      // has no room. With no room above either it stands under the time axis, not
+      // to hide the lines.
       const room = u.over.clientWidth - left - 12;
       tip.style.left = `${tip.offsetWidth > room ? Math.max(0, left - 12 - tip.offsetWidth) : left + 12}px`;
-      const below = u.over.clientHeight - top - 12;
-      tip.style.top = `${tip.offsetHeight > below ? Math.max(0, top - 12 - tip.offsetHeight) : top + 12}px`;
+      const plot = u.over.clientHeight;
+      const above = top - 12 - tip.offsetHeight;
+      const under = above < 0 ? plot + timeAxisHeight : above;
+      tip.style.top = `${tip.offsetHeight > plot - top - 12 ? under : top + 12}px`;
     };
     const u = new uPlot(
       {
@@ -215,7 +220,7 @@ export function Chart({
             values: (_: uPlot, splits: number[]) => timeTicks(splits),
             // The axes of uPlot leave a chart this low half its height and one
             // value label.
-            size: 30,
+            size: timeAxisHeight,
           },
           {
             ...axis,

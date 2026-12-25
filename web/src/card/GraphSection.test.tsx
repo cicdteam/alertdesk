@@ -309,26 +309,40 @@ test('GraphSection shows the values under the cursor beside it', async () => {
   expect(over.querySelectorAll('.graph-tip')).toHaveLength(1);
 });
 
-// The plot is 600 x 200 px, the box under the cursor 150 x 40 px.
-test('GraphSection keeps the box under the cursor inside the plot', async () => {
+// tipPlace draws a graph with a plot of 600 px by plotHeight and a box under the
+// cursor of 150 px by tipHeight, and returns where a cursor puts that box.
+async function tipPlace(plotHeight: number, tipHeight: number) {
   answers(graph([win('14:18', '15:00', [other, own])]));
   await show();
   const chart = UPlotFake.made[0];
   const over = document.createElement('div');
-  Object.defineProperties(over, { clientWidth: { value: 600 }, clientHeight: { value: 200 } });
+  Object.defineProperties(over, { clientWidth: { value: 600 }, clientHeight: { value: plotHeight } });
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(150);
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(tipHeight);
   onTestFinished(() => void vi.restoreAllMocks());
-  const move = (left: number, top: number) => {
+  return (left: number, top: number) => {
     const u = { over, cursor: { idx: 1, left, top }, data: chart?.data };
     chart?.opts.hooks?.setCursor?.forEach((h) => h?.(u as unknown as uPlot));
     const tip = over.querySelector<HTMLElement>('.graph-tip');
     return [tip?.style.left, tip?.style.top];
   };
+}
+
+test('GraphSection keeps the box under the cursor inside the plot', async () => {
+  const move = await tipPlace(200, 40);
   // Below right of the cursor where it fits.
   expect(move(50, 20)).toEqual(['62px', '32px']);
   // Left of it at the right edge, above it at the bottom.
   expect(move(500, 170)).toEqual(['338px', '118px']);
+});
+
+// Over the plot it would hide the lines it tells of.
+test('GraphSection puts a box that fits neither below nor above the cursor under the time axis', async () => {
+  const move = await tipPlace(93, 64);
+  // Below and above to the last pixel, with 12 px to the cursor.
+  expect([move(50, 17), move(50, 76)]).toEqual([['62px', '29px'], ['62px', '0px']]);
+  // The plot, then the 30 px of the time axis.
+  expect([move(50, 18), move(500, 75)]).toEqual([['62px', '123px'], ['338px', '123px']]);
 });
 
 test('GraphSection draws the chart again in the colors of a new theme, its cursor box too', async () => {
