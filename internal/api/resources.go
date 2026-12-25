@@ -6,7 +6,9 @@ package api
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -25,10 +27,18 @@ import (
 // that what a slow TSDB did answer still reaches the card.
 const resourcesMargin = 5 * time.Second
 
+const (
+	// resourcesSettle is how long the last points take to reach the TSDB.
+	resourcesSettle = time.Minute
+	// resourcesSaveTimeout is short: the viewer waits for the save.
+	resourcesSaveTimeout = 2 * time.Second
+)
+
 type resourcesResponse struct {
-	Status string          `json:"status"` // ok | pending | no_target | not_configured | no_data | error
-	Reason string          `json:"reason,omitempty"`
-	Source string          `json:"source,omitempty"` // live
+	Status string          `json:"status"`           // ok | pending | no_target | not_configured | no_data | error
+	Reason string          `json:"reason,omitempty"` // with stored: why the TSDB was of no use
+	Source string          `json:"source,omitempty"` // live | stored
+	Until  time.Time       `json:"until,omitzero"`   // of stored: complete up to here
 	Firing *graphFiring    `json:"firing,omitempty"`
 	Limits []resourceLimit `json:"limits,omitempty"` // by the index of lines
 	*series.Resources
@@ -98,32 +108,106 @@ func (h *resourcesHandler) respond(ctx context.Context, a store.Alert) (resource
 		return resourcesResponse{Status: "no_target"}, nil
 	}
 
+	lines := resourceLines(pl, pods)
+	return h.charts(ctx, a, pods, func(ctx context.Context, wins []series.Window) (series.Resources, error) {
+		return series.FetchResources(ctx, q, namespace, lines, wins)
+	})
+}
+
+type resourcesQuery func(context.Context, []series.Window) (series.Resources, error)
+
+// charts answers with what is stored when that is complete, else from the TSDB,
+// and with what is stored after all when the TSDB is of no use.
+func (h *resourcesHandler) charts(ctx context.Context, a store.Alert, pods []snapshot.PodView, query resourcesQuery) (resourcesResponse, error) {
+	old, until, err := h.stored(ctx, a.ID)
+	if err != nil {
+		return resourcesResponse{}, err
+	}
+	resp := resourcesResponse{Status: "ok", Source: "live", Firing: &graphFiring{Start: a.StartsAt}}
+	if !a.EndsAt.IsZero() {
+		resp.Firing.End = &a.EndsAt
+	}
+	fromStored := func(reason string) resourcesResponse {
+		resp.Source, resp.Reason, resp.Until = "stored", reason, until
+		resp.Limits, resp.Resources = resourceLimits(pods, old.Lines), old
+		return resp
+	}
+
 	now := h.d.Now()
+	wins := series.Windows(a.StartsAt, a.EndsAt, now)
+	// Told by the window, not by a flag: a resolved alert can fire again.
+	if old != nil && len(wins) > 0 && !until.Before(wins[len(wins)-1].End) {
+		return fromStored(""), nil
+	}
+	res, err := h.fetch(ctx, a.ID, now, wins, query)
+	reason := noTSDBData
+	if err != nil {
+		reason = cut("tsdb: " + err.Error())
+	}
+	switch {
+	case len(res.Lines) == 0 && old != nil: // an error comes without lines
+		return fromStored(reason), nil
+	case err != nil:
+		return resourcesResponse{Status: "error", Reason: reason}, nil
+	case len(res.Lines) == 0:
+		resp.Status = "no_data"
+	}
+	resp.Limits, resp.Resources = resourceLimits(pods, res.Lines), &res
+	return resp, nil
+}
+
+// fetch asks the TSDB, once for all viewers of the alert, and stores an answer
+// that has lines and no failed metric.
+func (h *resourcesHandler) fetch(ctx context.Context, id int64, now time.Time, wins []series.Window, query resourcesQuery) (series.Resources, error) {
 	deadline, _ := ctx.Deadline() // set by serve
-	res, err := h.resources.get(ctx, a.ID, now, func(ctx context.Context) (series.Resources, bool, error) {
-		ctx, cancel := context.WithDeadline(ctx, deadline.Add(-resourcesMargin))
+	return h.resources.get(ctx, id, now, func(ctx context.Context) (series.Resources, bool, error) {
+		qctx, cancel := context.WithDeadline(ctx, deadline.Add(-resourcesMargin))
 		defer cancel()
-		res, err := series.FetchResources(ctx, q, namespace, resourceLines(pl, pods), series.Windows(a.StartsAt, a.EndsAt, now))
+		res, err := query(qctx, wins)
 		if err == nil && len(res.Lines) == 0 && len(res.Failed) > 0 {
 			// Nobody checked whether the failed ones have data: not no_data.
 			err = errors.New("no data, failed queries: " + strings.Join(res.Failed, ", "))
 		}
-		return res, err == nil && len(res.Failed) == 0, err
+		whole := err == nil && len(res.Failed) == 0
+		if whole && len(res.Lines) > 0 {
+			until := now.Add(-resourcesSettle)
+			if end := wins[len(wins)-1].End; end.Before(until) {
+				until = end
+			}
+			h.save(ctx, id, until, res) // not qctx, which may be about to end
+		}
+		return res, whole, err
 	})
+}
+
+// stored returns the resources stored for the alert and up to when they are
+// complete; nil when there are none, or none that can be shown.
+func (h *resourcesHandler) stored(ctx context.Context, id int64) (*series.Resources, time.Time, error) {
+	row, err := h.rd.AlertResourcesOf(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, time.Time{}, nil
+	}
 	if err != nil {
-		return resourcesResponse{Status: "error", Reason: cut("tsdb: " + err.Error())}, nil
+		return nil, time.Time{}, err
 	}
-	resp := resourcesResponse{
-		Status: "ok", Source: "live", Firing: &graphFiring{Start: a.StartsAt},
-		Limits: resourceLimits(pods, res.Lines), Resources: &res,
+	var res series.Resources
+	if json.Unmarshal(row.Data, &res) != nil || len(res.Lines) == 0 {
+		return nil, time.Time{}, nil
 	}
-	if !a.EndsAt.IsZero() {
-		resp.Firing.End = &a.EndsAt
+	return &res, row.Until, nil
+}
+
+// save stores res. The card has its charts without it: a failure is only logged.
+func (h *resourcesHandler) save(ctx context.Context, id int64, until time.Time, res series.Resources) {
+	ctx, cancel := context.WithTimeout(ctx, resourcesSaveTimeout)
+	defer cancel()
+	data, err := json.Marshal(res)
+	if err == nil {
+		err = h.rd.SaveAlertResources(ctx, id, store.AlertResources{Until: until, Data: data})
 	}
-	if len(res.Lines) == 0 {
-		resp.Status = "no_data"
+	if err != nil {
+		slog.Warn("storing pod resources", "alert", id, "err", err)
 	}
-	return resp, nil
 }
 
 // resourcePods is the pod the alert's labels name, alone: its neighbors, such as

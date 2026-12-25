@@ -20,6 +20,8 @@ const (
 	// handlerTimeout bounds the graph, logs and resources handlers below the
 	// server's 60 s WriteTimeout, so a slow backend still gets its error JSON out.
 	handlerTimeout = 50 * time.Second
+	// noTSDBData is the reason of stored points when the TSDB has none.
+	noTSDBData = "no data in the TSDB for this window"
 )
 
 type graphFiring struct {
@@ -109,7 +111,7 @@ func (h *graphHandler) respond(ctx context.Context, a store.Alert, m store.Alert
 		case err != nil:
 			reason = cut("tsdb: " + err.Error())
 		case g.Empty():
-			reason = "no data in the TSDB for this window"
+			reason = noTSDBData
 		default:
 			base.Source, base.Graph = "live", &g
 			return base

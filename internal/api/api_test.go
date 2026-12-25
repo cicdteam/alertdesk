@@ -65,6 +65,28 @@ type readerFake struct {
 	firings                  []store.Alert // every row of the fingerprint, newest first
 	firingsSource, firingsFP string
 	firingsBefore            time.Time
+
+	resources      store.AlertResources // ErrNotFound without Data
+	resourcesErr   error
+	savedResources []store.AlertResources
+	saveErr        error
+	saveHangs      bool // until its context ends
+}
+
+func (r *readerFake) AlertResourcesOf(context.Context, int64) (store.AlertResources, error) {
+	if r.resourcesErr == nil && r.resources.Data == nil {
+		return store.AlertResources{}, store.ErrNotFound
+	}
+	return r.resources, r.resourcesErr
+}
+
+func (r *readerFake) SaveAlertResources(ctx context.Context, _ int64, res store.AlertResources) error {
+	r.savedResources = append(r.savedResources, res)
+	if r.saveHangs {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return r.saveErr
 }
 
 func (r *readerFake) AlertMetricsOf(context.Context, int64) (store.AlertMetrics, error) {
