@@ -115,6 +115,16 @@ func TestDailyWindow(t *testing.T) {
 	}
 }
 
+func TestBriefsTitle(t *testing.T) {
+	got := screens.Briefs([]store.Alert{
+		{Alertname: "NodeDown", Annotations: map[string]string{"summary": "Node is not ready."}},
+		{Alertname: "NodeDown"},
+	})
+	if got[0].Title != "Node is not ready." || got[1].Title != "NodeDown" {
+		t.Errorf("Briefs() titles = %q, %q, want the summary, then the alertname without one", got[0].Title, got[1].Title)
+	}
+}
+
 func TestBriefsMarkSuppressed(t *testing.T) {
 	alerts := []store.Alert{
 		{State: "suppressed", SilencedBy: []string{"s1"}},

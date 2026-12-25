@@ -91,14 +91,9 @@ type ClusterRow struct {
 
 // Burst is the latest run of alerts that started close together.
 type Burst struct {
-	Since          time.Time `json:"since"`
-	Until          time.Time `json:"until"` // start of the last alert: started_to of the feed is inclusive
-	Count          int       `json:"count"`
-	FirstID        int64     `json:"first_id"`
-	FirstTitle     string    `json:"first_title"` // summary annotation, else alertname
-	FirstApp       string    `json:"first_app,omitempty"`
-	FirstNamespace string    `json:"first_namespace,omitempty"` // of the app
-	FirstNode      string    `json:"first_node,omitempty"`
+	Since time.Time `json:"since"`
+	Until time.Time `json:"until"` // start of the last alert: started_to of the feed is inclusive
+	Count int       `json:"count"`
 }
 
 // Row is one line of firing alerts: an app of a namespace of a cluster, or
@@ -290,7 +285,7 @@ func Stale(cfg *config.Config, now, t time.Time) bool {
 // and returns the last chain of at least two, or nil.
 func burst(alerts []store.Alert) *Burst {
 	slices.SortFunc(alerts, func(x, y store.Alert) int {
-		return cmp.Or(x.StartsAt.Compare(y.StartsAt), cmp.Compare(x.ID, y.ID))
+		return x.StartsAt.Compare(y.StartsAt)
 	})
 	var b *Burst
 	for i := 0; i < len(alerts); {
@@ -299,12 +294,7 @@ func burst(alerts []store.Alert) *Burst {
 			j++
 		}
 		if j-i >= 2 {
-			first := alerts[i]
-			b = &Burst{
-				Since: first.StartsAt, Until: alerts[j-1].StartsAt, Count: j - i,
-				FirstID: first.ID, FirstTitle: title(first),
-				FirstApp: first.App, FirstNamespace: first.Labels["namespace"], FirstNode: first.Node,
-			}
+			b = &Burst{Since: alerts[i].StartsAt, Until: alerts[j-1].StartsAt, Count: j - i}
 		}
 		i = j
 	}
