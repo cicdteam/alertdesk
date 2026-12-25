@@ -69,6 +69,7 @@ type readerFake struct {
 	resources      store.AlertResources // ErrNotFound without Data
 	resourcesErr   error
 	savedResources []store.AlertResources
+	saveCtxErr     error // of the context of the last save, as it began
 	saveErr        error
 	saveHangs      bool // until its context ends
 }
@@ -82,6 +83,7 @@ func (r *readerFake) AlertResourcesOf(context.Context, int64) (store.AlertResour
 
 func (r *readerFake) SaveAlertResources(ctx context.Context, _ int64, res store.AlertResources) error {
 	r.savedResources = append(r.savedResources, res)
+	r.saveCtxErr = ctx.Err()
 	if r.saveHangs {
 		<-ctx.Done()
 		return ctx.Err()

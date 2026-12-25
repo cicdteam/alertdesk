@@ -93,13 +93,20 @@ type resourcesBody struct {
 // excludes kube-system, prod-2 billing.
 func resourcesServer(t *testing.T, r *readerFake, qs map[string]series.Querier) func() *httptest.ResponseRecorder {
 	t.Helper()
+	get := resourcesServerCtx(t, r, qs)
+	return func() *httptest.ResponseRecorder { return get(context.Background()) }
+}
+
+// resourcesServerCtx is resourcesServer with the context of each request.
+func resourcesServerCtx(t *testing.T, r *readerFake, qs map[string]series.Querier) func(context.Context) *httptest.ResponseRecorder {
+	t.Helper()
 	mux := http.NewServeMux()
 	api.Register(mux, &config.Config{Clusters: []config.Cluster{
 		{Name: "prod-1", ExcludeNamespaces: []string{"kube-system"}}, {Name: "prod-2", ExcludeNamespaces: []string{"billing"}},
 	}}, r, api.Deps{Now: func() time.Time { return graphNow }, Queriers: qs})
-	return func() *httptest.ResponseRecorder {
+	return func(ctx context.Context) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/alerts/5/resources", nil))
+		mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/api/v1/alerts/5/resources", nil))
 		return w
 	}
 }
@@ -663,15 +670,100 @@ func TestResourcesStoredExcluded(t *testing.T) {
 }
 
 func TestResourcesStoredBroken(t *testing.T) {
-	for _, data := range []string{`{"lines":7}`, `{"lines":[]}`} {
-		r := shopReader(t, graphStarts, graphNow.Add(-30*time.Minute))
-		r.resources = store.AlertResources{Until: graphNow, Data: json.RawMessage(data)}
-		q := &resourcesQuerierStub{series: appSeries(graphStarts)}
-		b := getResources(t, r, q)
-		if b.Status != "ok" || b.Source != "live" || len(q.exprs) != 3 {
-			t.Errorf("stored %s: status = %q, source = %q after %d queries, want ok and live after 3", data, b.Status, b.Source, len(q.exprs))
-		}
+	for _, tc := range []struct {
+		data         string
+		wantWarnings int
+	}{
+		{data: `{"lines":7}`, wantWarnings: 1},
+		{data: `{"lines":[]}`},
+		{data: `{"lines":[{"pod":"api-1","container":"app"}]}`}, // no windows
+	} {
+		t.Run(tc.data, func(t *testing.T) {
+			logs := captureLogs(t)
+			r := shopReader(t, graphStarts, graphNow.Add(-30*time.Minute))
+			r.resources = store.AlertResources{Until: graphNow, Data: json.RawMessage(tc.data)}
+			q := &resourcesQuerierStub{series: appSeries(graphStarts)}
+			b := getResources(t, r, q)
+			if b.Status != "ok" || b.Source != "live" || len(q.exprs) != 3 {
+				t.Errorf("status = %q, source = %q after %d queries, want ok and live after 3", b.Status, b.Source, len(q.exprs))
+			}
+			if n := strings.Count(logs.String(), "level=WARN"); n != tc.wantWarnings {
+				t.Errorf("warnings = %d, want %d:\n%s", n, tc.wantWarnings, logs)
+			}
+		})
 	}
+}
+
+// An alert is often resolved with an end in the past: a card opened before, while
+// it fired, may have stored nothing around that end.
+func TestResourcesResolvedBackInTime(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		firing      time.Duration // since the start
+		wantSource  string
+		wantQueries int
+	}{
+		{name: "the end is between the stored windows", firing: 12 * time.Hour, wantSource: "live", wantQueries: 6},
+		{name: "one stored window covers more than is due", firing: 4 * time.Hour, wantSource: "stored"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := shopReader(t, graphNow.Add(-tc.firing), time.Time{})
+			getResources(t, r, &resourcesQuerierStub{series: appSeries(r.alert.StartsAt)})
+			if len(r.savedResources) != 1 {
+				t.Fatalf("saves while firing = %d, want 1", len(r.savedResources))
+			}
+			r.resources = r.savedResources[0]
+			r.alert.EndsAt = graphNow.Add(-3 * time.Hour)
+
+			q := &resourcesQuerierStub{series: appSeries(r.alert.StartsAt)}
+			b := getResources(t, r, q)
+			if b.Status != "ok" || b.Source != tc.wantSource || len(q.exprs) != tc.wantQueries {
+				t.Errorf("status = %q, source = %q after %d queries, want ok and %s after %d", b.Status, b.Source, len(q.exprs), tc.wantSource, tc.wantQueries)
+			}
+		})
+	}
+}
+
+// What is stored does not stand in for a state told before it.
+func TestResourcesStoredStates(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		view store.SnapshotStatus
+		q    series.Querier
+		want string
+	}{
+		{name: "snapshot pending", view: store.SnapshotPending, q: &resourcesQuerierStub{}, want: "pending"},
+		{name: "no querier", view: store.SnapshotNoTarget, want: "not_configured"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := shopReader(t, graphStarts, graphNow.Add(-30*time.Minute))
+			r.view = store.SnapshotView{Status: tc.view}
+			r.resources = storedRow(t, r.alert.EndsAt.Add(15*time.Minute))
+			b := getResources(t, r, tc.q)
+			if b.Status != tc.want || len(b.Lines) != 0 || b.Source != "" {
+				t.Errorf("got %+v, want %s without lines", b, tc.want)
+			}
+		})
+	}
+}
+
+// The queries of a viewer who leaves are paid for: their answer is stored.
+func TestResourcesSavedForLeftViewer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
+		r := shopReader(t, graphStarts, time.Time{})
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, cancel)
+		resourcesServerCtx(t, r, map[string]series.Querier{"prod-1": lateQuerierStub{series: appSeries(graphStarts)}})(ctx)
+		if took := time.Since(began); took != time.Second {
+			t.Fatalf("the viewer left after %v, want 1s", took)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if len(r.savedResources) != 1 || r.saveCtxErr != nil {
+			t.Errorf("saves = %d on a context with error %v, want 1 on a live one", len(r.savedResources), r.saveCtxErr)
+		}
+	})
 }
 
 func TestResourcesStoredReadFails(t *testing.T) {
@@ -692,6 +784,16 @@ func (q lateQuerierStub) QueryRange(context.Context, string, time.Time, time.Tim
 	return q.series, nil
 }
 
+// captureLogs returns what is logged until the end of the test.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	return &logs
+}
+
 func TestResourcesSaveFails(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -703,10 +805,7 @@ func TestResourcesSaveFails(t *testing.T) {
 		{name: "hangs", hangs: true, want: 45500 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var logs bytes.Buffer
-			old := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			t.Cleanup(func() { slog.SetDefault(old) })
+			logs := captureLogs(t)
 			synctest.Test(t, func(t *testing.T) {
 				began := time.Now()
 				r := shopReader(t, graphStarts, time.Time{})
@@ -720,7 +819,7 @@ func TestResourcesSaveFails(t *testing.T) {
 				}
 			})
 			if n := strings.Count(logs.String(), "level=WARN"); n != 1 {
-				t.Errorf("warnings = %d, want 1:\n%s", n, logs.String())
+				t.Errorf("warnings = %d, want 1:\n%s", n, logs)
 			}
 		})
 	}

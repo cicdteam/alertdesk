@@ -135,8 +135,7 @@ func (h *resourcesHandler) charts(ctx context.Context, a store.Alert, pods []sna
 
 	now := h.d.Now()
 	wins := series.Windows(a.StartsAt, a.EndsAt, now)
-	// Told by the window, not by a flag: a resolved alert can fire again.
-	if old != nil && len(wins) > 0 && !until.Before(wins[len(wins)-1].End) {
+	if old != nil && complete(*old, until, wins) {
 		return fromStored(""), nil
 	}
 	res, err := h.fetch(ctx, a.ID, now, wins, query)
@@ -154,6 +153,18 @@ func (h *resourcesHandler) charts(ctx context.Context, a store.Alert, pods []sna
 	}
 	resp.Limits, resp.Resources = resourceLimits(pods, res.Lines), &res
 	return resp, nil
+}
+
+// complete reports whether res, good up to until, covers the last of wins. It is
+// told by the window, not by a flag: a resolved alert can fire again. And not by
+// until alone: an alert may be resolved with an end hours back, before the last
+// window that was stored while it fired.
+func complete(res series.Resources, until time.Time, wins []series.Window) bool {
+	if len(res.Windows) == 0 || len(wins) == 0 {
+		return false
+	}
+	have, due := res.Windows[len(res.Windows)-1], wins[len(wins)-1]
+	return have.Start <= due.Start.Unix() && !until.Before(due.End)
 }
 
 // fetch asks the TSDB, once for all viewers of the alert, and stores an answer
@@ -191,7 +202,11 @@ func (h *resourcesHandler) stored(ctx context.Context, id int64) (*series.Resour
 		return nil, time.Time{}, err
 	}
 	var res series.Resources
-	if json.Unmarshal(row.Data, &res) != nil || len(res.Lines) == 0 {
+	if err := json.Unmarshal(row.Data, &res); err != nil {
+		slog.Warn("decoding stored pod resources", "alert", id, "err", err)
+		return nil, time.Time{}, nil
+	}
+	if len(res.Lines) == 0 {
 		return nil, time.Time{}, nil
 	}
 	return &res, row.Until, nil
