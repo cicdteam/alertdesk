@@ -64,7 +64,7 @@ type Resources struct {
 // FetchResources queries the resources of the first 5 wanted lines in every
 // window. A metric whose query fails, or that is not finished at the deadline of
 // ctx, is named in Failed, logged and not queried again; it is an error only when
-// no query was answered.
+// no query was answered. A timeout before any answer is that error at once.
 func FetchResources(ctx context.Context, q Querier, namespace string, want []Line, wins []Window) (Resources, error) {
 	if len(wins) == 0 {
 		return Resources{}, errors.New("no window")
@@ -94,6 +94,9 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 			}
 			if errors.Is(err, prom.ErrPartial) {
 				res.Partial, err = true, nil
+			}
+			if !answered && errors.Is(err, context.DeadlineExceeded) {
+				return Resources{}, fmt.Errorf("query %s: %w", rq.name, err) // it hangs: so would the others
 			}
 			if err != nil {
 				res.Failed = append(res.Failed, rq.name)

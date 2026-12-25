@@ -319,6 +319,37 @@ func TestFetchResourcesPartial(t *testing.T) {
 	}
 }
 
+// A TSDB that hangs is told after one query: each other would take its timeout too.
+func TestFetchResourcesTimeout(t *testing.T) {
+	boom, timeout := errors.New("boom"), fmt.Errorf("prom: %w", context.DeadlineExceeded)
+	for _, tc := range []struct {
+		name        string
+		fail        map[string]error
+		wantErr     error
+		wantFailed  []string
+		wantQueries int
+	}{
+		{name: "the first query", fail: map[string]error{memoryMetric: timeout}, wantErr: context.DeadlineExceeded, wantQueries: 1},
+		{name: "after one that failed", fail: map[string]error{memoryMetric: boom, cpuMetric: timeout}, wantErr: context.DeadlineExceeded, wantQueries: 2},
+		{name: "after one that was answered", fail: map[string]error{cpuMetric: timeout}, wantFailed: []string{"cpu"}, wantQueries: 3},
+		{name: "another error", fail: map[string]error{memoryMetric: boom}, wantFailed: []string{"memory"}, wantQueries: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &resourcesFake{fail: tc.fail}
+			got, err := FetchResources(context.Background(), q, "shop", []Line{{"a", "app"}}, []Window{hourWindow()})
+			if !errors.Is(err, tc.wantErr) {
+				t.Errorf("FetchResources() error = %v, want %v", err, tc.wantErr)
+			}
+			if diff := cmp.Diff(tc.wantFailed, got.Failed); diff != "" {
+				t.Errorf("Failed mismatch (-want +got):\n%s", diff)
+			}
+			if len(q.exprs) != tc.wantQueries {
+				t.Errorf("%d queries, want %d", len(q.exprs), tc.wantQueries)
+			}
+		})
+	}
+}
+
 func TestFetchResourcesErrors(t *testing.T) {
 	want := []Line{{"a", "app"}}
 	if _, err := FetchResources(context.Background(), &resourcesFake{}, "shop", want, nil); err == nil {

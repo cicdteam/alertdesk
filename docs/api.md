@@ -34,7 +34,7 @@ The API serves:
 
 - `ok`: at least one container has data, in the TSDB or stored. `failed` lists the metrics whose query failed (`memory`, `cpu`, `throttling`), left out when none did.
 - `no_data`: every query was answered, none with data, and nothing is stored.
-- `error`: every query failed, or some did and the others have no data, and nothing is stored; `reason` says why.
+- `error`: every query failed, or one timed out before any was answered, or some failed and the others have no data, and nothing is stored; `reason` says why.
 - `pending`: the snapshot, which names the pods, is still being taken; ask again.
 - `no_target`: no pods, or their namespace is in `exclude_namespaces`.
 - `not_configured`: the cluster has no `metrics`.

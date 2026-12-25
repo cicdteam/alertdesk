@@ -172,6 +172,33 @@ func TestQueryRangeError(t *testing.T) {
 	}
 }
 
+// The callers tell a backend that hangs from one that answers with an error.
+func TestQueryRangeTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sent string // before it hangs
+	}{
+		{name: "before the headers"},
+		{name: "in the body", sent: `{"status":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.sent != "" {
+					_, _ = w.Write([]byte(tc.sent))
+					w.(http.Flusher).Flush()
+				}
+				<-r.Context().Done()
+			}))
+			t.Cleanup(srv.Close)
+			c := newTestClient(t, srv, func(o *Options) { o.Timeout = 20 * time.Millisecond })
+			_, err := c.QueryRange(context.Background(), "up", t0, t0.Add(time.Hour), 15*time.Second)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("QueryRange() error = %v, want %v", err, context.DeadlineExceeded)
+			}
+		})
+	}
+}
+
 func TestQueryRangeConnectionErrorHasNoURL(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	c := newTestClient(t, srv, nil)
