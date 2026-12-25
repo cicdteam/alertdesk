@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type uPlot from 'uplot';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 import type { ResourcesResponse, ResourceWindow } from '../api/types';
 import { initI18n } from '../i18n';
 import { fetchStub, json } from '../test/fetchStub';
 import UPlotFake from '../test/uPlotFake';
+import { Chart } from './Chart';
 import { ResourcesSection } from './ResourcesSection';
 
 vi.mock('uplot', () => import('../test/uPlotFake'));
@@ -75,15 +76,38 @@ async function show(rs: (ResourcesResponse | (() => Response))[], waiting?: stri
   return { container, calls: () => calls };
 }
 
+// plain is s with its no-break spaces as spaces.
+const plain = (s: string | null | undefined) => s?.replaceAll('\u00a0', ' ');
+
 const captions = (container: HTMLElement) =>
-  [...container.querySelectorAll('figcaption')].map((c) => [...c.children].map((s) => s.textContent).join(' '));
+  [...container.querySelectorAll('figcaption')].map((c) => plain([...c.children].map((s) => s.textContent).join(' ')));
 
 const legend = (container: HTMLElement) =>
-  [...container.querySelectorAll('.legend li')].map((li) => li.textContent);
+  [...container.querySelectorAll('.legend li')].map((li) => plain(li.textContent));
 
 // ticks is how chart c labels v on its value axis.
 const ticks = (c: UPlotFake | undefined, v: number) =>
-  (c?.opts.axes?.[1]?.values as unknown as (u: unknown, splits: number[]) => string[])(c, [v])[0];
+  plain((c?.opts.axes?.[1]?.values as unknown as (u: unknown, splits: number[]) => string[])(c, [v])[0]);
+
+// tip is the box under a cursor at point idx of chart c.
+function tip(c: UPlotFake | undefined, idx: number) {
+  const over = document.createElement('div');
+  c?.opts.hooks?.setCursor?.forEach((h) => h?.({ over, cursor: { idx, left: 50, top: 20 } } as unknown as uPlot));
+  return over.textContent;
+}
+
+// colorCharts gives the chart colors their own names as values.
+function colorCharts() {
+  const names = ['--fire', '--chart-1', '--chart-2'];
+  names.forEach((n) => document.documentElement.style.setProperty(n, n));
+  onTestFinished(() => names.forEach((n) => document.documentElement.style.removeProperty(n)));
+}
+
+// dashed is the value and the color of the dashed line of c, if any.
+function dashed(c: UPlotFake) {
+  const i = c.opts.series.findIndex((s) => s.dash);
+  return i < 0 ? undefined : [c.data[i]?.[0], c.opts.series[i]?.stroke];
+}
 
 beforeEach(async () => {
   await initI18n('en');
@@ -132,12 +156,41 @@ test('ResourcesSection tints the firing time on every chart', async () => {
   }
 });
 
-test('ResourcesSection names the values under the cursor with their unit', async () => {
+// A number and its unit do not wrap apart.
+test('ResourcesSection names the values under the cursor as its legend does', async () => {
   await show([two([{}, {}])]);
-  const over = document.createElement('div');
-  const u = { over, cursor: { idx: 1, left: 50, top: 20 } } as unknown as uPlot;
-  UPlotFake.made[0]?.opts.hooks?.setCursor?.forEach((h) => h?.(u));
-  expect(over.textContent).toBe('14:59:00 | container="proxy" 20 MiB');
+  expect(tip(UPlotFake.made[0], 1)).toBe('14:59:00 | checkout-1 / proxy 20\u00a0MiB');
+  expect(tip(UPlotFake.made[1], 1)).toBe('14:59:00 | checkout-1 / app 0.2 | checkout-1 / proxy 0.4');
+  cleanup();
+  await show([resources({ limits: [{ memory: 2048 * mib }] })]);
+  expect(tip(UPlotFake.made[3], 1)).toBe('14:59:00 | 0.5\u00a0GiB');
+});
+
+// uPlot draws no line for a value between two gaps and marks no points this
+// dense: a container that lives for one sample would not be there.
+test('ResourcesSection marks the values that have no line', async () => {
+  const run = 487 * mib;
+  const points = (row: (number | null)[]) => win('14:00', { end: sec('14:00') + 60 * (row.length - 1), memory: [row] });
+  const cases: [(number | null)[], number[]][] = [
+    [[null, run, null, run, null], [1, 3]],
+    [[run, null, run, run, null, run], [0, 5]],
+    [[run, run, null, run, run, run], []],
+  ];
+  for (const [row, marked] of cases) {
+    await show([resources({ windows: [points(row)] })]);
+    const filter = UPlotFake.made.at(-3)?.opts.series[1]?.points?.filter;
+    expect([row, filter]).toEqual([row, marked]);
+    cleanup();
+  }
+});
+
+test('Chart leaves the points, the scale and the names of other graphs to themselves', () => {
+  const s = (pod: string) => ({ labels: { pod }, points: [[sec('14:58'), 5]] as [number, number][] });
+  const w = { start: '2026-12-18T14:58:00Z', end: '2026-12-18T14:59:00Z', series: [s('a'), s('b')] };
+  render(<Chart w={w} owned={1} />);
+  const opts = UPlotFake.made[0]?.opts;
+  expect([opts?.series[1]?.points, opts?.scales?.y]).toEqual([undefined, undefined]);
+  expect(tip(UPlotFake.made[0], 0)).toBe('14:58:00 | pod="a" 5 | pod="b" 5');
 });
 
 test('ResourcesSection rounds the last values in its captions', async () => {
@@ -187,16 +240,57 @@ test('ResourcesSection draws GiB for a large value without a limit', async () =>
   expect(legend(container)).toEqual(['checkout-1 / app', 'firing time']);
 });
 
-test('ResourcesSection tells different limits in the legend', async () => {
+// The sidecar takes the chart to GiB: the caption of the app stays in MiB.
+test('ResourcesSection tells a value in the unit of its limit', async () => {
+  const both = (limit: number, v: number) => ({
+    ...two([{ memory: limit * mib }, { memory: 2048 * mib }]),
+    windows: [win('14:58', { memory: [[v * mib, v * mib], [1024 * mib, 1024 * mib]], cpu: [[1, 1], [1, 1]] })],
+  });
+  let { container } = await show([both(512, 505)]);
+  expect(captions(container)[0]).toBe('Memory 505 MiB of 512 MiB');
+  expect(ticks(UPlotFake.made[0], 0.5)).toBe('0.5 GiB');
+  expect(UPlotFake.made[0]?.data[3]).toEqual([0.5, 0.5]);
+  cleanup();
+  ({ container } = await show([both(64, 63)]));
+  expect(captions(container)[0]).toBe('Memory 63 MiB of 64 MiB');
+});
+
+// Each window draws the limit of the line its caption is of.
+test('ResourcesSection draws the limits of both lines when the windows are of different ones', async () => {
+  colorCharts();
+  const r = two([{ memory: 512 * mib }, { memory: 128 * mib }]);
+  const cpu = [[1, 1], [1, 1]];
+  const { container } = await show([
+    {
+      ...r,
+      windows: [
+        win('02:00', { memory: [[mib, mib], [mib, mib]], cpu, throttling: cpu }),
+        win('14:58', { memory: [[null, null], [mib, mib]], cpu, throttling: cpu }),
+      ],
+    },
+  ]);
+  expect([UPlotFake.made[0], UPlotFake.made[3]].map((c) => c && dashed(c))).toEqual([
+    [512, '--chart-1'],
+    [128, '--chart-2'],
+  ]);
+  expect(legend(container).slice(2)).toEqual([
+    'limit: checkout-1 / app',
+    'limit: checkout-1 / proxy',
+    'firing time',
+  ]);
+});
+
+test('ResourcesSection draws the own limit of the captioned line when limits differ', async () => {
+  colorCharts();
   const { container } = await show([
     two([
       { memory: 512 * mib, cpu: 0.5 },
       { memory: 1024 * mib, cpu: 2 },
     ]),
   ]);
-  expect(UPlotFake.made.flatMap((c) => c.opts.series).some((s) => s.dash)).toBe(false);
+  expect(UPlotFake.made.map(dashed)).toEqual([[1, '--chart-2'], [0.5, '--chart-1'], undefined]);
   // Each caption is of the first line with a value, against its own limit.
-  expect(captions(container).slice(0, 2)).toEqual(['Memory 20 MiB of 1 GiB', 'CPU, cores 0.2 of 0.5']);
+  expect(captions(container).slice(0, 2)).toEqual(['Memory 0.0195 GiB of 1 GiB', 'CPU, cores 0.2 of 0.5']);
   const swatches = screen.getAllByRole<HTMLElement>('img');
   expect(swatches.map((s) => [s.getAttribute('aria-label'), s.style.borderColor])).toEqual([
     ['checkout-1 / proxy', 'var(--chart-2)'],
@@ -206,13 +300,18 @@ test('ResourcesSection tells different limits in the legend', async () => {
   expect(legend(container)).toEqual([
     'checkout-1 / app, limits: 512 MiB, CPU 0.5',
     'checkout-1 / proxy, limits: 1 GiB, CPU 2',
+    'limit: checkout-1 / app',
+    'limit: checkout-1 / proxy',
     'firing time',
   ]);
+  const marks = [...container.querySelectorAll<HTMLElement>('.swatch.threshold')];
+  expect(marks.map((s) => s.style.borderColor)).toEqual(['var(--chart-1)', 'var(--chart-2)']);
 });
 
 test('ResourcesSection shares no limit that a container lacks', async () => {
+  colorCharts();
   const { container } = await show([two([{ memory: 512 * mib, cpu: 1 }, { cpu: 1 }])]);
-  expect(UPlotFake.made.map((c) => c.opts.series.some((s) => s.dash))).toEqual([false, true, false]);
+  expect(UPlotFake.made.map(dashed)).toEqual([undefined, [1, '--fire'], undefined]);
   // The memory is that of the proxy, which has no limit.
   expect(captions(container)[0]).toBe('Memory 20 MiB');
   expect(legend(container)).toEqual([
@@ -366,6 +465,6 @@ test('ResourcesSection speaks Russian, its numbers too', async () => {
   expect(captions(container)).toEqual([
     'Память 0,5 МиБ из 512 МиБ',
     'CPU, ядра 0,31 из 1',
-    'Throttling CPU 42\u00a0%',
+    'Throttling CPU 42 %',
   ]);
 });

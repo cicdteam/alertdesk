@@ -12,7 +12,8 @@ import { axisWidth, graphTip, type SharedAxis, timeTicks } from './graphTip';
 // ChartWindow is what a chart draws of a window. A null value is a gap in
 // its line, even where no other line has a point.
 export type ChartWindow = Pick<WindowData, 'start' | 'end' | 'bound'> & {
-  series: { labels: Series['labels']; points: [number, number | null][] }[];
+  // Without a name the box under the cursor tells a series by its labels.
+  series: { labels: Series['labels']; name?: string; points: [number, number | null][] }[];
 };
 
 type Labeled = Pick<Series, 'labels'>;
@@ -55,16 +56,24 @@ function subscribeTheme(cb: () => void): () => void {
 
 const currentTheme = () => document.documentElement.dataset.theme;
 
+// loneValues is the indexes of the values of ys with a gap, or an end of ys, on
+// both sides: uPlot draws no line for them.
+function loneValues(ys: (number | null)[]): number[] {
+  return ys.flatMap((y, i) => (y !== null && ys[i - 1] == null && ys[i + 1] == null ? [i] : []));
+}
+
 type ChartProps = {
   w: ChartWindow;
   owned: number; // this many series, first, are the alert's own
   op?: string;
   threshold?: number; // else w.bound, if any
+  thresholdColor?: string; // the CSS variable
   firing?: GraphResponse['firing'];
   format?: (v: number) => string; // of the values on the axis and under the cursor
   height?: number; // px
   fromZero?: boolean; // the scale of the values starts at 0
   shared?: SharedAxis; // the width of the value axis, one with other charts
+  markLone?: boolean; // marks the values between two gaps, which have no line
 };
 
 // Chart draws one window, in the colors of the active theme: drawn again when
@@ -74,11 +83,13 @@ export function Chart({
   owned,
   op,
   threshold,
+  thresholdColor = '--fire',
   firing,
   format = num,
   height = 200,
   fromZero = false,
   shared,
+  markLone = false,
 }: ChartProps) {
   const ref = useRef<HTMLDivElement>(null);
   const theme = useSyncExternalStore(subscribeTheme, currentTheme);
@@ -104,7 +115,12 @@ export function Chart({
     });
     const series: uPlot.Series[] = [
       {},
-      ...w.series.map((s, i) => ({ label: labelText(s), stroke: color(`--chart-${i + 1}`), width: i < owned ? 2 : 1 })),
+      ...w.series.map((s, i) => ({
+        label: labelText(s),
+        stroke: color(`--chart-${i + 1}`),
+        width: i < owned ? 2 : 1,
+        ...(markLone && { points: { filter: loneValues(ys[i] ?? []) } }),
+      })),
     ];
     const data: uPlot.AlignedData = [xs, ...ys];
     const boundAt = new Map(w.bound);
@@ -113,7 +129,7 @@ export function Chart({
       const edge = zoneEdge(op);
       series.push({
         label: op,
-        stroke: fire,
+        stroke: color(thresholdColor),
         dash: [6, 4],
         width: 2, // as the alert's own line, to be seen on top of it
         points: { show: false },
@@ -152,7 +168,7 @@ export function Chart({
     };
     // The values under the cursor, with a threshold that changes, in a box
     // beside it; its colors follow the theme from the stylesheet.
-    const names = w.series.map((s) => tipName(s, w.series));
+    const names = w.series.map((s) => s.name ?? tipName(s, w.series));
     const told = [...ys];
     if (threshold === undefined && bounds) {
       names.push(op ?? '');
@@ -217,7 +233,7 @@ export function Chart({
       leave?.();
       u.destroy();
     };
-  }, [w, owned, op, threshold, firing, format, height, fromZero, shared, theme]);
+  }, [w, owned, op, threshold, thresholdColor, firing, format, height, fromZero, shared, markLone, theme]);
   return <div ref={ref} />;
 }
 
