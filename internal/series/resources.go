@@ -60,8 +60,9 @@ type Resources struct {
 }
 
 // FetchResources queries the resources of the first 5 wanted lines in every
-// window. A query that fails is named in Failed, logged and not sent again; it
-// is an error only when all of them fail.
+// window. A metric whose query fails, or that is not finished at the deadline of
+// ctx, is named in Failed, logged and not queried again; it is an error only when
+// no query was answered.
 func FetchResources(ctx context.Context, q Querier, namespace string, want []Line, wins []Window) (Resources, error) {
 	if len(wins) == 0 {
 		return Resources{}, errors.New("no window")
@@ -72,6 +73,7 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 	res := Resources{Lines: []Line{}, Windows: make([]ResourceWindow, len(wins))}
 	data := make([]gridded, len(wins))
 	var errs []error // of res.Failed
+	answered := false
 	for i, win := range wins {
 		w := resourceWindow(win)
 		res.Windows[i] = w
@@ -79,9 +81,13 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 			if slices.Contains(res.Failed, rq.name) {
 				continue
 			}
-			got, err := q.QueryRange(ctx, fmt.Sprintf(rq.expr, sel),
-				time.Unix(w.Start, 0), time.Unix(w.End, 0), time.Duration(w.Step)*time.Second)
-			if ctx.Err() != nil {
+			var got []prom.Series
+			err := ctx.Err() // past the deadline nothing more is sent
+			if err == nil {
+				got, err = q.QueryRange(ctx, fmt.Sprintf(rq.expr, sel),
+					time.Unix(w.Start, 0), time.Unix(w.End, 0), time.Duration(w.Step)*time.Second)
+			}
+			if errors.Is(ctx.Err(), context.Canceled) {
 				return Resources{}, ctx.Err()
 			}
 			if err != nil {
@@ -89,11 +95,12 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 				errs = append(errs, err)
 				continue
 			}
+			answered = true
 			data[i][j] = onGrid(got, w)
 		}
-		if len(res.Failed) == len(resourceQueries) {
-			return Resources{}, fmt.Errorf("query %s: %w", res.Failed[0], errs[0])
-		}
+	}
+	if !answered {
+		return Resources{}, fmt.Errorf("query %s: %w", res.Failed[0], errs[0])
 	}
 	for i, name := range res.Failed {
 		slog.Warn("querying pod resources", "namespace", namespace, "metric", name, "err", errs[i])

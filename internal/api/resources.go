@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -19,6 +20,10 @@ import (
 	"github.com/cicdteam/alertdesk/internal/snapshot"
 	"github.com/cicdteam/alertdesk/internal/store"
 )
+
+// resourcesMargin is how long before the viewer's deadline the queries stop, so
+// that what a slow TSDB did answer still reaches the card.
+const resourcesMargin = 5 * time.Second
 
 type resourcesResponse struct {
 	Status string          `json:"status"` // ok | pending | no_target | not_configured | no_data | error
@@ -94,7 +99,10 @@ func (h *resourcesHandler) respond(ctx context.Context, a store.Alert) (resource
 	}
 
 	now := h.d.Now()
+	deadline, _ := ctx.Deadline() // set by serve
 	res, err := h.resources.get(ctx, a.ID, now, func(ctx context.Context) (series.Resources, bool, error) {
+		ctx, cancel := context.WithDeadline(ctx, deadline.Add(-resourcesMargin))
+		defer cancel()
 		res, err := series.FetchResources(ctx, q, namespace, resourceLines(pl, pods), series.Windows(a.StartsAt, a.EndsAt, now))
 		if err == nil && len(res.Lines) == 0 && len(res.Failed) > 0 {
 			// Nobody checked whether the failed ones have data: not no_data.
@@ -147,7 +155,9 @@ func resourcePods(pl snapshot.Plan, doc snapshot.Document) (namespace string, po
 }
 
 // resourceLines is the containers of pods: the one the labels name, else those
-// of the snapshot, else any.
+// of the snapshot, else any. Those of the snapshot that are not ready stand
+// first in their pod, then those that restarted: the caption of a chart is of
+// the first line, and a sidecar can stand before the app.
 func resourceLines(pl snapshot.Plan, pods []snapshot.PodView) []series.Line {
 	var lines []series.Line
 	for _, p := range pods {
@@ -155,11 +165,24 @@ func resourceLines(pl snapshot.Plan, pods []snapshot.PodView) []series.Line {
 			lines = append(lines, series.Line{Pod: p.Name, Container: pl.Container})
 			continue
 		}
-		for _, c := range p.Containers {
+		byTrouble := func(a, b kube.Container) int { return cmp.Compare(troubleRank(a), troubleRank(b)) }
+		for _, c := range slices.SortedStableFunc(slices.Values(p.Containers), byTrouble) {
 			lines = append(lines, series.Line{Pod: p.Name, Container: c.Name})
 		}
 	}
 	return lines
+}
+
+// troubleRank orders containers: not ready, then restarted, then the others.
+func troubleRank(c kube.Container) int {
+	switch {
+	case !c.Ready:
+		return 0
+	case c.RestartCount > 0:
+		return 1
+	default:
+		return 2
+	}
 }
 
 // resourceLimits is the limits of every line, joined by name: the lines are

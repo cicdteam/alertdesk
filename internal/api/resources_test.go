@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -141,6 +142,63 @@ func TestResourcesOwnPodInSnapshot(t *testing.T) {
 	if d := cmp.Diff(want, b.Lines); d != "" {
 		t.Errorf("lines (-want +got):\n%s", d)
 	}
+}
+
+// The caption of a chart is of the first line: an injected sidecar that stands
+// first in the pod does not take it from the container that crashes.
+func TestResourcesTroubledContainersFirst(t *testing.T) {
+	pod := podView("api-1", true)
+	pod.Containers = []kube.Container{
+		{Name: "proxy", Ready: true},
+		{Name: "worker", Ready: true, RestartCount: 2},
+		{Name: "agent", Ready: true},
+		{Name: "app", RestartCount: 1},
+		{Name: "batch"},
+	}
+	// The order holds within a pod: the other pod stays behind.
+	doc := shopDoc(pod, withContainers(podView("api-2", false), "app"))
+	q := &resourcesQuerierStub{series: containerSeries("api-1/proxy", "api-1/worker", "api-1/agent", "api-1/app", "api-1/batch", "api-2/app")}
+	b := getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "pod": "api-1"}), q)
+	want := []series.Line{
+		{Pod: "api-1", Container: "app"},
+		{Pod: "api-1", Container: "batch"},
+		{Pod: "api-1", Container: "worker"},
+		{Pod: "api-1", Container: "proxy"},
+		{Pod: "api-1", Container: "agent"},
+	}
+	if d := cmp.Diff(want, b.Lines); d != "" {
+		t.Errorf("lines (-want +got):\n%s", d)
+	}
+}
+
+// slowQuerierStub answers the memory queries and lets the others wait for the
+// end of their context.
+type slowQuerierStub struct{ series []prom.Series }
+
+func (q slowQuerierStub) QueryRange(ctx context.Context, expr string, _, _ time.Time, _ time.Duration) ([]prom.Series, error) {
+	if strings.Contains(expr, "container_memory") {
+		return q.series, nil
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// The viewer waits 50 s: what arrived must be on its way before.
+func TestResourcesSlowTSDB(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
+		r := resourcesReader(t, shopDoc(podView("api-1", false)), map[string]string{"namespace": "shop", "pod": "api-1"})
+		b := getResources(t, r, slowQuerierStub{series: containerSeries("api-1/app")})
+		if b.Status != "ok" || len(b.Lines) != 1 {
+			t.Errorf("got %+v, want ok with a line", b)
+		}
+		if d := cmp.Diff([]string{"cpu", "throttling"}, b.Failed); d != "" {
+			t.Errorf("failed (-want +got):\n%s", d)
+		}
+		if took := time.Since(began); took != 45*time.Second {
+			t.Errorf("answered after %v, want 45s", took)
+		}
+	})
 }
 
 func TestResourcesOnlyNamedContainer(t *testing.T) {

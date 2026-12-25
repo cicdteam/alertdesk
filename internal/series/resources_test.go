@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -329,6 +330,78 @@ func TestFetchResourcesErrors(t *testing.T) {
 	if _, err := FetchResources(ctx, q, "shop", want, []Window{hourWindow()}); !errors.Is(err, context.Canceled) {
 		t.Errorf("FetchResources() with ctx done = %v, want %v", err, context.Canceled)
 	}
+}
+
+// slowFake answers its first queries as resourcesFake and lets the others wait
+// for the end of their context.
+type slowFake struct {
+	resourcesFake
+	answered int
+}
+
+func (q *slowFake) QueryRange(ctx context.Context, expr string, start, end time.Time, step time.Duration) ([]prom.Series, error) {
+	if len(q.exprs) < q.answered {
+		return q.resourcesFake.QueryRange(ctx, expr, start, end, step)
+	}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A slow TSDB does not take away what it did answer.
+func TestFetchResourcesDeadline(t *testing.T) {
+	line := []prom.Series{containerSeries("a", "app", 0, 1)}
+	for _, tc := range []struct {
+		name       string
+		answered   int // of 3 metrics in 2 windows
+		wantFailed []string
+		wantValues [2][3]int // by window: memory, cpu, throttling
+	}{
+		{name: "in the second window", answered: 4, wantFailed: []string{"cpu", "throttling"}, wantValues: [2][3]int{{1, 1, 1}, {1, 0, 0}}},
+		{name: "in the first window", answered: 1, wantFailed: []string{"cpu", "throttling", "memory"}, wantValues: [2][3]int{{1, 0, 0}, {0, 0, 0}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+				defer cancel()
+				q := &slowFake{answered: tc.answered, resourcesFake: resourcesFake{answers: map[string][]prom.Series{
+					memoryMetric: line, cpuMetric: line, throttlingMetric: line,
+				}}}
+				got, err := FetchResources(ctx, q, "shop", []Line{{"a", "app"}}, []Window{hourWindow(), hourWindow()})
+				if err != nil {
+					t.Fatalf("FetchResources() after %d answers = %v, want what arrived", tc.answered, err)
+				}
+				if diff := cmp.Diff(tc.wantFailed, got.Failed); diff != "" {
+					t.Errorf("Failed mismatch (-want +got):\n%s", diff)
+				}
+				for i, w := range got.Windows {
+					values := [3]int{len(valuesAt(w.Memory, 0)), len(valuesAt(w.CPU, 0)), len(valuesAt(w.Throttling, 0))}
+					if values != tc.wantValues[i] {
+						t.Errorf("window %d: %v values of memory, cpu and throttling, want %v", i, values, tc.wantValues[i])
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestFetchResourcesDeadlineErrors(t *testing.T) {
+	fetch := func(ctx context.Context, answered int) error {
+		_, err := FetchResources(ctx, &slowFake{answered: answered}, "shop", []Line{{"a", "app"}}, []Window{hourWindow()})
+		return err
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if err := fetch(ctx, 0); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("FetchResources() without an answer = %v, want %v", err, context.DeadlineExceeded)
+		}
+
+		ctx, cancel = context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, cancel)
+		if err := fetch(ctx, 1); !errors.Is(err, context.Canceled) {
+			t.Errorf("FetchResources() cancelled after an answer = %v, want %v", err, context.Canceled)
+		}
+	})
 }
 
 func TestFetchResourcesNoData(t *testing.T) {
