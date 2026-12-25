@@ -142,8 +142,24 @@ header a.source {
   color: var(--header-fg);
 }
 
-header a.source:hover {
+header a.source:hover,
+header a.version:hover {
   color: #ffffff;
+}
+
+/* The version belongs to the mark before it. */
+header .version {
+  margin-left: -1.25rem;
+  color: var(--header-fg);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* A 40 px target around the badge. */
+header .lost {
+  padding: 0.5rem 0;
+  text-decoration: none;
+  white-space: nowrap;
 }
 
 /* The header is dark in both themes: its focus ring is white. */
@@ -157,12 +173,23 @@ header button {
   background: transparent;
   border-color: rgb(255 255 255 / 0.2);
   font-size: 14px;
+  white-space: nowrap;
 }
 
 header .controls {
   display: flex;
   align-items: center;
   gap: 1rem;
+  min-width: 0;
+}
+
+/* Without room the user name is cut, and the badge that stands for it. */
+header .user,
+header .controls > .notice {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 header .narrow-only {
@@ -170,19 +197,23 @@ header .narrow-only {
   vertical-align: middle;
 }
 
-/* On a phone the controls keep to one line under the menu: tighter, a long
-   user name cut, the theme button an icon and the language one a code. */
+/* The lost clusters are a number where their names would push the controls
+   to a line of their own. */
+@media (max-width: 1200px) {
+  header .lost .wide-only {
+    display: none;
+  }
+
+  header .lost .narrow-only {
+    display: inline;
+  }
+}
+
+/* On a phone the controls keep to one line under the menu: tighter, the theme
+   button an icon and the language one a code. */
 @media (max-width: 600px) {
   header .controls {
     gap: 0.5rem;
-    min-width: 0;
-  }
-
-  header .user {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   header .wide-only {
@@ -208,7 +239,6 @@ header .narrow-only {
 
   header button {
     padding: 0.25rem 0.5rem;
-    white-space: nowrap;
   }
 }
 

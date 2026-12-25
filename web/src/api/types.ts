@@ -26,6 +26,7 @@ export type Settings = {
   unstored_alertnames?: string[];
   reporter_containers?: string[];
   max_silence?: string;
+  version?: string; // of the server: "0.3.1", or "v0.3.1-4-g6cd2f50" between releases
 };
 
 // internal/snapshot/summary.go: the snapshot hint of an alert or a row.
@@ -105,6 +106,7 @@ export type NoisyRow = {
 export type SourceStatus = {
   source: string;
   clusters?: string[]; // of its alerts
+  stale?: boolean; // not heard from: its clusters have no data
   last_webhook_at?: string;
   last_poll_ok_at?: string;
   last_poll_error_at?: string;

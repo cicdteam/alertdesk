@@ -343,6 +343,35 @@ func TestListSources(t *testing.T) {
 	}
 }
 
+// A source is stale by the rule that gives its clusters no data on the dashboard.
+func TestListSourcesStale(t *testing.T) {
+	now := mustTime(t, "2026-01-01T00:00:00Z")
+	mux := http.NewServeMux()
+	api.Register(mux, &config.Config{
+		PollInterval: time.Minute,
+		Sources:      []config.Source{{Name: "heard", Cluster: "a"}, {Name: "lost", Cluster: "b"}, {Name: "never", Cluster: "c"}},
+	}, &readerFake{statuses: []store.SourceStatus{
+		{Source: "heard", LastPollOKAt: now.Add(-3 * time.Minute), LastPollErrorAt: now},
+		{Source: "lost", LastPollOKAt: now.Add(-3*time.Minute - time.Second)},
+	}}, api.Deps{Now: func() time.Time { return now }})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/sources", nil))
+	var got []struct {
+		Source string `json:"source"`
+		Stale  bool   `json:"stale"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	stale := map[string]bool{}
+	for _, s := range got {
+		stale[s.Source] = s.Stale
+	}
+	if diff := cmp.Diff(map[string]bool{"heard": false, "lost": true, "never": true}, stale); diff != "" {
+		t.Errorf("stale mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestGetSnapshot(t *testing.T) {
 	decode := func(w *httptest.ResponseRecorder) map[string]any {
 		t.Helper()
@@ -432,22 +461,22 @@ func TestGetSettings(t *testing.T) {
 			name:      "heartbeat already ignored",
 			ignore:    []string{"Watchdog", "InfoInhibitor"},
 			heartbeat: "Watchdog",
-			want:      `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["Watchdog","InfoInhibitor"]}`,
+			want:      `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["Watchdog","InfoInhibitor"],"version":"1.2.3"}`,
 		},
 		{
 			name:      "heartbeat not ignored",
 			ignore:    []string{"InfoInhibitor"},
 			heartbeat: "DeadMansSwitch",
-			want:      `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["InfoInhibitor","DeadMansSwitch"]}`,
+			want:      `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":["InfoInhibitor","DeadMansSwitch"],"version":"1.2.3"}`,
 		},
 		{
 			name:      "heartbeat off, nothing ignored",
 			heartbeat: "-",
-			want:      `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
+			want:      `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[],"version":"1.2.3"}`,
 		},
 		{
 			name: "heartbeat empty, nothing ignored",
-			want: `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[]}`,
+			want: `{"app_labels":["app","deployment"],"max_silence":"36h","reporter_containers":["exporter","monitoring/agent"],"severity_order":["critical","warning","info"],"unstored_alertnames":[],"version":"1.2.3"}`,
 		},
 	}
 	for _, tt := range tests {
@@ -459,7 +488,7 @@ func TestGetSettings(t *testing.T) {
 				IgnoreAlertnames:   tt.ignore,
 				HeartbeatAlertname: tt.heartbeat,
 				Snapshot:           config.Snapshot{ReporterContainers: []string{"exporter", "monitoring/agent"}},
-			}, &readerFake{}, api.Deps{MaxSilence: 36 * time.Hour})
+			}, &readerFake{}, api.Deps{MaxSilence: 36 * time.Hour, Version: "1.2.3"})
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/settings", nil))
 			if want := tt.want + "\n"; w.Code != 200 || w.Body.String() != want {

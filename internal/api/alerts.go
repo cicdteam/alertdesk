@@ -57,6 +57,7 @@ type Deps struct {
 
 	Silences   SilenceClient // nil: silence routes are not registered
 	MaxSilence time.Duration // longest silence a user may create
+	Version    string        // of this build, for the UI
 	// Repoll polls one source again after a silence change, so that
 	// silenced_by does not wait for the next poll, and on a cluster refresh;
 	// nil: none. It must bound its own run: the context it gets is detached
@@ -78,7 +79,7 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	}
 	mux.HandleFunc("GET /api/v1/alerts", listAlerts(cfg, r))
 	mux.HandleFunc("GET /api/v1/alerts/{id}", getAlert(r))
-	mux.HandleFunc("GET /api/v1/sources", listSources(cfg, r))
+	mux.HandleFunc("GET /api/v1/sources", listSources(cfg, r, d.Now))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/snapshot", getSnapshot(r))
 	mux.HandleFunc("POST /api/v1/alerts/{id}/snapshot", requeueSnapshot(r))
 	mux.HandleFunc("GET /api/v1/clusters", listClusters(cfg, r))
@@ -89,7 +90,7 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	mux.HandleFunc("POST /api/v1/clusters/{cluster}/refresh", refreshCluster(cfg, d))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/context", getContext(cfg, r, d))
 	mux.HandleFunc("GET /api/v1/resolve", resolveLink(cfg, r, d))
-	mux.HandleFunc("GET /api/v1/settings", getSettings(cfg, d.MaxSilence))
+	mux.HandleFunc("GET /api/v1/settings", getSettings(cfg, d.MaxSilence, d.Version))
 	if d.Silences != nil {
 		registerSilences(mux, cfg, r, d)
 	}
@@ -99,9 +100,9 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 // rank severities (config.Load never leaves severity_order empty), the
 // alertnames ingest never stores, whose rules have no feed to link to, the
 // containers whose alerts are about something else than their own pod, the
-// labels that name an app, to tell what a silence is about, and the longest
-// silence, to tell which can be extended.
-func getSettings(cfg *config.Config, maxSilence time.Duration) http.HandlerFunc {
+// labels that name an app, to tell what a silence is about, the longest
+// silence, to tell which can be extended, and the version of this build.
+func getSettings(cfg *config.Config, maxSilence time.Duration, version string) http.HandlerFunc {
 	unstored := unstoredAlertnames(cfg)
 	return func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -110,6 +111,7 @@ func getSettings(cfg *config.Config, maxSilence time.Duration) http.HandlerFunc 
 			"reporter_containers": append([]string{}, cfg.Snapshot.ReporterContainers...),
 			"severity_order":      cfg.SeverityOrder,
 			"unstored_alertnames": unstored,
+			"version":             version,
 		})
 	}
 }
