@@ -177,11 +177,6 @@ export type Burst = {
   since: string;
   until: string; // start of the burst's last alert
   count: number;
-  first_id: number;
-  first_title: string;
-  first_app?: string;
-  first_namespace?: string; // of the app
-  first_node?: string;
 };
 
 export type Row = {

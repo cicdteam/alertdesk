@@ -406,20 +406,6 @@ func TestDashboardRowsByNamespace(t *testing.T) {
 	}
 }
 
-func TestBurstNamesWhatItsFirstAlertIsAbout(t *testing.T) {
-	first := fire(1, "prod-1", "payments", "HighErrorRate", "critical", now.Add(-20*time.Minute))
-	first.Labels = map[string]string{"namespace": "shop"}
-	first.Node = "node-3"
-	d := build([]store.Alert{first, fire(2, "prod-1", "web", "TargetDown", "warning", now.Add(-10*time.Minute))}, healthy("prod-1"))
-	want := &screens.Burst{
-		Since: now.Add(-20 * time.Minute), Until: now.Add(-10 * time.Minute), Count: 2,
-		FirstID: 1, FirstTitle: "HighErrorRate", FirstApp: "payments", FirstNamespace: "shop", FirstNode: "node-3",
-	}
-	if diff := cmp.Diff(want, d.Clusters[0].Burst); diff != "" {
-		t.Errorf("Burst mismatch (-want +got):\n%s", diff)
-	}
-}
-
 func TestBurst(t *testing.T) {
 	at := func(hhmm string) time.Time {
 		v, err := time.Parse("15:04", hhmm)
@@ -432,9 +418,7 @@ func TestBurst(t *testing.T) {
 		var out []store.Alert
 		// Reverse input order: Build must sort.
 		for i := len(starts) - 1; i >= 0; i-- {
-			a := fire(int64(i+1), "prod-1", "", fmt.Sprintf("Alert%d", i+1), "warning", at(starts[i]))
-			a.Annotations = map[string]string{"summary": "summary " + starts[i]}
-			out = append(out, a)
+			out = append(out, fire(int64(i+1), "prod-1", "", fmt.Sprintf("Alert%d", i+1), "warning", at(starts[i])))
 		}
 		return out
 	}
@@ -443,15 +427,10 @@ func TestBurst(t *testing.T) {
 		firing []store.Alert
 		want   *screens.Burst
 	}{
-		{"one chain", alerts("01:05", "01:09", "01:15", "03:00"), &screens.Burst{Since: at("01:05"), Until: at("01:15"), Count: 3, FirstID: 1, FirstTitle: "summary 01:05"}},
-		{"last chain wins", alerts("01:05", "01:09", "03:00", "03:15"), &screens.Burst{Since: at("03:00"), Until: at("03:15"), Count: 2, FirstID: 3, FirstTitle: "summary 03:00"}},
-		{
-			"title falls back to alertname",
-			[]store.Alert{fire(1, "prod-1", "", "NodeDown", "critical", at("01:05")), fire(2, "prod-1", "", "NodeDown", "critical", at("01:06"))},
-			&screens.Burst{Since: at("01:05"), Until: at("01:06"), Count: 2, FirstID: 1, FirstTitle: "NodeDown"},
-		},
+		{"one chain", alerts("01:05", "01:09", "01:15", "03:00"), &screens.Burst{Since: at("01:05"), Until: at("01:15"), Count: 3}},
+		{"last chain wins", alerts("01:05", "01:09", "03:00", "03:15"), &screens.Burst{Since: at("03:00"), Until: at("03:15"), Count: 2}},
 		{"single alert", alerts("01:05"), nil},
-		{"gap of exactly 15 min", alerts("01:05", "01:20"), &screens.Burst{Since: at("01:05"), Until: at("01:20"), Count: 2, FirstID: 1, FirstTitle: "summary 01:05"}},
+		{"gap of exactly 15 min", alerts("01:05", "01:20"), &screens.Burst{Since: at("01:05"), Until: at("01:20"), Count: 2}},
 		{"gaps over 15 min", alerts("01:05", "01:21"), nil},
 	}
 	for _, tc := range tests {

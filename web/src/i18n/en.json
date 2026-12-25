@@ -92,7 +92,6 @@
     "burst_one": "{{count}} alert since {{time}}",
     "burst_other": "{{count}} alerts since {{time}}",
     "burstTitle": "Alerts that started one after another, at most 15\u00a0minutes apart",
-    "burstFirst": "First:",
     "truncated": "More than 5000 alerts are firing: the tiles count all of them, the lists show the most severe 5000.",
     "firing": "Firing now",
     "allInFeed": "all in the feed",
