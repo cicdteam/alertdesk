@@ -1,50 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import i18n, { type TFunction } from 'i18next';
-import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import uPlot from 'uplot';
-import 'uplot/dist/uPlot.min.css';
 import type { Graph, GraphResponse, Series, WindowData } from '../api/types';
-import { formatDuration, formatTime } from '../lib/format';
+import { formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
-import { axisWidth, graphTip, timeTicks } from './graphTip';
+import { Chart, labelText, num, windowTitle, zoneEdge } from './Chart';
 import { Section } from './Section';
 
 type Labels = Record<string, string>;
-
-const height = 200;
 
 // own tells the alert's own series: all its labels but the metric name are
 // the alert's.
 function own(s: Series, labels: Labels): boolean {
   return Object.entries(s.labels).every(([k, v]) => k === '__name__' || labels[k] === v);
-}
-
-// labelText is the labels of s as name="value" pairs.
-function labelText(s: Series): string {
-  return Object.entries(s.labels)
-    .map(([k, v]) => `${k}="${v}"`)
-    .join(', ');
-}
-
-// tipName is the labels of s that not every series of all shares: what tells
-// it from the others under the cursor. None for a series alone.
-function tipName(s: Series, all: Series[]): string {
-  return Object.entries(s.labels)
-    .filter(([k, v]) => !all.every((o) => o.labels[k] === v))
-    .map(([k, v]) => `${k}="${v}"`)
-    .join(', ');
-}
-
-// num is v with enough digits not to read 99.97 > 99.95 as 100 > 100;
-// compact for the large.
-function num(v: number): string {
-  return new Intl.NumberFormat(i18n.language, {
-    maximumSignificantDigits: 6,
-    notation: Math.abs(v) >= 1e4 ? 'compact' : 'standard',
-  }).format(v);
 }
 
 // relations are the operators of a rule, each with what it tells and the
@@ -71,183 +41,6 @@ function compared(v: number, op?: string, threshold?: number): string {
 // thresholdAt is the threshold of g at x, a time of the window w.
 function thresholdAt(g: Graph, w: WindowData, x: number): number | undefined {
   return g.threshold ?? w.bound?.find(([at]) => at === x)?.[1];
-}
-
-// zoneEdge is the end of the value scale up to which the condition op holds
-// from its threshold; none for an equality.
-const zoneEdge = (op?: string) => (op?.startsWith('>') ? 'max' : op?.startsWith('<') ? 'min' : undefined);
-
-// subscribeTheme calls back when the theme of the page changes.
-function subscribeTheme(cb: () => void): () => void {
-  const o = new MutationObserver(cb);
-  o.observe(document.documentElement, { attributeFilter: ['data-theme'] });
-  return () => o.disconnect();
-}
-
-const currentTheme = () => document.documentElement.dataset.theme;
-
-type ChartProps = {
-  w: WindowData;
-  owned: number; // this many series, first, are the alert's own
-  op?: string;
-  threshold?: number; // else w.bound, if any
-  firing?: GraphResponse['firing'];
-};
-
-// Chart draws one window, in the colors of the active theme: drawn again when
-// the theme changes, resized with its container.
-function Chart({ w, owned, op, threshold, firing }: ChartProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  const theme = useSyncExternalStore(subscribeTheme, currentTheme);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) {
-      return;
-    }
-    const css = getComputedStyle(document.documentElement);
-    const color = (name: string) => css.getPropertyValue(name).trim();
-    const fire = color('--fire');
-    const axis = {
-      stroke: color('--muted'),
-      grid: { stroke: color('--border'), width: 1 },
-      ticks: { stroke: color('--border'), width: 1 },
-    };
-    // One x for all lines: a line lacks a point where the others have one.
-    const lines = [...w.series.map((s) => s.points), w.bound ?? []];
-    const xs = [...new Set(lines.flatMap((points) => points.map(([x]) => x)))].sort((a, b) => a - b);
-    const ys = w.series.map((s) => {
-      const at = new Map(s.points);
-      return xs.map((x) => at.get(x) ?? null);
-    });
-    const series: uPlot.Series[] = [
-      {},
-      ...w.series.map((s, i) => ({ label: labelText(s), stroke: color(`--chart-${i + 1}`), width: i < owned ? 2 : 1 })),
-    ];
-    const data: uPlot.AlignedData = [xs, ...ys];
-    const boundAt = new Map(w.bound);
-    const bounds = threshold !== undefined ? xs.map(() => threshold) : w.bound && xs.map((x) => boundAt.get(x) ?? null);
-    if (bounds) {
-      const edge = zoneEdge(op);
-      series.push({
-        label: op,
-        stroke: fire,
-        dash: [6, 4],
-        width: 2, // as the alert's own line, to be seen on top of it
-        points: { show: false },
-        ...(edge && { fill: `${color('--muted')}26`, fillTo: (u: uPlot) => u.scales.y?.[edge] ?? 0 }),
-      });
-      data.push(bounds);
-    }
-    // uPlot gives these a scale of 0 - 100.
-    const onlyZeros = [...ys, bounds ?? []].every((line) => line.every((v) => !v));
-    // The firing interval: a red tint of the whole height, over the neutral zone
-    // of the threshold, and a line at each end of it that is on the plot.
-    const markFiring = (u: uPlot) => {
-      if (!firing) {
-        return;
-      }
-      const end = firing.end ? Date.parse(firing.end) : Date.now();
-      const { left, top, width, height } = u.bbox;
-      const from = u.valToPos(Date.parse(firing.start) / 1000, 'x', true);
-      const to = u.valToPos(end / 1000, 'x', true);
-      const [x0, x1] = [Math.max(left, from), Math.min(left + width, to)];
-      if (x1 > x0) {
-        const px = window.devicePixelRatio;
-        u.ctx.save();
-        u.ctx.fillStyle = fire;
-        u.ctx.globalAlpha = 0.15;
-        u.ctx.fillRect(x0, top, x1 - x0, height);
-        u.ctx.globalAlpha = 1;
-        if (from >= left) {
-          u.ctx.fillRect(x0, top, px, height);
-        }
-        if (firing.end && to <= left + width) {
-          u.ctx.fillRect(x1 - px, top, px, height);
-        }
-        u.ctx.restore();
-      }
-    };
-    // The values under the cursor, with a threshold that changes, in a box
-    // beside it; its colors follow the theme from the stylesheet.
-    const names = w.series.map((s) => tipName(s, w.series));
-    const told = [...ys];
-    if (threshold === undefined && bounds) {
-      names.push(op ?? '');
-      told.push(bounds);
-    }
-    let tip: HTMLDivElement | undefined;
-    const showTip = (u: uPlot) => {
-      const { idx, left = -1, top = 0 } = u.cursor;
-      tip ??= u.over.appendChild(Object.assign(document.createElement('div'), { className: 'graph-tip' }));
-      const x = idx == null || left < 0 ? undefined : xs[idx];
-      tip.hidden = x === undefined;
-      if (idx == null || x === undefined) {
-        return;
-      }
-      tip.textContent = graphTip(x, told.map((y) => y[idx]), names, num);
-      // Below right of the cursor, or left of it and above it where the plot
-      // has no room.
-      const room = u.over.clientWidth - left - 12;
-      tip.style.left = `${tip.offsetWidth > room ? Math.max(0, left - 12 - tip.offsetWidth) : left + 12}px`;
-      const below = u.over.clientHeight - top - 12;
-      tip.style.top = `${tip.offsetHeight > below ? Math.max(0, top - 12 - tip.offsetHeight) : top + 12}px`;
-    };
-    const u = new uPlot(
-      {
-        width: el.clientWidth,
-        height,
-        legend: { show: false },
-        scales: {
-          x: { time: true, range: [Date.parse(w.start) / 1000, Date.parse(w.end) / 1000] },
-          ...(onlyZeros && { y: { range: [0, 1] } }),
-        },
-        axes: [
-          {
-            ...axis,
-            values: (_: uPlot, splits: number[]) => timeTicks(splits),
-          },
-          {
-            ...axis,
-            values: (_: uPlot, splits: number[]) => splits.map(num),
-            size: (_: uPlot, labels: string[] | null) => axisWidth(labels),
-          },
-        ],
-        series,
-        hooks: { draw: [markFiring], setCursor: [showTip] },
-      },
-      data,
-      el,
-    );
-    // jsdom has no ResizeObserver.
-    const ro =
-      typeof ResizeObserver === 'function'
-        ? new ResizeObserver(() => u.setSize({ width: el.clientWidth, height }))
-        : undefined;
-    ro?.observe(el);
-    return () => {
-      ro?.disconnect();
-      u.destroy();
-    };
-  }, [w, owned, op, threshold, firing, theme]);
-  return <div ref={ref} />;
-}
-
-// windowTitle says when window i of ws is. Two windows are the first hour of
-// a long firing and the last one, with the time between them left out.
-function windowTitle(ws: WindowData[], i: number, t: TFunction): string {
-  const w = ws[i];
-  if (!w) {
-    return '';
-  }
-  const span = { from: formatTime(w.start), to: formatTime(w.end) };
-  if (ws.length !== 2) {
-    return t('graph.window', span);
-  }
-  if (i === 0) {
-    return t('graph.windowStart', span);
-  }
-  const gap = Date.parse(w.start) - Date.parse(ws[0]?.end ?? w.start);
-  return t('graph.windowLast', { ...span, gap: formatDuration(gap) });
 }
 
 // GraphSection draws the left side of the alert's rule around its firing,
