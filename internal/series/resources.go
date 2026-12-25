@@ -83,12 +83,7 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 			if slices.Contains(res.Failed, rq.name) {
 				continue
 			}
-			var got []prom.Series
-			err := ctx.Err() // past the deadline nothing more is sent
-			if err == nil {
-				got, err = q.QueryRange(ctx, fmt.Sprintf(rq.expr, sel),
-					time.Unix(w.Start, 0), time.Unix(w.End, 0), time.Duration(w.Step)*time.Second)
-			}
+			got, err := queryWindow(ctx, q, fmt.Sprintf(rq.expr, sel), w)
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return Resources{}, ctx.Err()
 			}
@@ -128,6 +123,14 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 		w.Throttling = rows(data[i][2], res.Lines, w)
 	}
 	return res, nil
+}
+
+// queryWindow queries expr on the grid of w; past the deadline nothing is sent.
+func queryWindow(ctx context.Context, q Querier, expr string, w ResourceWindow) ([]prom.Series, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return q.QueryRange(ctx, expr, time.Unix(w.Start, 0), time.Unix(w.End, 0), time.Duration(w.Step)*time.Second)
 }
 
 // resourceSelector matches the pods and containers of want, or any container
