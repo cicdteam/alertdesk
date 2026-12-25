@@ -13,7 +13,7 @@ alertdesk cleans its database up by itself: the leader does it 30 seconds after 
 
 `retention` in the configuration is one period for alerts, snapshots, graphs and pod resources: `720h` (30 days) by default, `24h` at least, given in hours (`336h` is 14 days; `14d` is an error, and alertdesk does not start with it). Sessions and login failures go when they expire. Every run logs a line `cleanup finished` with what it deleted, and a step that fails logs `cleanup step failed`; for the metrics and alerts see [Monitoring](monitoring.md).
 
-A typical alert takes about 28 kB on disk with its snapshot and graph, one with long logs up to four times that. The [pod resources](metrics-and-rules.md#pod-resources), stored when its card is opened, add 1 to 4 kB. An estimate from a test database, without them:
+A typical alert takes about 28 kB on disk with its snapshot and graph, one with long logs up to four times that. The [pod resources](metrics-and-rules.md#pod-resources), stored when its card is opened, add some more: usually 1 to 4 kB, up to about 20 kB for 5 containers over 6 h. An estimate from a test database, without them:
 
 | New alerts per day | 30 days | 90 days | 180 days |
 |---|---|---|---|
