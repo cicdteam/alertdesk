@@ -194,6 +194,22 @@ test('GraphSection draws a threshold that changes and compares with it', async (
   expect(over.textContent).toBe('14:51:00 | 3 | > 1');
 });
 
+// The threshold may have points where the values have none, and the reverse.
+test('GraphSection draws a threshold at its own times', async () => {
+  const want: Series = { labels: { pod: 'checkout-2' }, points: [[sec('14:50'), 3], [sec('14:53'), 4]] };
+  const g = graph([
+    { ...win('14:18', '15:00', [want]), bound: [[sec('14:50'), 2], [sec('14:51'), 10], [sec('14:53'), 5], [sec('14:54'), 1]] },
+  ]);
+  answers({ ...g, graph: g.graph && { ...g.graph, threshold: undefined, bound: 'have' } });
+  const { lines } = await show();
+  expect(UPlotFake.made[0]?.data).toEqual([
+    [sec('14:50'), sec('14:51'), sec('14:53'), sec('14:54')],
+    [3, null, 4, null],
+    [2, 10, 5, 1],
+  ]);
+  expect(lines.at(-1)).toBe('4 <= 5 at 14:53, rising');
+});
+
 // The server found no one series for it.
 test('GraphSection draws the values alone in a window without its threshold', async () => {
   const g = graph([win('14:18', '15:00', [own])]);

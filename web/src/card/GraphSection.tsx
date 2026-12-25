@@ -112,8 +112,9 @@ function Chart({ w, owned, op, threshold, firing }: ChartProps) {
       grid: { stroke: color('--border'), width: 1 },
       ticks: { stroke: color('--border'), width: 1 },
     };
-    // One x for all series: a series lacks a point where the others have one.
-    const xs = [...new Set(w.series.flatMap((s) => s.points.map(([x]) => x)))].sort((a, b) => a - b);
+    // One x for all lines: a line lacks a point where the others have one.
+    const lines = [...w.series.map((s) => s.points), w.bound ?? []];
+    const xs = [...new Set(lines.flatMap((points) => points.map(([x]) => x)))].sort((a, b) => a - b);
     const ys = w.series.map((s) => {
       const at = new Map(s.points);
       return xs.map((x) => at.get(x) ?? null);

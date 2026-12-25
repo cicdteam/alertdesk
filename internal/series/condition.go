@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/VictoriaMetrics/metricsql"
+
+	"github.com/cicdteam/alertdesk/internal/prom"
 )
 
 // condition is the comparison of a rule that its graph draws: left against
@@ -20,6 +22,7 @@ type condition struct {
 	threshold               float64
 	more                    bool // the rule has other conditions too
 	leftLabels, rightLabels map[string]string
+	match                   *metricsql.ModifierExpr // how the sides are matched; nil for a scalar right
 }
 
 // conditionOf finds the comparison of expr: its top node, or the first of
@@ -51,8 +54,9 @@ func conditionOf(expr string, lbls map[string]string) condition {
 	}
 	c := condition{left: text(b.Left), op: b.Op, right: text(b.Right), more: more}
 	c.leftLabels, c.rightLabels = sides(b, lbls)
+	c.match = &b.GroupModifier
 	if isScalar(b.Right) {
-		c.rightLabels = nil
+		c.rightLabels, c.match = nil, nil
 	}
 	return c
 }
@@ -75,13 +79,33 @@ func sides(b *metricsql.BinaryOpExpr, lbls map[string]string) (left, right map[s
 	return many, matched
 }
 
+// paired reports whether the rule compares every one of left with right: they
+// agree in each label that m matches on.
+func paired(m *metricsql.ModifierExpr, left []prom.Series, right prom.Series) bool {
+	if m == nil {
+		return true
+	}
+	on := strings.EqualFold(m.Op, "on")
+	return !slices.ContainsFunc(left, func(s prom.Series) bool {
+		differ := func(a, b map[string]string) bool {
+			for k, v := range a {
+				if slices.Contains(m.Args, k) == on && (on || k != "__name__") && b[k] != v {
+					return true
+				}
+			}
+			return false
+		}
+		return differ(s.Labels, right.Labels) || differ(right.Labels, s.Labels)
+	})
+}
+
 // isScalar tells a value without labels, which PromQL lets no "and" filter.
 func isScalar(e metricsql.Expr) bool {
 	switch x := e.(type) {
-	case *metricsql.NumberExpr:
+	case *metricsql.NumberExpr, *metricsql.DurationExpr:
 		return true
 	case *metricsql.FuncExpr:
-		return slices.Contains([]string{"time", "scalar", "pi", "now"}, strings.ToLower(x.Name))
+		return slices.Contains([]string{"time", "scalar", "pi", "now", "start", "end", "step"}, strings.ToLower(x.Name))
 	case *metricsql.BinaryOpExpr:
 		return isScalar(x.Left) && isScalar(x.Right)
 	}
@@ -91,18 +115,26 @@ func isScalar(e metricsql.Expr) bool {
 var plainName = regexp.MustCompile(`^[a-zA-Z_:][a-zA-Z0-9_:]*$`)
 
 // plainNames reports whether every metric and label name of e is one that
-// needs no quotes: metricsql writes {"a.b"} as a.b, which PromQL cannot read.
+// needs no quotes: metricsql writes {"a.b"} as a.b, which PromQL cannot read,
+// and so the names in by(), on() and the like.
 func plainNames(e metricsql.Expr) bool {
 	plain := true
 	metricsql.VisitAll(e, func(x metricsql.Expr) {
-		m, ok := x.(*metricsql.MetricExpr)
-		if !ok {
-			return
+		var names []string
+		switch x := x.(type) {
+		case *metricsql.MetricExpr:
+			for _, f := range slices.Concat(x.LabelFilterss...) {
+				names = append(names, f.Label)
+				if f.Label == "__name__" && !f.IsRegexp && !f.IsNegative {
+					names = append(names, f.Value)
+				}
+			}
+		case *metricsql.AggrFuncExpr:
+			names = x.Modifier.Args
+		case *metricsql.BinaryOpExpr:
+			names = slices.Concat(x.GroupModifier.Args, x.JoinModifier.Args)
 		}
-		for _, f := range slices.Concat(m.LabelFilterss...) {
-			isMetric := f.Label == "__name__" && !f.IsRegexp && !f.IsNegative
-			plain = plain && plainName.MatchString(f.Label) && (!isMetric || plainName.MatchString(f.Value))
-		}
+		plain = plain && !slices.ContainsFunc(names, func(n string) bool { return !plainName.MatchString(n) })
 	})
 	return plain
 }

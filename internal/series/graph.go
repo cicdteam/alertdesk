@@ -40,7 +40,7 @@ type WindowData struct {
 	Series []prom.Series `json:"series"`
 	Total  int           `json:"total"` // series returned before the cut to 5
 	// Bound is the threshold over the window, when it is Graph.Bound; nil
-	// unless that is one series.
+	// unless that is one series, compared with every one of Series.
 	Bound [][2]float64 `json:"bound,omitempty"`
 }
 
@@ -97,12 +97,29 @@ func stepFloor(exprs []string, wins []Window) (time.Duration, error) {
 
 // Fetch queries every window for the sides of the rule's comparison (see
 // conditionOf) filtered to the alert's series, at a step of stepFloor or more.
-// It returns ErrRefused, sending nothing, when check refuses a side.
+// Values without a threshold known to be theirs say less than the condition:
+// the rule is drawn whole then, if that has points. It returns ErrRefused,
+// sending nothing, when check refuses a side.
 func Fetch(ctx context.Context, q Querier, r AlertRule, wins []Window, now time.Time) (Graph, error) {
 	if len(wins) == 0 {
 		return Graph{}, errors.New("no window")
 	}
 	c := conditionOf(r.Expr, r.SeriesLabels)
+	g, err := fetch(ctx, q, c, wins, now)
+	if err != nil || c.right == "" || slices.ContainsFunc(g.Windows, func(w WindowData) bool {
+		return w.Bound != nil && len(w.Series) > 0
+	}) {
+		return g, err
+	}
+	whole, err := fetch(ctx, q, condition{left: r.Expr, leftLabels: r.SeriesLabels}, wins, now)
+	if errors.Is(err, ErrRefused) || (err == nil && whole.Empty()) {
+		return g, nil
+	}
+	return whole, err
+}
+
+// fetch queries every window for the sides of c.
+func fetch(ctx context.Context, q Querier, c condition, wins []Window, now time.Time) (Graph, error) {
 	sent := []string{c.left}
 	if c.right != "" {
 		sent = append(sent, c.right)
@@ -139,7 +156,7 @@ func Fetch(ctx context.Context, q Querier, r AlertRule, wins []Window, now time.
 			if err != nil {
 				return Graph{}, fmt.Errorf("query threshold of window %s: %w", w.Start.Format(time.RFC3339), err)
 			}
-			if len(bound) == 1 {
+			if len(bound) == 1 && paired(c.match, got, bound[0]) {
 				wd.Bound = bound[0].Points
 			}
 		}

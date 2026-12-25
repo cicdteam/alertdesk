@@ -33,7 +33,7 @@ With `snapshot.overrides` on, an `alertdesk_cluster` label moves the snapshot an
 The graph draws the value that the rule compares, not the condition: for `a / b > 0.5` the series of `a / b`, with the threshold as a dashed line and the side of it where the condition holds tinted.
 
 - Of conditions joined by `and` or `unless` it draws the first one, and says that there are others.
-- The threshold may be an expression, as in `kube_deployment_spec_replicas > kube_deployment_status_replicas_available`: it is a line of its own points, from a second query for each window. It is left out when it is not exactly one series for the alert.
+- The threshold may be an expression, as in `kube_deployment_spec_replicas > kube_deployment_status_replicas_available`: it is a line of its own points, from a second query for each window. When it is not one series that the rule compares with every line of the graph, the rule is drawn whole.
 - A rule without such a comparison (`or`, `absent(...)`, a comparison inside of a function, `bool`), or with names that need quotes in PromQL next to more than a comparison with a number, is drawn whole, without a threshold.
 
 How alertdesk keeps the load on the TSDB low:
