@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"regexp"
 	"slices"
@@ -53,28 +54,24 @@ type ResourceWindow struct {
 // without a value in any window is left out of Lines.
 type Resources struct {
 	Lines   []Line           `json:"lines"`
-	Total   int              `json:"total"`            // lines before the cut to 5
+	Total   int              `json:"total"`            // lines before the cut to 5, and wanted ones not queried
 	Failed  []string         `json:"failed,omitempty"` // "memory", "cpu", "throttling"
 	Windows []ResourceWindow `json:"windows"`
 }
 
-// FetchResources queries the resources of the wanted lines in every window. A
-// query that fails is named in Failed and not sent again; it is an error only
-// when all of them fail.
+// FetchResources queries the resources of the first 5 wanted lines in every
+// window. A query that fails is named in Failed, logged and not sent again; it
+// is an error only when all of them fail.
 func FetchResources(ctx context.Context, q Querier, namespace string, want []Line, wins []Window) (Resources, error) {
 	if len(wins) == 0 {
 		return Resources{}, errors.New("no window")
 	}
-	total := len(want)
-	named := !slices.ContainsFunc(want, func(l Line) bool { return l.Container == "" })
-	if named {
-		want = want[:min(total, maxSeries)]
-	}
-	sel := resourceSelector(namespace, want, named)
+	queried := want[:min(len(want), maxSeries)]
+	sel := resourceSelector(namespace, queried)
 
 	res := Resources{Lines: []Line{}, Windows: make([]ResourceWindow, len(wins))}
 	data := make([]gridded, len(wins))
-	var firstErr error
+	var errs []error // of res.Failed
 	for i, win := range wins {
 		w := resourceWindow(win)
 		res.Windows[i] = w
@@ -88,26 +85,23 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 				return Resources{}, ctx.Err()
 			}
 			if err != nil {
-				if firstErr == nil {
-					firstErr = fmt.Errorf("query %s: %w", rq.name, err)
-				}
 				res.Failed = append(res.Failed, rq.name)
+				errs = append(errs, err)
 				continue
 			}
 			data[i][j] = onGrid(got, w)
 		}
 		if len(res.Failed) == len(resourceQueries) {
-			return Resources{}, firstErr
+			return Resources{}, fmt.Errorf("query %s: %w", res.Failed[0], errs[0])
 		}
 	}
-
-	if !named {
-		want = withFound(want, data)
-		total = len(want)
-		want = want[:min(total, maxSeries)]
+	for i, name := range res.Failed {
+		slog.Warn("querying pod resources", "namespace", namespace, "metric", name, "err", errs[i])
 	}
-	res.Total = total
-	for _, l := range want {
+
+	lines := withFound(queried, data)
+	res.Total = len(lines) + len(want) - len(queried)
+	for _, l := range lines[:min(len(lines), maxSeries)] {
 		if hasValue(data, l) {
 			res.Lines = append(res.Lines, l)
 		}
@@ -123,7 +117,7 @@ func FetchResources(ctx context.Context, q Querier, namespace string, want []Lin
 
 // resourceSelector matches the pods and containers of want, or any container
 // unless every line names its own. It also matches pairs that are not in want.
-func resourceSelector(namespace string, want []Line, named bool) string {
+func resourceSelector(namespace string, want []Line) string {
 	var pods, containers []string
 	for _, l := range want {
 		if p := regexp.QuoteMeta(l.Pod); !slices.Contains(pods, p) {
@@ -134,7 +128,7 @@ func resourceSelector(namespace string, want []Line, named bool) string {
 		}
 	}
 	sel := "namespace=" + strconv.Quote(namespace) + ",pod=~" + strconv.Quote(strings.Join(pods, "|"))
-	if !named {
+	if slices.Contains(containers, "") {
 		// The cgroup of the whole pod has no container, that of its sandbox is POD.
 		return sel + `,container!="",container!="POD"`
 	}

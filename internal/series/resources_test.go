@@ -4,10 +4,12 @@
 package series
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +190,31 @@ func TestFetchResourcesCut(t *testing.T) {
 	}
 }
 
+// A snapshot can hold 50 pods: those after the fifth are counted, not queried.
+func TestFetchResourcesCutBeforeQueries(t *testing.T) {
+	var want []Line
+	var found []prom.Series
+	for i := range 7 {
+		pod := fmt.Sprintf("p%d", i)
+		want = append(want, Line{pod, ""})
+		found = append(found, containerSeries(pod, "app", 0, 1), containerSeries(pod, "proxy", 0, 1))
+	}
+	want[1].Container = "app"
+	// Only the queried pods answer: p1 named, 4 others of 2 containers.
+	q := &resourcesFake{answers: map[string][]prom.Series{memoryMetric: found[:10]}}
+	got := fetchResources(t, q, want, hourWindow())
+	if sel := `pod=~"p0|p1|p2|p3|p4",container!=""`; !strings.Contains(q.exprs[0], sel) {
+		t.Errorf("query = %s, want it with %s", q.exprs[0], sel)
+	}
+	if got.Total != 9+2 {
+		t.Errorf("Total = %d, want 9 found and 2 not queried", got.Total)
+	}
+	wantLines := []Line{{"p0", "app"}, {"p0", "proxy"}, {"p1", "app"}, {"p2", "app"}, {"p2", "proxy"}}
+	if diff := cmp.Diff(wantLines, got.Lines); diff != "" {
+		t.Errorf("Lines mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // The matchers of pods and containers also select pairs nobody asked for.
 func TestFetchResourcesDropsForeignPairs(t *testing.T) {
 	q := &resourcesFake{answers: map[string][]prom.Series{memoryMetric: {
@@ -247,6 +274,11 @@ func TestFetchResourcesSnapsToGrid(t *testing.T) {
 }
 
 func TestFetchResourcesPartial(t *testing.T) {
+	var log bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
 	boom := errors.New("boom")
 	line := []prom.Series{containerSeries("a", "app", 0, 1)}
 	q := &resourcesFake{
@@ -265,11 +297,24 @@ func TestFetchResourcesPartial(t *testing.T) {
 			t.Errorf("window %d: want a value of memory and throttling and none of cpu", i)
 		}
 	}
+	// Failed has only the name: the reason is in the log, once.
+	if n := strings.Count(log.String(), "\n"); n != 1 {
+		t.Errorf("%d log lines, want 1:\n%s", n, log.String())
+	}
+	for _, want := range []string{"level=WARN", "namespace=shop", "metric=cpu", "err=boom"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("log = %s, want it with %s", log.String(), want)
+		}
+	}
 
+	log.Reset()
 	first := errors.New("first")
 	q = &resourcesFake{fail: map[string]error{memoryMetric: first, cpuMetric: boom, throttlingMetric: boom}}
 	if _, err := FetchResources(context.Background(), q, "shop", []Line{{"a", "app"}}, []Window{hourWindow()}); !errors.Is(err, first) {
 		t.Errorf("FetchResources() with every query failed = %v, want wrapping that of memory", err)
+	}
+	if log.Len() != 0 {
+		t.Errorf("log = %s, want none: the error is returned", log.String())
 	}
 }
 
