@@ -403,6 +403,27 @@ test('ResourcesSection says nothing above the charts', async () => {
   expect(screen.queryByRole('img')).toBe(null);
 });
 
+test('ResourcesSection tells up to when stored charts go when the TSDB is of no use', async () => {
+  const stored = resources({ source: 'stored', until: '2026-12-18T14:20:00Z', reason: 'tsdb: connection refused' });
+  const { container } = await show([stored]);
+  const note = screen.getByText('Stored charts, data until 14:20');
+  // The raw reason is for the title alone.
+  expect(note.title).toBe('tsdb: connection refused');
+  expect(note.nextElementSibling).toBe(container.querySelector('.chart-windows'));
+  expect(UPlotFake.made).toHaveLength(3);
+  cleanup();
+  await initI18n('ru');
+  await show([stored]);
+  expect(screen.getByText('Сохранённые графики, данные до 14:20')).toBeTruthy();
+});
+
+// Complete stored charts lack nothing.
+test('ResourcesSection says nothing of stored charts without a reason', async () => {
+  const { container } = await show([resources({ source: 'stored', until: '2026-12-18T14:59:00Z' })]);
+  expect(container.querySelector('section > p')).toBe(null);
+  expect(UPlotFake.made).toHaveLength(3);
+});
+
 test('ResourcesSection is not there without pods', async () => {
   for (const status of ['no_target', 'not_configured'] as const) {
     const { container, calls } = await show([{ status }]);

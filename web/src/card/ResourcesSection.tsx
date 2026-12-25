@@ -5,6 +5,7 @@ import i18n, { type TFunction } from 'i18next';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ResourcesResponse } from '../api/types';
+import { formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
 import { Chart, type ChartWindow, num, windowTitle } from './Chart';
 import { type SharedAxis, sharedAxis } from './graphTip';
@@ -172,6 +173,12 @@ export function ResourcesSection({ id, pod, waiting }: { id: number; pod?: strin
       )}
       {r && drawn.length > 0 && (
         <>
+          {/* Without a reason the stored charts are complete: nothing to tell. */}
+          {r.source === 'stored' && r.reason && r.until && (
+            <p className="muted" title={r.reason}>
+              {t('resources.stored', { time: formatTime(r.until) })}
+            </p>
+          )}
           <div className="chart-windows">
             {windows.map((w, i) => (
               <div key={w.start}>
