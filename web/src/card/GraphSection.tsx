@@ -138,8 +138,10 @@ function Chart({ w, owned, op, threshold, firing }: ChartProps) {
       });
       data.push(bounds);
     }
-    // The firing interval: a strip along the top of the plot (a threshold of 0
-    // is at its bottom), and a line at each end of it that is on the plot.
+    // uPlot gives these a scale of 0 - 100.
+    const onlyZeros = [...ys, bounds ?? []].every((line) => line.every((v) => !v));
+    // The firing interval: a strip above the plot, where it cannot be read as
+    // a value, and a line at each end of it that is on the plot.
     const markFiring = (u: uPlot) => {
       if (!firing) {
         return;
@@ -153,7 +155,7 @@ function Chart({ w, owned, op, threshold, firing }: ChartProps) {
         const px = window.devicePixelRatio;
         u.ctx.save();
         u.ctx.fillStyle = fire;
-        u.ctx.fillRect(x0, top, x1 - x0, 4 * px);
+        u.ctx.fillRect(x0, top - 8 * px, x1 - x0, 4 * px);
         if (from >= left) {
           u.ctx.fillRect(x0, top, px, height);
         }
@@ -193,7 +195,11 @@ function Chart({ w, owned, op, threshold, firing }: ChartProps) {
         width: el.clientWidth,
         height,
         legend: { show: false },
-        scales: { x: { time: true, range: [Date.parse(w.start) / 1000, Date.parse(w.end) / 1000] } },
+        padding: [12, null, null, null], // room for the firing strip
+        scales: {
+          x: { time: true, range: [Date.parse(w.start) / 1000, Date.parse(w.end) / 1000] },
+          ...(onlyZeros && { y: { range: [0, 1] } }),
+        },
         axes: [
           {
             ...axis,

@@ -79,7 +79,7 @@ async function show() {
 function firingRects(opts?: uPlot.Options): number[][] {
   const rects: number[][] = [];
   const u = {
-    bbox: { left: 0, top: 0, width: 420, height: 100 },
+    bbox: { left: 0, top: 20, width: 420, height: 100 },
     valToPos: (v: number) => (v - sec('14:18')) / 6,
     ctx: { save() {}, restore() {}, fillRect: (...r: number[]) => rects.push(r) },
   };
@@ -119,10 +119,10 @@ test('GraphSection draws a chart per window once the graph is collected', async 
   expect(screen.getByText('rate(http_errors_total[5m]) > 0.5')).toBeTruthy();
 
   // The firing interval, 14:48 to now, on the plot of 14:18 - 15:00: a strip
-  // along the top and a line at its start.
+  // above the plot, where it cannot be read as a value, and a line at its start.
   expect(firingRects(opts)).toEqual([
-    [300, 0, 120, 4],
-    [300, 0, 1, 100],
+    [300, 12, 120, 4],
+    [300, 20, 1, 100],
   ]);
 
   await tick(15_000);
@@ -134,14 +134,14 @@ test('GraphSection marks the end of a firing too, and no edge outside of the plo
   answers({ ...g, firing: { start: '2026-12-18T14:48:00Z', end: '2026-12-18T14:58:00Z' } });
   await show();
   expect(firingRects(UPlotFake.made[0]?.opts)).toEqual([
-    [300, 0, 100, 4],
-    [300, 0, 1, 100],
-    [399, 0, 1, 100],
+    [300, 12, 100, 4],
+    [300, 20, 1, 100],
+    [399, 20, 1, 100],
   ]);
   cleanup();
   answers({ ...g, firing: { start: '2026-12-18T10:00:00Z' } });
   await show();
-  expect(firingRects(UPlotFake.made[1]?.opts)).toEqual([[0, 0, 420, 4]]);
+  expect(firingRects(UPlotFake.made[1]?.opts)).toEqual([[0, 12, 420, 4]]);
 });
 
 // The side of the threshold where the condition holds is filled: up to the
@@ -169,6 +169,19 @@ test('GraphSection tints the side of the threshold that fires', async () => {
     ]);
     cleanup();
   }
+});
+
+// uPlot would give a scale of 0 - 100 to nothing but zeros, as of "up == 0".
+test('GraphSection gives zeros a scale of 0 - 1', async () => {
+  const zeros: Series = { labels: { pod: 'checkout-2' }, points: [[sec('14:50'), 0], [sec('14:51'), 0]] };
+  const g = graph([win('14:18', '15:00', [zeros])]);
+  answers({ ...g, graph: g.graph && { ...g.graph, op: '==', threshold: 0 } });
+  await show();
+  expect(UPlotFake.made[0]?.opts.scales?.y?.range).toEqual([0, 1]);
+  cleanup();
+  answers({ ...g, graph: g.graph && { ...g.graph, op: '<', threshold: 5 } });
+  await show();
+  expect(UPlotFake.made[1]?.opts.scales?.y).toBe(undefined);
 });
 
 // want > have: the threshold is a line of its own points.
