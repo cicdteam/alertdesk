@@ -2,11 +2,12 @@
 // Copyright 2026 Andrei Taranik
 
 import i18n, { type TFunction } from 'i18next';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ResourcesResponse } from '../api/types';
 import { usePoll } from '../lib/usePoll';
 import { Chart, type ChartWindow, num, windowTitle } from './Chart';
+import { type SharedAxis, sharedAxis } from './graphTip';
 import { Section } from './Section';
 
 type Format = (v: number, digits?: number) => string;
@@ -21,9 +22,8 @@ type Resource = {
 
 const gib = 1024 ** 3;
 
-// captionDigits are all the digits the server sends: those a change of the
-// unit adds are noise.
-const captionDigits = 4;
+// captionDigits are enough for a glance; the box under the cursor has them all.
+const captionDigits = 3;
 
 // memoryUnit is the unit that bytes read well in.
 function memoryUnit(bytes: number, t: TFunction): Pick<Resource, 'size' | 'format'> {
@@ -36,12 +36,14 @@ const percent: Format = (v, digits = 6) =>
 
 const iso = (sec: number) => new Date(sec * 1000).toISOString();
 
-// lastValue is that of the first series of w that has one.
-function lastValue(w: ChartWindow): number | undefined {
-  for (const s of w.series) {
-    const last = s.points.findLast(([, v]) => v !== null)?.[1];
-    if (last != null) {
-      return last;
+const lineName = (l: { pod: string; container: string }) => `${l.pod} / ${l.container}`;
+
+// lastValue is that of the first line of w that has one, and which line it is.
+function lastValue(w: ChartWindow): { line: number; v: number } | undefined {
+  for (const [line, s] of w.series.entries()) {
+    const v = s.points.findLast(([, y]) => y !== null)?.[1];
+    if (v != null) {
+      return { line, v };
     }
   }
   return undefined;
@@ -53,18 +55,23 @@ function sharedLimit(r: ResourcesResponse, name: 'memory' | 'cpu'): number | und
   return rest.every((l) => l[name] === first?.[name]) ? first?.[name] : undefined;
 }
 
+// limitText is the limit of line i, memory in the unit it reads well in; ''
+// when it has none.
+function limitText(r: ResourcesResponse, name: Resource['name'], i: number, t: TFunction): string {
+  const limit = name === 'throttling' ? undefined : r.limits?.[i]?.[name];
+  if (limit === undefined) {
+    return '';
+  }
+  const { size, format } = name === 'memory' ? memoryUnit(limit, t) : { size: 1, format: num };
+  return format(limit / size, captionDigits);
+}
+
 // ownLimits is the limits of line i that the lines do not share.
 function ownLimits(r: ResourcesResponse, i: number, t: TFunction): string {
-  const { memory, cpu } = r.limits?.[i] ?? {};
-  const list = [];
-  if (memory !== undefined && sharedLimit(r, 'memory') === undefined) {
-    const { size, format } = memoryUnit(memory, t);
-    list.push(format(memory / size, captionDigits));
-  }
-  if (cpu !== undefined && sharedLimit(r, 'cpu') === undefined) {
-    list.push(`CPU ${num(cpu)}`);
-  }
-  return list.length > 0 ? t('resources.limits', { list: list.join(', ') }) : '';
+  const memory = sharedLimit(r, 'memory') === undefined && limitText(r, 'memory', i, t);
+  const cpu = sharedLimit(r, 'cpu') === undefined && limitText(r, 'cpu', i, t);
+  const list = [memory, cpu && `CPU ${cpu}`].filter(Boolean).join(', ');
+  return list && t('resources.limits', { list });
 }
 
 // charts is what to draw of r, each resource in its unit. Throttling without
@@ -113,6 +120,7 @@ export function ResourcesSection({ id, waiting }: { id: number; waiting?: string
     until: (r) => r.status !== 'pending',
   });
   const r = p.data;
+  const [axis] = useState(sharedAxis);
   // A chart is drawn again when what it is given is new.
   const drawn = useMemo(() => (r?.status === 'ok' ? charts(r, t) : []), [r, t]);
   const failed = p.error || r?.status === 'error';
@@ -136,14 +144,14 @@ export function ResourcesSection({ id, waiting }: { id: number; waiting?: string
           {waiting ? t('resources.notStarted', { reason: waiting }) : t('resources.noData')}
         </p>
       )}
-      {drawn.length > 0 && (
+      {r && drawn.length > 0 && (
         <>
           <div className="chart-windows">
             {windows.map((w, i) => (
               <div key={w.start}>
                 <p className="line">{windowTitle(windows, i, t)}</p>
                 {drawn.map((c) => (
-                  <ResourceChart key={c.name} c={c} i={i} r={r} />
+                  <ResourceChart key={c.name} c={c} i={i} r={r} axis={axis} />
                 ))}
               </div>
             ))}
@@ -152,7 +160,7 @@ export function ResourcesSection({ id, waiting }: { id: number; waiting?: string
             {lines.map((l, i) => (
               <li key={i}>
                 <span className="swatch" style={{ borderColor: `var(--chart-${i + 1})` }} />
-                {[`${l.pod} / ${l.container}`, r && ownLimits(r, i, t)].filter(Boolean).join(', ')}
+                {[lineName(l), ownLimits(r, i, t)].filter(Boolean).join(', ')}
               </li>
             ))}
             {limited && (
@@ -161,7 +169,7 @@ export function ResourcesSection({ id, waiting }: { id: number; waiting?: string
                 {t('resources.limit')}
               </li>
             )}
-            {r?.firing && (
+            {r.firing && (
               <li>
                 <span className="swatch fire" />
                 {t('graph.fireBand')}
@@ -178,33 +186,46 @@ export function ResourcesSection({ id, waiting }: { id: number; waiting?: string
   );
 }
 
-// ResourceChart is window i of c under its last value as text.
-function ResourceChart({ c, i, r }: { c: Resource; i: number; r?: ResourcesResponse }) {
+// ResourceChart is window i of c under its last value as text, with the swatch
+// of the line it is of when there are others.
+function ResourceChart({ c, i, r, axis }: { c: Resource; i: number; r: ResourcesResponse; axis: SharedAxis }) {
   const { t } = useTranslation();
   const w = c.windows[i];
   const last = w && lastValue(w);
-  const value = last !== undefined && c.format(last, captionDigits);
+  const line = last && r.lines?.[last.line];
+  const value = last && c.format(last.v, captionDigits);
+  const limit = last && limitText(r, c.name, last.line, t);
   return (
     <figure>
       <figcaption className="line">
         <span>{t(`resources.${c.name}`)}</span>
-        {value && (
-          <strong>
-            {c.limit === undefined ? value : t('resources.of', { value, limit: c.format(c.limit, captionDigits) })}
-          </strong>
+        {last && (
+          <span>
+            {line && w.series.length > 1 && (
+              <span
+                className="swatch"
+                role="img"
+                aria-label={lineName(line)}
+                style={{ borderColor: `var(--chart-${last.line + 1})` }}
+              />
+            )}
+            <strong>{limit ? t('resources.of', { value, limit }) : value}</strong>
+          </span>
         )}
       </figcaption>
-      {w && value ? (
+      {last ? (
         <Chart
           w={w}
           owned={w.series.length}
           threshold={c.limit}
-          firing={r?.firing}
+          firing={r.firing}
           format={c.format}
           height={120}
+          fromZero
+          shared={axis}
         />
       ) : (
-        <p className="muted">{t(r?.failed?.includes(c.name) ? 'resources.failed' : 'resources.noData')}</p>
+        <p className="muted">{t(r.failed?.includes(c.name) ? 'resources.failed' : 'resources.noData')}</p>
       )}
     </figure>
   );

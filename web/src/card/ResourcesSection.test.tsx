@@ -112,6 +112,7 @@ test('ResourcesSection draws memory, CPU and throttling with the shared limit', 
   expect(captions(container)).toEqual(['Memory 512 MiB of 512 MiB', 'CPU, cores 0.31 of 1', 'CPU throttling 42%']);
   expect(UPlotFake.made.map((c) => ticks(c, 0.5))).toEqual(['0.5 MiB', '0.5', '50%']);
   expect(legend(container)).toEqual(['checkout-1 / app', 'limit', 'firing time']);
+  expect(screen.queryByRole('img')).toBe(null); // one line: the caption can be of no other
   expect(screen.getByText('14:58 - 14:59')).toBeTruthy();
   await tick(15_000);
   expect(calls()).toBe(1);
@@ -139,10 +140,36 @@ test('ResourcesSection names the values under the cursor with their unit', async
   expect(over.textContent).toBe('14:59:00 | container="proxy" 20 MiB');
 });
 
-// The server rounds to 4 digits of bytes, which are more of MiB.
-test('ResourcesSection rounds the last value in its caption', async () => {
-  const { container } = await show([resources({ windows: [win('14:58', { memory: [[1, 510_700_000]] })] })]);
-  expect(captions(container)[0]).toBe('Memory 487 MiB of 512 MiB');
+test('ResourcesSection rounds the last values in its captions', async () => {
+  const w = win('14:58', { memory: [[1, 510_700_000]], cpu: [[0.1, 0.2694]], throttling: [[0, 0.4237]] });
+  const { container } = await show([resources({ windows: [w] })]);
+  expect(captions(container)).toEqual(['Memory 487 MiB of 512 MiB', 'CPU, cores 0.269 of 1', 'CPU throttling 42.4%']);
+});
+
+// Usage against a limit is read as a share of the height.
+test('ResourcesSection starts the scale of the values at 0', async () => {
+  await show([resources({ windows: [win('14:58', { throttling: [[0, 0]] })] })]);
+  expect(UPlotFake.made.map((c) => c.opts.scales?.y?.range)).toEqual([[0, null], [0, null], [0, 1]]);
+});
+
+// The same time stands under itself: the plots start at one x.
+test('ResourcesSection gives the value axes of its charts the widest width', async () => {
+  await show([resources({ windows: [win('02:00'), win('14:58')] })]);
+  const size = (c: UPlotFake | undefined, labels: string[]) =>
+    (c?.opts.axes?.[1]?.size as unknown as (u: unknown, labels: string[]) => number)(c, labels);
+  const [memory, cpu, , , , last] = UPlotFake.made;
+  expect(size(cpu, ['0', '1'])).toBe(50);
+  expect(size(memory, ['0 MiB', '400 MiB'])).toBe(69);
+  // Those already drawn are drawn again, now as wide.
+  expect(UPlotFake.made.map((c) => c.redraws)).toEqual([0, 1, 1, 1, 1, 1]);
+  expect([size(cpu, ['0', '1']), size(last, ['0%'])]).toEqual([69, 69]);
+  expect(UPlotFake.made.map((c) => c.redraws)).toEqual([0, 1, 1, 1, 1, 1]);
+
+  // A new theme draws new charts: those before are gone.
+  document.documentElement.dataset.theme = 'dark';
+  await tick(0);
+  expect(size(UPlotFake.made[6], ['1,000 MiB'])).toBe(83);
+  expect(UPlotFake.made.map((c) => c.redraws)).toEqual([0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1]);
 });
 
 test('ResourcesSection draws GiB from 1024 MiB on', async () => {
@@ -168,8 +195,14 @@ test('ResourcesSection tells different limits in the legend', async () => {
     ]),
   ]);
   expect(UPlotFake.made.flatMap((c) => c.opts.series).some((s) => s.dash)).toBe(false);
-  // The first line has no memory: the last value is of the second.
-  expect(captions(container).slice(0, 2)).toEqual(['Memory 20 MiB', 'CPU, cores 0.2']);
+  // Each caption is of the first line with a value, against its own limit.
+  expect(captions(container).slice(0, 2)).toEqual(['Memory 20 MiB of 1 GiB', 'CPU, cores 0.2 of 0.5']);
+  const swatches = screen.getAllByRole<HTMLElement>('img');
+  expect(swatches.map((s) => [s.getAttribute('aria-label'), s.style.borderColor])).toEqual([
+    ['checkout-1 / proxy', 'var(--chart-2)'],
+    ['checkout-1 / app', 'var(--chart-1)'],
+    ['checkout-1 / app', 'var(--chart-1)'],
+  ]);
   expect(legend(container)).toEqual([
     'checkout-1 / app, limits: 512 MiB, CPU 0.5',
     'checkout-1 / proxy, limits: 1 GiB, CPU 2',
@@ -180,6 +213,8 @@ test('ResourcesSection tells different limits in the legend', async () => {
 test('ResourcesSection shares no limit that a container lacks', async () => {
   const { container } = await show([two([{ memory: 512 * mib, cpu: 1 }, { cpu: 1 }])]);
   expect(UPlotFake.made.map((c) => c.opts.series.some((s) => s.dash))).toEqual([false, true, false]);
+  // The memory is that of the proxy, which has no limit.
+  expect(captions(container)[0]).toBe('Memory 20 MiB');
   expect(legend(container)).toEqual([
     'checkout-1 / app, limits: 512 MiB',
     'checkout-1 / proxy',

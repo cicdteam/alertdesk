@@ -7,7 +7,7 @@ import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import type { GraphResponse, Series, WindowData } from '../api/types';
 import { formatDuration, formatTime } from '../lib/format';
-import { axisWidth, graphTip, timeTicks } from './graphTip';
+import { axisWidth, graphTip, type SharedAxis, timeTicks } from './graphTip';
 
 // ChartWindow is what a chart draws of a window. A null value is a gap in
 // its line, even where no other line has a point.
@@ -63,11 +63,23 @@ type ChartProps = {
   firing?: GraphResponse['firing'];
   format?: (v: number) => string; // of the values on the axis and under the cursor
   height?: number; // px
+  fromZero?: boolean; // the scale of the values starts at 0
+  shared?: SharedAxis; // the width of the value axis, one with other charts
 };
 
 // Chart draws one window, in the colors of the active theme: drawn again when
 // the theme changes, resized with its container.
-export function Chart({ w, owned, op, threshold, firing, format = num, height = 200 }: ChartProps) {
+export function Chart({
+  w,
+  owned,
+  op,
+  threshold,
+  firing,
+  format = num,
+  height = 200,
+  fromZero = false,
+  shared,
+}: ChartProps) {
   const ref = useRef<HTMLDivElement>(null);
   const theme = useSyncExternalStore(subscribeTheme, currentTheme);
   useEffect(() => {
@@ -172,7 +184,7 @@ export function Chart({ w, owned, op, threshold, firing, format = num, height = 
         legend: { show: false },
         scales: {
           x: { time: true, range: [Date.parse(w.start) / 1000, Date.parse(w.end) / 1000] },
-          ...(onlyZeros && { y: { range: [0, 1] } }),
+          ...((onlyZeros || fromZero) && { y: { range: [0, onlyZeros ? 1 : null] } }),
         },
         axes: [
           {
@@ -183,7 +195,7 @@ export function Chart({ w, owned, op, threshold, firing, format = num, height = 
           {
             ...axis,
             values: (_: uPlot, splits: number[]) => splits.map((v) => format(v)),
-            size: (_: uPlot, labels: string[] | null) => axisWidth(labels),
+            size: (u: uPlot, labels: string[] | null) => shared?.width(u, labels) ?? axisWidth(labels),
             ...(low && { space: 20 }),
           },
         ],
@@ -193,6 +205,7 @@ export function Chart({ w, owned, op, threshold, firing, format = num, height = 
       data,
       el,
     );
+    const leave = shared?.join(u);
     // jsdom has no ResizeObserver.
     const ro =
       typeof ResizeObserver === 'function'
@@ -201,9 +214,10 @@ export function Chart({ w, owned, op, threshold, firing, format = num, height = 
     ro?.observe(el);
     return () => {
       ro?.disconnect();
+      leave?.();
       u.destroy();
     };
-  }, [w, owned, op, threshold, firing, format, height, theme]);
+  }, [w, owned, op, threshold, firing, format, height, fromZero, shared, theme]);
   return <div ref={ref} />;
 }
 
