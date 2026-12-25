@@ -195,8 +195,10 @@ func TestResourcesTroubledContainersFirst(t *testing.T) {
 		{Name: "app", RestartCount: 1},
 		{Name: "batch"},
 	}
+	foreign := withContainers(podView("db-1", true), "db")
+	foreign.Namespace = "billing"
 	// The order holds within a pod: the other pod stays behind.
-	doc := shopDoc(withContainers(podView("api-2", false), "app"), pod)
+	doc := shopDoc(foreign, withContainers(podView("api-2", false), "app"), pod)
 	q := &resourcesQuerierStub{series: containerSeries("api-1/proxy", "api-1/worker", "api-1/app", "api-1/batch", "api-2/app")}
 	b := getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "deployment": "api"}), q)
 	want := []series.Line{
@@ -208,6 +210,15 @@ func TestResourcesTroubledContainersFirst(t *testing.T) {
 	}
 	if d := cmp.Diff(want, b.Lines); d != "" {
 		t.Errorf("lines (-want +got):\n%s", d)
+	}
+	// The pod of another namespace is neither queried nor counted.
+	for _, expr := range q.exprs {
+		if strings.Contains(expr, "db-1") {
+			t.Errorf("expr = %s, want it without db-1", expr)
+		}
+	}
+	if b.Total != len(want) {
+		t.Errorf("total = %d, want %d", b.Total, len(want))
 	}
 }
 
