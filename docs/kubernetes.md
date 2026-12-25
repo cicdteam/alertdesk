@@ -19,7 +19,7 @@ For the `api_url` form, take the token and the CA from the `alertdesk-token` Sec
 
 A cluster without `kubernetes` is listed, but its snapshots end as `skipped`. A kubeconfig that cannot be loaded stops startup.
 
-The ClusterRole reads every namespace, and alert labels choose the pod a snapshot reads (see [Threat model](threat-model.md)). `exclude_namespaces` lists the namespaces of a cluster alertdesk must never read, such as vault and other secret stores: an alert in one of them gets no snapshot (so no pod log and no fields) and no graph, a node's snapshot leaves out its pods there, and a route's backends there are not read.
+The ClusterRole reads every namespace, and alert labels choose the pod a snapshot reads (see [Threat model](threat-model.md)). `exclude_namespaces` lists the namespaces of a cluster alertdesk must never read, such as vault and other secret stores: an alert in one of them gets no snapshot (so no pod log and no fields), no graph and no pod resources, a node's snapshot leaves out its pods there, and a route's backends there are not read.
 
     clusters:
       - name: prod-1

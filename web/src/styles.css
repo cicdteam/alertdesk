@@ -1308,6 +1308,17 @@ button[aria-pressed='true'] {
   border-top: none;
 }
 
+/* The windows of a long alert, each a column of charts, side by side where
+   there is room. */
+@media (width >= 900px) {
+  .chart-windows {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0 1rem;
+  }
+}
+
 .legend {
   display: flex;
   flex-wrap: wrap;

@@ -497,6 +497,29 @@ export type Series = {
   points: [number, number][]; // [unix seconds, value]
 };
 
+// internal/api/resources.go: GET /api/v1/alerts/{id}/resources
+export type ResourcesResponse = {
+  status: 'ok' | 'pending' | 'no_target' | 'not_configured' | 'no_data' | 'error';
+  reason?: string;
+  source?: 'live';
+  firing?: { start: string; end?: string };
+  limits?: { memory?: number; cpu?: number }[]; // by the index of lines; bytes, cores
+  lines?: { pod: string; container: string }[];
+  total?: number; // lines before the cut to 5, those without data too
+  failed?: ('memory' | 'cpu' | 'throttling')[];
+  windows?: ResourceWindow[];
+};
+
+// internal/series/resources.go: a value per line at start, start + step, ...
+export type ResourceWindow = {
+  start: number; // unix seconds
+  end: number;
+  step: number; // seconds
+  memory: (number | null)[][]; // bytes
+  cpu: (number | null)[][]; // cores
+  throttling: (number | null)[][]; // 0-1
+};
+
 // internal/api/logs.go: GET /api/v1/alerts/{id}/logs
 export type LogsResponse = {
   status: 'ok' | 'pending' | 'no_target' | 'not_configured' | 'error';

@@ -8,24 +8,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
-	"strconv"
-	"sync"
 	"time"
-
-	"golang.org/x/sync/singleflight"
 
 	"github.com/cicdteam/alertdesk/internal/series"
 	"github.com/cicdteam/alertdesk/internal/store"
 )
 
 const (
-	graphCacheTTL  = 30 * time.Second
-	graphCacheSize = 1000
-	maxReason      = 512
-	// handlerTimeout bounds the graph and logs handlers below the server's
-	// 60 s WriteTimeout, so a slow backend still gets its error JSON out.
+	maxReason = 512
+	// handlerTimeout bounds the graph, logs and resources handlers below the
+	// server's 60 s WriteTimeout, so a slow backend still gets its error JSON out.
 	handlerTimeout = 50 * time.Second
 )
 
@@ -43,26 +36,14 @@ type graphResponse struct {
 	Graph  *series.Graph     `json:"graph,omitempty"`
 }
 
-type graphEntry struct {
-	resp    graphResponse
-	expires time.Time
-}
-
 type graphHandler struct {
-	rd    Reader
-	d     Deps
-	sf    singleflight.Group // one live query per alert, however many viewers
-	mu    sync.Mutex
-	cache map[int64]graphEntry
-}
-
-type fetched struct {
-	g   series.Graph
-	err error
+	rd     Reader
+	d      Deps
+	graphs live[series.Graph]
 }
 
 func newGraphHandler(rd Reader, d Deps) http.HandlerFunc {
-	return (&graphHandler{rd: rd, d: d, cache: map[int64]graphEntry{}}).serve
+	return (&graphHandler{rd: rd, d: d}).serve
 }
 
 func (h *graphHandler) serve(w http.ResponseWriter, r *http.Request) {
@@ -117,25 +98,20 @@ func (h *graphHandler) respond(ctx context.Context, a store.Alert, m store.Alert
 		base.Firing.End = &a.EndsAt
 	}
 
-	h.mu.Lock()
-	e, hit := h.cache[a.ID]
-	h.mu.Unlock()
-	if hit && now.Before(e.expires) {
-		return e.resp
-	}
-
 	q := h.d.Queriers[a.Cluster]
 	reason := "no metrics source"
 	if q != nil {
-		f := h.fetch(ctx, a, q, rule, now)
+		g, err := h.graphs.get(ctx, a.ID, now, func(ctx context.Context) (series.Graph, bool, error) {
+			g, err := series.Fetch(ctx, q, rule, series.Windows(a.StartsAt, a.EndsAt, now), now)
+			return g, err == nil && !g.Empty(), err
+		})
 		switch {
-		case f.err != nil:
-			reason = cut("tsdb: " + f.err.Error())
-		case f.g.Empty():
+		case err != nil:
+			reason = cut("tsdb: " + err.Error())
+		case g.Empty():
 			reason = "no data in the TSDB for this window"
 		default:
-			base.Source, base.Graph = "live", &f.g
-			h.store(a.ID, graphEntry{resp: base, expires: now.Add(graphCacheTTL)}, now)
+			base.Source, base.Graph = "live", &g
 			return base
 		}
 	}
@@ -163,36 +139,6 @@ func stored(m store.AlertMetrics) *series.Graph {
 		}
 	}
 	return nil
-}
-
-// fetch runs one live query per alert at a time: concurrent viewers share it.
-// The shared query is not cancelled when one viewer leaves; each viewer still
-// stops waiting at its own deadline.
-func (h *graphHandler) fetch(ctx context.Context, a store.Alert, q series.Querier, rule series.AlertRule, now time.Time) fetched {
-	ch := h.sf.DoChan(strconv.FormatInt(a.ID, 10), func() (any, error) {
-		fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), handlerTimeout)
-		defer cancel()
-		g, err := series.Fetch(fctx, q, rule, series.Windows(a.StartsAt, a.EndsAt, now), now)
-		return fetched{g: g, err: err}, nil
-	})
-	select {
-	case <-ctx.Done():
-		return fetched{err: ctx.Err()}
-	case r := <-ch:
-		return r.Val.(fetched)
-	}
-}
-
-// store caches e and drops expired entries, so the cache holds only the
-// graphs of the last 30 s (at most graphCacheSize).
-func (h *graphHandler) store(id int64, e graphEntry, now time.Time) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	maps.DeleteFunc(h.cache, func(_ int64, v graphEntry) bool { return !now.Before(v.expires) })
-	if len(h.cache) >= graphCacheSize {
-		clear(h.cache)
-	}
-	h.cache[id] = e
 }
 
 func cut(s string) string {

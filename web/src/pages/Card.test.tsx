@@ -102,7 +102,7 @@ const calls = { alert: 0, context: 0 };
 type Section = () => Response | Promise<Response>;
 
 // open renders the card at path with the answers for alert 7 and any other
-// routes. Its graph, snapshot and logs never answer unless given.
+// routes. Its graph, resources, snapshot and logs never answer unless given.
 async function open(
   path: string,
   answers: {
@@ -110,6 +110,7 @@ async function open(
     context?: Context;
     state?: 'firing' | 'no_data';
     graph?: Section;
+    resources?: Section;
     snapshot?: Section;
     logs?: Section;
     routes?: Routes;
@@ -129,6 +130,7 @@ async function open(
       return json(200, answers.context ?? context());
     },
     'GET /api/v1/alerts/7/graph': answers.graph ?? pending,
+    'GET /api/v1/alerts/7/resources': answers.resources ?? pending,
     'GET /api/v1/alerts/7/snapshot': answers.snapshot ?? pending,
     'GET /api/v1/alerts/7/logs': answers.logs ?? pending,
     'GET /api/v1/silences': pending,
@@ -602,6 +604,39 @@ test('Card puts the findings first and what else fired last, folded', async () =
   ]);
   const last = container.querySelector('.card')?.lastElementChild;
   expect(last?.querySelector(':scope > details')?.hasAttribute('open')).toBe(false);
+});
+
+test('Card puts the resources of the pods between the graph and the snapshot', async () => {
+  const container = await open('/a/7', {
+    alert: () => json(200, alert({ labels: {}, hint: { pods: 1, waiting: { reason: 'ImagePullBackOff' } } })),
+    resources: () => json(200, { status: 'no_data', lines: [], total: 0, windows: [] }),
+  });
+  const titles = [...container.querySelectorAll('.card h2')].map((h) => h.textContent);
+  expect(titles.slice(1, 4)).toEqual(['Graph', 'Pod resources', 'Snapshot']);
+  expect(screen.getByText('No metrics: the container did not start (ImagePullBackOff)')).toBeTruthy();
+});
+
+// Which pod waits is told by the snapshot, not by the summary of all its pods.
+test("Card tells why the alert's own pod has no metrics, not why another has none", async () => {
+  const p = (name: string, waiting: boolean) => ({
+    namespace: 'shop',
+    name,
+    problem: waiting,
+    containers: [{ name: 'app', ready: !waiting, restart_count: 0, ...(waiting && { state: 'waiting', state_reason: 'ImagePullBackOff' }) }],
+  });
+  const show = (waits: string) => {
+    const pods = ['checkout-1', 'checkout-2'].map((n) => p(n, n === waits));
+    return open('/a/7', {
+      alert: () => json(200, alert({ hint: { pods: 2, waiting: { reason: 'ImagePullBackOff' } } })),
+      resources: () => json(200, { status: 'no_data', lines: [], total: 1, windows: [] }),
+      snapshot: snapshot('ok', { status: 'skipped' }, waits, { status: 'ok', data: { total: 2, pods } }),
+    });
+  };
+  await show('checkout-1');
+  expect(screen.getByText('No metrics of checkout-1: the container did not start (ImagePullBackOff)')).toBeTruthy();
+  cleanup();
+  await show('checkout-2');
+  expect(screen.getByText('No metrics of checkout-1 for this time')).toBeTruthy();
 });
 
 test('Card sets its sections apart as panels and the parts of the snapshot under them', async () => {

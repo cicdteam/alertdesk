@@ -70,6 +70,14 @@ export function waits(h: Summary | undefined, snap: Snap): boolean {
   return !!s?.waiting && !s.restarts;
 }
 
+// notStarted is why the pod of the alert with the summary h never started, if it
+// did not: undefined too while the snapshot does not have that pod, as the summary
+// may tell of another. For an alert that names no pod, why any of them waits.
+export function notStarted(h: Summary | undefined, snap: Snap): string | undefined {
+  const { s, own } = summaryFor(h ?? {}, snap);
+  return (own ? waits(h, snap) : !snap.pod) ? s.waiting?.reason : undefined;
+}
+
 // The findings that are as old as the snapshot; the others are of now.
 const ofSnapshot = new Set(['crash', 'waiting', 'limit', 'deploy', 'endpoints', 'node']);
 

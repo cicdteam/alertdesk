@@ -11,6 +11,7 @@ export default class UPlotFake {
   opts: uPlot.Options;
   data: uPlot.AlignedData;
   destroyed = false;
+  redraws = 0;
 
   constructor(opts: uPlot.Options, data: uPlot.AlignedData) {
     this.opts = opts;
@@ -19,6 +20,10 @@ export default class UPlotFake {
   }
 
   setSize(): void {}
+
+  redraw(): void {
+    this.redraws++;
+  }
 
   destroy(): void {
     this.destroyed = true;

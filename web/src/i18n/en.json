@@ -324,6 +324,23 @@
     "more": "The rule has other conditions too, the graph shows the first one: the alert fires only when they hold as well.",
     "noPoints": "No data for this time"
   },
+  "resources": {
+    "title": "Pod resources",
+    "pending": "Waiting for the snapshot",
+    "memory": "Memory",
+    "cpu": "CPU, cores",
+    "throttling": "CPU throttling",
+    "of": "{{value}} of {{limit}}",
+    "mib": "{{v}}\u00a0MiB",
+    "gib": "{{v}}\u00a0GiB",
+    "limits": "limits: {{list}}",
+    "limit": "limit",
+    "noData": "No metrics for this time",
+    "notStarted": "No metrics: the container did not start ({{reason}})",
+    "ownNotStarted": "No metrics of {{pod}}: the container did not start ({{reason}})",
+    "ownMissing": "No metrics of {{pod}} for this time",
+    "failed": "Could not get the metrics"
+  },
   "logs": {
     "title": "Logs around the start",
     "pending": "Waiting for the snapshot",

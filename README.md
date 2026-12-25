@@ -3,7 +3,7 @@
 alertdesk is a self-hosted web UI for on-call engineers. It collects alerts from many Alertmanagers into one place and keeps the Kubernetes context captured at the moment each alert fired.
 
 - One feed and one dashboard for every cluster: firing alerts by app, chronic and noisy ones, and a cluster that went silent (NO DATA, NO HEARTBEAT).
-- An alert card with what was there when it fired: pods, events, the owning workload and container logs, plus the rule's graph, logs from Elasticsearch, the alert's history and what else fired nearby.
+- An alert card with what was there when it fired: pods, events, the owning workload and container logs, plus the rule's graph, the memory and CPU of its pods, logs from Elasticsearch, the alert's history and what else fired nearby.
 - Silences from the card, with the right to silence given by an LDAP group.
 - No change to Alertmanager: alertdesk polls it; a webhook is optional, for instant delivery.
 - LDAP or Active Directory login, English and Russian, light and dark theme, works on a phone.
