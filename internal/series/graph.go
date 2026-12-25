@@ -39,15 +39,23 @@ type WindowData struct {
 	Window
 	Series []prom.Series `json:"series"`
 	Total  int           `json:"total"` // series returned before the cut to 5
+	// Bound is the threshold over the window, when it is Graph.Bound; nil
+	// unless that is one series.
+	Bound [][2]float64 `json:"bound,omitempty"`
 }
 
-// Graph is stored as alert_metrics.fire / .tail, and served live.
+// Graph is stored as alert_metrics.fire / .tail, and served live. With an Op
+// its series are the left side of the rule's comparison, and the right side
+// is Threshold, a number, or Bound, an expression with its own points.
 type Graph struct {
-	Query     string       `json:"query"`
-	Op        string       `json:"op,omitempty"`
-	Threshold *float64     `json:"threshold,omitempty"`
-	Windows   []WindowData `json:"windows"`
-	TakenAt   time.Time    `json:"taken_at"`
+	Query      string       `json:"query"`
+	Op         string       `json:"op,omitempty"`
+	Threshold  *float64     `json:"threshold,omitempty"`
+	Bound      string       `json:"bound,omitempty"`
+	BoundQuery string       `json:"bound_query,omitempty"`
+	More       bool         `json:"more,omitempty"` // the rule has other conditions too
+	Windows    []WindowData `json:"windows"`
+	TakenAt    time.Time    `json:"taken_at"`
 }
 
 // Empty reports whether no window has a series.
@@ -60,34 +68,55 @@ func (g Graph) Empty() bool {
 	return true
 }
 
-// Fetch queries every window for the rule's left side filtered to the alert's series.
-// It returns ErrRefused, sending nothing, for a rule that check refuses; a rule
-// window over 1h raises the step to at least a tenth of that window. The rule
-// is checked again at the step sent, so a window given in steps ("[Ni]"),
-// which grows with the step, stays within the cap.
+// stepFloor is the least step at which exprs may be sent for wins, or the
+// error of check: a window over 1h in one of them raises it to at least a
+// tenth of that window. They are checked again at the step sent, so a window
+// given in steps ("[Ni]"), which grows with the step, stays within the cap.
+func stepFloor(exprs []string, wins []Window) (time.Duration, error) {
+	var floor time.Duration
+	for _, w := range wins {
+		for _, expr := range exprs {
+			ruleWin, err := check(expr, w.Step)
+			if err != nil {
+				return 0, err
+			}
+			if ruleWin > longRuleWindow {
+				floor = max(floor, (ruleWin/10 + time.Second - 1).Truncate(time.Second))
+			}
+		}
+	}
+	for _, w := range wins {
+		for _, expr := range exprs {
+			if _, err := check(expr, max(w.Step, floor)); err != nil {
+				return 0, err
+			}
+		}
+	}
+	return floor, nil
+}
+
+// Fetch queries every window for the sides of the rule's comparison (see
+// conditionOf) filtered to the alert's series, at a step of stepFloor or more.
+// It returns ErrRefused, sending nothing, when check refuses a side.
 func Fetch(ctx context.Context, q Querier, r AlertRule, wins []Window, now time.Time) (Graph, error) {
 	if len(wins) == 0 {
 		return Graph{}, errors.New("no window")
 	}
-	var minStep time.Duration
-	for _, w := range wins {
-		ruleWin, err := check(r.Expr, w.Step)
-		if err != nil {
-			return Graph{}, err
-		}
-		if ruleWin > longRuleWindow {
-			minStep = max(minStep, (ruleWin/10 + time.Second - 1).Truncate(time.Second))
-		}
+	c := conditionOf(r.Expr, r.SeriesLabels)
+	sent := []string{c.left}
+	if c.right != "" {
+		sent = append(sent, c.right)
 	}
-	for _, w := range wins {
-		if _, err := check(r.Expr, max(w.Step, minStep)); err != nil {
-			return Graph{}, err
-		}
+	minStep, err := stepFloor(sent, wins)
+	if err != nil {
+		return Graph{}, err
 	}
-	left, op, th, ok := Split(r.Expr)
-	g := Graph{Query: Filter(left, r.SeriesLabels), TakenAt: now}
-	if ok {
-		g.Op, g.Threshold = op, &th
+	g := Graph{Query: Filter(c.left, c.leftLabels), Op: c.op, More: c.more, TakenAt: now}
+	switch {
+	case c.right != "":
+		g.Bound, g.BoundQuery = c.right, Filter(c.right, c.rightLabels)
+	case c.op != "":
+		g.Threshold = &c.threshold
 	}
 	for _, w := range wins {
 		w.Step = max(w.Step, minStep)
@@ -104,6 +133,15 @@ func Fetch(ctx context.Context, q Querier, r AlertRule, wins []Window, now time.
 		wd := WindowData{Window: w, Total: len(got), Series: got}
 		if len(got) > maxSeries {
 			wd.Series = got[:maxSeries]
+		}
+		if g.Bound != "" {
+			bound, err := q.QueryRange(ctx, g.BoundQuery, w.Start, w.End, w.Step)
+			if err != nil {
+				return Graph{}, fmt.Errorf("query threshold of window %s: %w", w.Start.Format(time.RFC3339), err)
+			}
+			if len(bound) == 1 {
+				wd.Bound = bound[0].Points
+			}
 		}
 		g.Windows = append(g.Windows, wd)
 	}

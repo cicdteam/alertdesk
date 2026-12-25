@@ -30,11 +30,17 @@ With `snapshot.overrides` on, an `alertdesk_cluster` label moves the snapshot an
 
 `ignore_labels` lists labels the rule evaluator adds to alerts (external labels such as `prometheus` or `cluster`) that the stored series do not have, so alert labels still match series. `alertname`, vmalert's `alertgroup` and the rule's own labels are left out of the series filter without being listed.
 
+The graph draws the value that the rule compares, not the condition: for `a / b > 0.5` the series of `a / b`, with the threshold as a dashed line and the side of it where the condition holds tinted.
+
+- Of conditions joined by `and` or `unless` it draws the first one, and says that there are others.
+- The threshold may be an expression, as in `kube_deployment_spec_replicas > kube_deployment_status_replicas_available`: it is a line of its own points, from a second query for each window. It is left out when it is not exactly one series for the alert.
+- A rule without such a comparison (`or`, `absent(...)`, a comparison inside of a function, `bool`), or with names that need quotes in PromQL next to more than a comparison with a number, is drawn whole, without a threshold.
+
 How alertdesk keeps the load on the TSDB low:
 
 - Only `GET /api/v1/query_range` and `GET /api/v1/rules`: no instant queries, no subqueries, no `series` or `labels` endpoints.
 - A range over 7 h, a step below 10 s, a step below range/1100 or a step over the range is refused before any request (a window-less rollup reads one step, so this bounds it too).
-- The rule's own expression is checked before any request: one that does not parse, has a subquery (also an implicit one such as `rate(sum(x))` or `sum(x) offset 1d`) or reads a range window over 24 h (for example `increase(x[30d])`) or below zero gets no graph, only the rule and the reason. A range window over 1 h raises the step to at least a tenth of that window, so `increase(x[6h])` is queried with a step of 36 m or more; a window shorter than that step is widened back to one step. A window given in steps (MetricsQL `[Ni]`) is measured again at the step actually sent, so one that the raised step would push over 24 h gets no graph either.
+- What the graph draws of the rule's expression is checked before any request: one that does not parse, has a subquery (also an implicit one such as `rate(sum(x))` or `sum(x) offset 1d`) or reads a range window over 24 h (for example `increase(x[30d])`) or below zero gets no graph, only the rule and the reason. A range window over 1 h raises the step to at least a tenth of that window, so `increase(x[6h])` is queried with a step of 36 m or more; a window shorter than that step is widened back to one step. A window given in steps (MetricsQL `[Ni]`) is measured again at the step actually sent, so one that the raised step would push over 24 h gets no graph either.
 - Windows are `[startsAt-30m, now]` while firing and `[startsAt-30m, endsAt+15m]` after; a span over 6 h becomes two windows (`[startsAt-30m, startsAt+1h]` and `[end-1h, end]`). The step is `max(10s, span/500)`.
 - At most 2 concurrent queries per backend per replica (`concurrency`), 15 s timeout, 16 MiB response cap (64 MiB for rules), 5 series kept per window.
 - "Before" and "repeats daily" come from Postgres, never from the TSDB.

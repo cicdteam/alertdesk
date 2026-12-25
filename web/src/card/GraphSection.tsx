@@ -58,15 +58,24 @@ const relations: Record<string, [holds: (v: number, bound: number) => boolean, o
   '!=': [(v, b) => v !== b, '=='],
 };
 
-// compared is v against the threshold of g as it stands: a value back within
-// it, as after the alert, is "0 <= 0", not the "0 > 0" of the rule.
-function compared(v: number, g: Graph): string {
-  if (!g.op || g.threshold === undefined) {
+// compared is v against the threshold as it stands: a value back within it,
+// as after the alert, is "0 <= 0", not the "0 > 0" of the rule.
+function compared(v: number, op?: string, threshold?: number): string {
+  if (!op || threshold === undefined) {
     return num(v);
   }
-  const [holds, opposite] = relations[g.op] ?? [];
-  return `${num(v)} ${holds && opposite && !holds(v, g.threshold) ? opposite : g.op} ${num(g.threshold)}`;
+  const [holds, opposite] = relations[op] ?? [];
+  return `${num(v)} ${holds && opposite && !holds(v, threshold) ? opposite : op} ${num(threshold)}`;
 }
+
+// thresholdAt is the threshold of g at x, a time of the window w.
+function thresholdAt(g: Graph, w: WindowData, x: number): number | undefined {
+  return g.threshold ?? w.bound?.find(([at]) => at === x)?.[1];
+}
+
+// zoneEdge is the end of the value scale up to which the condition op holds
+// from its threshold; none for an equality.
+const zoneEdge = (op?: string) => (op?.startsWith('>') ? 'max' : op?.startsWith('<') ? 'min' : undefined);
 
 // subscribeTheme calls back when the theme of the page changes.
 function subscribeTheme(cb: () => void): () => void {
@@ -80,14 +89,14 @@ const currentTheme = () => document.documentElement.dataset.theme;
 type ChartProps = {
   w: WindowData;
   owned: number; // this many series, first, are the alert's own
-  threshold?: number;
-  bound?: string; // "<op> <threshold>"
+  op?: string;
+  threshold?: number; // else w.bound, if any
   firing?: GraphResponse['firing'];
 };
 
 // Chart draws one window, in the colors of the active theme: drawn again when
 // the theme changes, resized with its container.
-function Chart({ w, owned, threshold, bound, firing }: ChartProps) {
+function Chart({ w, owned, op, threshold, firing }: ChartProps) {
   const ref = useRef<HTMLDivElement>(null);
   const theme = useSyncExternalStore(subscribeTheme, currentTheme);
   useEffect(() => {
@@ -114,29 +123,53 @@ function Chart({ w, owned, threshold, bound, firing }: ChartProps) {
       ...w.series.map((s, i) => ({ label: labelText(s), stroke: color(`--chart-${i + 1}`), width: i < owned ? 2 : 1 })),
     ];
     const data: uPlot.AlignedData = [xs, ...ys];
-    if (threshold !== undefined) {
-      series.push({ label: bound, stroke: fire, dash: [6, 4], width: 1, points: { show: false } });
-      data.push(xs.map(() => threshold));
+    const boundAt = new Map(w.bound);
+    const bounds = threshold !== undefined ? xs.map(() => threshold) : w.bound && xs.map((x) => boundAt.get(x) ?? null);
+    if (bounds) {
+      const edge = zoneEdge(op);
+      series.push({
+        label: op,
+        stroke: fire,
+        dash: [6, 4],
+        width: 1,
+        points: { show: false },
+        ...(edge && { fill: `${fire}1f`, fillTo: (u: uPlot) => u.scales.y?.[edge] ?? 0 }),
+      });
+      data.push(bounds);
     }
-    // The firing interval, shaded over the plot.
-    const shade = (u: uPlot) => {
+    // The firing interval: a strip along the top of the plot (a threshold of 0
+    // is at its bottom), and a line at each end of it that is on the plot.
+    const markFiring = (u: uPlot) => {
       if (!firing) {
         return;
       }
       const end = firing.end ? Date.parse(firing.end) : Date.now();
-      const x0 = Math.max(u.bbox.left, u.valToPos(Date.parse(firing.start) / 1000, 'x', true));
-      const x1 = Math.min(u.bbox.left + u.bbox.width, u.valToPos(end / 1000, 'x', true));
+      const { left, top, width, height } = u.bbox;
+      const from = u.valToPos(Date.parse(firing.start) / 1000, 'x', true);
+      const to = u.valToPos(end / 1000, 'x', true);
+      const [x0, x1] = [Math.max(left, from), Math.min(left + width, to)];
       if (x1 > x0) {
+        const px = window.devicePixelRatio;
         u.ctx.save();
-        u.ctx.globalAlpha = 0.15;
         u.ctx.fillStyle = fire;
-        u.ctx.fillRect(x0, u.bbox.top, x1 - x0, u.bbox.height);
+        u.ctx.fillRect(x0, top, x1 - x0, 4 * px);
+        if (from >= left) {
+          u.ctx.fillRect(x0, top, px, height);
+        }
+        if (firing.end && to <= left + width) {
+          u.ctx.fillRect(x1 - px, top, px, height);
+        }
         u.ctx.restore();
       }
     };
-    // The values under the cursor, the threshold's left out, in a box beside
-    // it; its colors follow the theme from the stylesheet.
+    // The values under the cursor, with a threshold that changes, in a box
+    // beside it; its colors follow the theme from the stylesheet.
     const names = w.series.map((s) => tipName(s, w.series));
+    const told = [...ys];
+    if (threshold === undefined && bounds) {
+      names.push(op ?? '');
+      told.push(bounds);
+    }
     let tip: HTMLDivElement | undefined;
     const showTip = (u: uPlot) => {
       const { idx, left = -1, top = 0 } = u.cursor;
@@ -146,7 +179,7 @@ function Chart({ w, owned, threshold, bound, firing }: ChartProps) {
       if (idx == null || x === undefined) {
         return;
       }
-      tip.textContent = graphTip(x, ys.map((y) => y[idx]), names, num);
+      tip.textContent = graphTip(x, told.map((y) => y[idx]), names, num);
       // Below right of the cursor, or left of it and above it where the plot
       // has no room.
       const room = u.over.clientWidth - left - 12;
@@ -172,7 +205,7 @@ function Chart({ w, owned, threshold, bound, firing }: ChartProps) {
           },
         ],
         series,
-        hooks: { draw: [shade], setCursor: [showTip] },
+        hooks: { draw: [markFiring], setCursor: [showTip] },
       },
       data,
       el,
@@ -187,7 +220,7 @@ function Chart({ w, owned, threshold, bound, firing }: ChartProps) {
       ro?.disconnect();
       u.destroy();
     };
-  }, [w, owned, threshold, bound, firing, theme]);
+  }, [w, owned, op, threshold, firing, theme]);
   return <div ref={ref} />;
 }
 
@@ -210,7 +243,7 @@ function windowTitle(ws: WindowData[], i: number, t: TFunction): string {
 }
 
 // GraphSection draws the left side of the alert's rule around its firing,
-// with the threshold, asking every 5 s while the graph is collected. It
+// against the right one, the threshold, asking every 5 s while the graph is collected. It
 // reports the last value against the threshold, and of when it is, through
 // onValueLine.
 export function GraphSection({
@@ -239,17 +272,21 @@ export function GraphSection({
     });
   }, [g, labelsKey]);
 
-  const bound = g?.op && g.threshold !== undefined ? `${g.op} ${num(g.threshold)}` : undefined;
+  // The threshold as the legend tells it.
+  const bound =
+    g?.op &&
+    `${g.op} ${g.threshold === undefined ? g.bound : num(g.threshold)}${zoneEdge(g.op) ? ` ${t('graph.zone')}` : ''}`;
   // The last two points of the first series of the newest window.
-  const points = windows.at(-1)?.w.series[0]?.points ?? [];
+  const newest = windows.at(-1)?.w;
+  const points = newest?.series[0]?.points ?? [];
   const [last, prev] = [points.at(-1), points.at(-2)];
   const trend = last && prev && last[1] !== prev[1] ? t(last[1] > prev[1] ? 'graph.rising' : 'graph.falling') : '';
   // With its time, not "now": the graph is asked for once, and that of a
   // resolved alert ends with it.
-  const line = g && last
+  const line = g && newest && last
     ? [
         t('graph.at', {
-          value: compared(last[1], g),
+          value: compared(last[1], g.op, thresholdAt(g, newest, last[0])),
           time: formatTime(new Date(last[0] * 1000).toISOString()),
         }),
         trend,
@@ -288,7 +325,7 @@ export function GraphSection({
           </figcaption>
           {w.series.some((s) => s.points.length > 0) ? (
             <>
-              <Chart w={w} owned={owned} threshold={g?.threshold} bound={bound} firing={r?.firing} />
+              <Chart w={w} owned={owned} op={g?.op} threshold={g?.threshold} firing={r?.firing} />
               <ul className="legend">
                 {w.series.map((s, i) => (
                   <li key={i}>
@@ -296,9 +333,9 @@ export function GraphSection({
                     {labelText(s)}
                   </li>
                 ))}
-                {bound && (
+                {bound && (g?.threshold !== undefined || w.bound) && (
                   <li>
-                    <span className="swatch threshold" />
+                    <span className={`swatch threshold${zoneEdge(g?.op) ? ' zone' : ''}`} />
                     {bound}
                   </li>
                 )}
@@ -315,6 +352,7 @@ export function GraphSection({
           )}
         </figure>
       ))}
+      {g?.more && <p className="muted">{t('graph.more')}</p>}
       {(g || r?.rule) && (
         <details>
           <summary>{t('graph.query')}</summary>
@@ -324,6 +362,11 @@ export function GraphSection({
               <pre className="text">
                 <code>{g.query}</code>
               </pre>
+              {g.bound_query && (
+                <pre className="text">
+                  <code>{g.bound_query}</code>
+                </pre>
+              )}
             </>
           )}
           {r?.rule && (

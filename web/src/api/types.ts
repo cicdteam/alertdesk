@@ -473,6 +473,9 @@ export type Graph = {
   query: string;
   op?: string;
   threshold?: number;
+  bound?: string; // the expression that is the threshold instead of a number
+  bound_query?: string;
+  more?: boolean; // the rule has other conditions too
   windows: WindowData[];
   taken_at: string;
 };
@@ -483,6 +486,7 @@ export type WindowData = {
   step: number; // nanoseconds
   series: Series[];
   total: number; // series before the cut to 5
+  bound?: [number, number][]; // points of the threshold that is an expression
 };
 
 // internal/prom/client.go

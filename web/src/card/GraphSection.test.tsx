@@ -74,6 +74,19 @@ async function show() {
   return { lines, container: r.container };
 }
 
+// firingRects is what a chart of 14:18 - 15:00 fills over its plot, 10 px a
+// minute.
+function firingRects(opts?: uPlot.Options): number[][] {
+  const rects: number[][] = [];
+  const u = {
+    bbox: { left: 0, top: 0, width: 420, height: 100 },
+    valToPos: (v: number) => (v - sec('14:18')) / 6,
+    ctx: { save() {}, restore() {}, fillRect: (...r: number[]) => rects.push(r) },
+  };
+  opts?.hooks?.draw?.forEach((h) => h?.(u as unknown as uPlot));
+  return rects;
+}
+
 beforeEach(async () => {
   await initI18n('en');
   UPlotFake.made = [];
@@ -96,7 +109,7 @@ test('GraphSection draws a chart per window once the graph is collected', async 
     undefined,
     'namespace="shop", pod="checkout-2"',
     'namespace="shop", pod="checkout-1"',
-    '> 0.5',
+    '>',
   ]);
   expect(opts?.series[3]?.dash).toEqual([6, 4]);
   const x = [sec('14:50'), sec('14:50') + 30, sec('14:51')];
@@ -105,18 +118,91 @@ test('GraphSection draws a chart per window once the graph is collected', async 
   expect(screen.getAllByText('namespace="shop", pod="checkout-2"')).toHaveLength(2); // the legends
   expect(screen.getByText('rate(http_errors_total[5m]) > 0.5')).toBeTruthy();
 
-  // The firing interval, 14:48 to now, shaded over the plot of 14:18 - 15:00.
-  const rects: number[][] = [];
-  const u = {
-    bbox: { left: 0, top: 0, width: 420, height: 100 },
-    valToPos: (v: number) => (v - sec('14:18')) / 6, // 10 px a minute
-    ctx: { save() {}, restore() {}, fillRect: (...r: number[]) => rects.push(r) },
-  };
-  opts?.hooks?.draw?.forEach((h) => h?.(u as unknown as uPlot));
-  expect(rects).toEqual([[300, 0, 120, 100]]);
+  // The firing interval, 14:48 to now, on the plot of 14:18 - 15:00: a strip
+  // along the top and a line at its start.
+  expect(firingRects(opts)).toEqual([
+    [300, 0, 120, 4],
+    [300, 0, 1, 100],
+  ]);
 
   await tick(15_000);
   expect(calls()).toBe(2);
+});
+
+test('GraphSection marks the end of a firing too, and no edge outside of the plot', async () => {
+  const g = graph([win('14:18', '15:00', [own])]);
+  answers({ ...g, firing: { start: '2026-12-18T14:48:00Z', end: '2026-12-18T14:58:00Z' } });
+  await show();
+  expect(firingRects(UPlotFake.made[0]?.opts)).toEqual([
+    [300, 0, 100, 4],
+    [300, 0, 1, 100],
+    [399, 0, 1, 100],
+  ]);
+  cleanup();
+  answers({ ...g, firing: { start: '2026-12-18T10:00:00Z' } });
+  await show();
+  expect(firingRects(UPlotFake.made[1]?.opts)).toEqual([[0, 0, 420, 4]]);
+});
+
+// The side of the threshold where the condition holds is filled: up to the
+// top of the scale, down to its bottom, none for an equality.
+test('GraphSection tints the side of the threshold that fires', async () => {
+  const u = { scales: { y: { min: -1, max: 9 } } } as unknown as uPlot;
+  const cases: [string, number | undefined][] = [
+    ['>', 9],
+    ['>=', 9],
+    ['<', -1],
+    ['<=', -1],
+    ['==', undefined],
+    ['!=', undefined],
+  ];
+  for (const [op, to] of cases) {
+    const g = graph([win('14:18', '15:00', [own])]);
+    answers({ ...g, graph: g.graph && { ...g.graph, op } });
+    const { container } = await show();
+    const s = UPlotFake.made.at(-1)?.opts.series[2];
+    const fillTo = s?.fillTo as ((u: uPlot) => number) | undefined;
+    expect([op, fillTo?.(u), Boolean(s?.fill)]).toEqual([op, to, to !== undefined]);
+    expect([op, container.querySelector('.swatch.threshold')?.closest('li')?.textContent]).toEqual([
+      op,
+      to === undefined ? `${op} 0.5` : `${op} 0.5 (tinted - the condition holds)`,
+    ]);
+    cleanup();
+  }
+});
+
+// want > have: the threshold is a line of its own points.
+test('GraphSection draws a threshold that changes and compares with it', async () => {
+  const want: Series = { labels: { pod: 'checkout-2' }, points: [[sec('14:50'), 3], [sec('14:51'), 3]] };
+  const g = graph([{ ...win('14:18', '15:00', [want]), bound: [[sec('14:50'), 2], [sec('14:51'), 1]] }]);
+  answers({
+    ...g,
+    graph: g.graph && { ...g.graph, threshold: undefined, bound: 'have{job="ksm"}', bound_query: '(have) and x', more: true },
+  });
+  const { lines } = await show();
+  const chart = UPlotFake.made[0];
+  expect(chart?.data).toEqual([[sec('14:50'), sec('14:51')], [3, 3], [2, 1]]);
+  expect(chart?.opts.series[2]?.dash).toEqual([6, 4]);
+  expect(lines.at(-1)).toBe('3 > 1 at 14:51');
+  expect(screen.getByText('> have{job="ksm"} (tinted - the condition holds)')).toBeTruthy();
+  expect(screen.getByText('(have) and x')).toBeTruthy();
+  expect(screen.getByText(/^The rule has other conditions too/)).toBeTruthy();
+
+  const over = document.createElement('div');
+  const u = { over, cursor: { idx: 1, left: 50, top: 20 } } as unknown as uPlot;
+  chart?.opts.hooks?.setCursor?.forEach((h) => h?.(u));
+  expect(over.textContent).toBe('14:51:00 | 3 | > 1');
+});
+
+// The server found no one series for it.
+test('GraphSection draws the values alone in a window without its threshold', async () => {
+  const g = graph([win('14:18', '15:00', [own])]);
+  answers({ ...g, graph: g.graph && { ...g.graph, threshold: undefined, bound: 'have' } });
+  const { container, lines } = await show();
+  expect(UPlotFake.made[0]?.data).toHaveLength(2);
+  expect(container.querySelector('.swatch.threshold')).toBe(null);
+  expect(lines.at(-1)).toBe('0.9 at 14:50, rising');
+  expect(screen.queryByText(/^The rule has other conditions too/)).toBe(null);
 });
 
 test('GraphSection labels the value axis in short numbers', async () => {
@@ -279,10 +365,10 @@ test('GraphSection offers a retry when its request fails', async () => {
   expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
 });
 
-test('GraphSection tells the shaded firing time in its legend', async () => {
+test('GraphSection tells the firing time in its legend', async () => {
   answers(graph([win('14:18', '15:00', [own])]));
   const { container } = await show();
-  const item = screen.getByText('red - firing time');
+  const item = screen.getByText('firing time');
   expect(item.tagName).toBe('LI');
   expect(item.querySelector('.swatch.fire')).toBeTruthy();
   expect(container.querySelectorAll('.legend li')).toHaveLength(3);

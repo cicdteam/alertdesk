@@ -311,7 +311,9 @@
     "at": "{{value}} at {{time}}",
     "rising": "rising",
     "falling": "falling",
-    "fireBand": "red - firing time",
+    "fireBand": "firing time",
+    "zone": "(tinted - the condition holds)",
+    "more": "The rule has other conditions too, the graph shows the first one: the alert fires only when they hold as well.",
     "noPoints": "No data for this time"
   },
   "logs": {
