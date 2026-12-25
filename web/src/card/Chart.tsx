@@ -115,12 +115,16 @@ export function Chart({
     });
     const series: uPlot.Series[] = [
       {},
-      ...w.series.map((s, i) => ({
-        label: labelText(s),
-        stroke: color(`--chart-${i + 1}`),
-        width: i < owned ? 2 : 1,
-        ...(markLone && { points: { filter: loneValues(ys[i] ?? []) } }),
-      })),
+      ...w.series.map((s, i) => {
+        const stroke = color(`--chart-${i + 1}`);
+        return {
+          label: labelText(s),
+          stroke,
+          width: i < owned ? 2 : 1,
+          // uPlot fills points white, in the dark theme too.
+          ...(markLone && { points: { filter: loneValues(ys[i] ?? []), fill: stroke } }),
+        };
+      }),
     ];
     const data: uPlot.AlignedData = [xs, ...ys];
     const boundAt = new Map(w.bound);

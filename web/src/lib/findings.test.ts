@@ -7,7 +7,7 @@ import type { Alert, Container, Context, LogView, PodsView, PodView } from '../a
 import { initI18n } from '../i18n';
 import { makeAlert } from '../test/alert';
 import { own } from './feed';
-import { findings, fromSnapshot, logTail, usually, waits } from './findings';
+import { findings, fromSnapshot, logTail, notStarted, usually, waits } from './findings';
 
 const startsAt = '2026-12-18T14:48:00Z';
 
@@ -294,6 +294,29 @@ test("waits looks at the alert's own pod before all the pods of the summary", ()
   expect(waits({ pods: 2, waiting }, {})).toBe(true);
   expect(waits({ pods: 2 }, {})).toBe(false);
   expect(waits(undefined, {})).toBe(false);
+});
+
+test("notStarted takes the reason from the alert's own pod alone", () => {
+  const waiting = { reason: 'ContainerCreating' };
+  const pods: PodsView = {
+    total: 3,
+    pods: [
+      pod('checkout-1', 0, { state: 'waiting', state_reason: 'ImagePullBackOff' }),
+      pod('checkout-2', 0),
+      pod('checkout-3', 4, { state: 'waiting', state_reason: 'ImagePullBackOff' }),
+    ],
+  };
+  const h = { pods: 3, restarts: 4, waiting };
+  expect(notStarted(h, { pods, pod: 'checkout-1' })).toBe('ImagePullBackOff');
+  // Another pod waits: the own one runs, ran before, is gone, or is not loaded yet.
+  expect(notStarted(h, { pods, pod: 'checkout-2' })).toBe(undefined);
+  expect(notStarted(h, { pods, pod: 'checkout-3' })).toBe(undefined);
+  expect(notStarted(h, { pods, pod: 'checkout-9' })).toBe(undefined);
+  expect(notStarted(h, { pod: 'checkout-1' })).toBe(undefined);
+  // The alert names no pod.
+  expect(notStarted(h, { pods })).toBe('ContainerCreating');
+  expect(notStarted({ pods: 3 }, { pods })).toBe(undefined);
+  expect(notStarted(undefined, {})).toBe(undefined);
 });
 
 test('findings says a firing alert without a silence is not silenced', () => {

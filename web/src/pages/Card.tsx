@@ -17,6 +17,7 @@ import { Freshness, LoadFailed } from '../components/Freshness';
 import { allKey } from '../i18n';
 import { own } from '../lib/feed';
 import { feedUrl } from '../lib/feedUrl';
+import { notStarted } from '../lib/findings';
 import { useClusterStates } from '../lib/useClusterStates';
 import { usePoll } from '../lib/usePoll';
 import { useSession } from '../session';
@@ -124,7 +125,7 @@ function CardBody({ id }: { id: string }) {
       />
       {!ctx.data && ctx.error && <LoadFailed onRetry={ctx.reload} />}
       <GraphSection id={a.id} labels={a.labels} onValueLine={setValueLine} />
-      <ResourcesSection id={a.id} waiting={a.hint?.waiting?.reason} />
+      <ResourcesSection id={a.id} pod={about.pod} waiting={notStarted(a.hint, { pods: snapshot?.pods, pod: about.pod })} />
       <SnapshotSection
         id={a.id}
         labels={a.labels}

@@ -63,7 +63,7 @@ async function tick(ms: number) {
 
 // show renders the section with rs as its answers, the last one again and
 // again, and returns its container and the request counter.
-async function show(rs: (ResourcesResponse | (() => Response))[], waiting?: string) {
+async function show(rs: (ResourcesResponse | (() => Response))[], about: { pod?: string; waiting?: string } = {}) {
   let calls = 0;
   fetchStub({
     'GET /api/v1/alerts/7/resources': () => {
@@ -71,7 +71,7 @@ async function show(rs: (ResourcesResponse | (() => Response))[], waiting?: stri
       return typeof r === 'function' ? r() : json(200, r);
     },
   });
-  const { container } = render(<ResourcesSection id={7} waiting={waiting} />);
+  const { container } = render(<ResourcesSection id={7} {...about} />);
   await tick(0);
   return { container, calls: () => calls };
 }
@@ -169,6 +169,7 @@ test('ResourcesSection names the values under the cursor as its legend does', as
 // uPlot draws no line for a value between two gaps and marks no points this
 // dense: a container that lives for one sample would not be there.
 test('ResourcesSection marks the values that have no line', async () => {
+  colorCharts();
   const run = 487 * mib;
   const points = (row: (number | null)[]) => win('14:00', { end: sec('14:00') + 60 * (row.length - 1), memory: [row] });
   const cases: [(number | null)[], number[]][] = [
@@ -178,8 +179,9 @@ test('ResourcesSection marks the values that have no line', async () => {
   ];
   for (const [row, marked] of cases) {
     await show([resources({ windows: [points(row)] })]);
-    const filter = UPlotFake.made.at(-3)?.opts.series[1]?.points?.filter;
-    expect([row, filter]).toEqual([row, marked]);
+    const marks = UPlotFake.made.at(-3)?.opts.series[1]?.points;
+    // Filled as the line is drawn: uPlot fills them white otherwise.
+    expect([row, marks]).toEqual([row, { filter: marked, fill: '--chart-1' }]);
     cleanup();
   }
 });
@@ -228,7 +230,7 @@ test('ResourcesSection gives the value axes of its charts the widest width', asy
 test('ResourcesSection draws GiB from 1024 MiB on', async () => {
   const { container } = await show([resources({ limits: [{ memory: 2048 * mib }] })]);
   expect(UPlotFake.made[0]?.data.slice(1)).toEqual([[0.25, 0.5], [2, 2]]);
-  expect(captions(container)[0]).toBe('Memory 0.5 GiB of 2 GiB');
+  expect(captions(container)[0]).toBe('Memory 512 MiB of 2 GiB');
 });
 
 test('ResourcesSection draws GiB for a large value without a limit', async () => {
@@ -236,23 +238,31 @@ test('ResourcesSection draws GiB for a large value without a limit', async () =>
     resources({ limits: [{}], windows: [win('14:58', { memory: [[1024 * mib, 512 * mib]] })] }),
   ]);
   expect(UPlotFake.made[0]?.data.slice(1)).toEqual([[1, 0.5]]);
-  expect(captions(container)[0]).toBe('Memory 0.5 GiB');
+  expect(captions(container)[0]).toBe('Memory 512 MiB');
   expect(legend(container)).toEqual(['checkout-1 / app', 'firing time']);
 });
 
-// The sidecar takes the chart to GiB: the caption of the app stays in MiB.
-test('ResourcesSection tells a value in the unit of its limit', async () => {
-  const both = (limit: number, v: number) => ({
-    ...two([{ memory: limit * mib }, { memory: 2048 * mib }]),
-    windows: [win('14:58', { memory: [[v * mib, v * mib], [1024 * mib, 1024 * mib]], cpu: [[1, 1], [1, 1]] })],
-  });
-  let { container } = await show([both(512, 505)]);
-  expect(captions(container)[0]).toBe('Memory 505 MiB of 512 MiB');
-  expect(ticks(UPlotFake.made[0], 0.5)).toBe('0.5 GiB');
-  expect(UPlotFake.made[0]?.data[3]).toEqual([0.5, 0.5]);
-  cleanup();
-  ({ container } = await show([both(64, 63)]));
-  expect(captions(container)[0]).toBe('Memory 63 MiB of 64 MiB');
+// The sidecar takes the chart to GiB: the caption of the app does not follow.
+test('ResourcesSection tells a value and its limit each in the unit it reads well in', async () => {
+  const cases: [value: number, limit: number, caption: string][] = [
+    [505, 512, 'Memory 505 MiB of 512 MiB'],
+    [20, 1024, 'Memory 20 MiB of 1 GiB'],
+    [1536, 2048, 'Memory 1.5 GiB of 2 GiB'],
+    // Killed above its limit.
+    [1024, 512, 'Memory 1 GiB of 512 MiB'],
+  ];
+  for (const [v, limit, caption] of cases) {
+    const { container } = await show([
+      {
+        ...two([{ memory: limit * mib }, { memory: 2048 * mib }]),
+        windows: [win('14:58', { memory: [[v * mib, v * mib], [1024 * mib, 1024 * mib]], cpu: [[1, 1], [1, 1]] })],
+      },
+    ]);
+    expect(captions(container)[0]).toBe(caption);
+    const memory = UPlotFake.made.at(-3);
+    expect([ticks(memory, 0.5), memory?.data[3]]).toEqual(['0.5 GiB', [limit / 1024, limit / 1024]]);
+    cleanup();
+  }
 });
 
 // Each window draws the limit of the line its caption is of.
@@ -290,7 +300,7 @@ test('ResourcesSection draws the own limit of the captioned line when limits dif
   ]);
   expect(UPlotFake.made.map(dashed)).toEqual([[1, '--chart-2'], [0.5, '--chart-1'], undefined]);
   // Each caption is of the first line with a value, against its own limit.
-  expect(captions(container).slice(0, 2)).toEqual(['Memory 0.0195 GiB of 1 GiB', 'CPU, cores 0.2 of 0.5']);
+  expect(captions(container).slice(0, 2)).toEqual(['Memory 20 MiB of 1 GiB', 'CPU, cores 0.2 of 0.5']);
   const swatches = screen.getAllByRole<HTMLElement>('img');
   expect(swatches.map((s) => [s.getAttribute('aria-label'), s.style.borderColor])).toEqual([
     ['checkout-1 / proxy', 'var(--chart-2)'],
@@ -366,11 +376,36 @@ test('ResourcesSection waits for the snapshot', async () => {
 
 test('ResourcesSection says why there are no metrics', async () => {
   const none = resources({ status: 'no_data', lines: [], limits: undefined, total: 0 });
-  const { container } = await show([none], 'ImagePullBackOff');
+  const { container } = await show([none], { waiting: 'ImagePullBackOff' });
   expect(screen.getByText('No metrics: the container did not start (ImagePullBackOff)')).toBeTruthy();
   expect(container.querySelector('figure, .legend')).toBe(null);
   await show([none]);
   expect(screen.getByText('No metrics for this time')).toBeTruthy();
+});
+
+// The numbers of a neighbor are not to be read as those of the alert's pod.
+test("ResourcesSection says that the alert's own pod has no metrics", async () => {
+  const text = (c: HTMLElement) => c.querySelector('section > p')?.textContent;
+  const own = { pod: 'checkout-2' };
+  let { container } = await show([resources()], { ...own, waiting: 'ImagePullBackOff' });
+  expect(text(container)).toBe('No metrics of checkout-2: the container did not start (ImagePullBackOff)');
+  expect(captions(container)[0]).toBe('Memory 512 MiB of 512 MiB');
+  // One line, yet each caption names it.
+  const names = () => screen.queryAllByRole('img').map((s) => s.getAttribute('aria-label'));
+  expect(names()).toEqual(Array(3).fill('checkout-1 / app'));
+  cleanup();
+
+  ({ container } = await show([resources()], own));
+  expect(text(container)).toBe('No metrics of checkout-2, the charts are of its neighbors');
+  expect(names()).toHaveLength(3);
+  cleanup();
+
+  // It has a line, or the alert names no pod.
+  for (const about of [{ pod: 'checkout-1', waiting: 'ImagePullBackOff' }, { waiting: 'ImagePullBackOff' }]) {
+    ({ container } = await show([resources()], about));
+    expect([text(container), names()]).toEqual([undefined, []]);
+    cleanup();
+  }
 });
 
 test('ResourcesSection is not there without pods', async () => {

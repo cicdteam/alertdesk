@@ -63,11 +63,13 @@ function lastOf(r: ResourcesResponse, name: Name, rows: (number | null)[][]): La
 const isShared = (r: ResourcesResponse, name: Name) =>
   (r.limits ?? []).every((_, i) => limitOf(r, name, i) === limitOf(r, name, 0));
 
-// caption is l as text, in the unit its limit reads well in, or in that of
-// the chart for a line without one.
+// caption is l as text, the value and the limit each in the unit it reads well
+// in: the chart may be in GiB for the sake of another line.
 function caption({ name, unit }: Resource, { value, limit }: Last, t: TFunction): string {
-  const { size, format } = name === 'memory' && limit !== undefined ? memoryUnit(limit, t) : unit;
-  const text = (v: number) => format(v / size, captionDigits);
+  const text = (v: number) => {
+    const { size, format } = name === 'memory' ? memoryUnit(v, t) : unit;
+    return format(v / size, captionDigits);
+  };
   return limit === undefined ? text(value) : t('resources.of', { value: text(value), limit: text(limit) });
 }
 
@@ -127,8 +129,10 @@ function resources(r: ResourcesResponse, t: TFunction): Resource[] {
 // ResourcesSection draws the memory, CPU and CPU throttling of the alert's
 // pods against their limits, asking every 5 s while the snapshot, which names
 // the pods, is taken. It is not there until the first answer, nor for an alert
-// without pods or metrics. waiting is why a container has not started.
-export function ResourcesSection({ id, waiting }: { id: number; waiting?: string }) {
+// without pods or metrics. When pod, which the alert is about, has no line, it
+// says so: the charts are of its neighbors alone. waiting is why that pod, or
+// for an alert that names none any pod, has not started.
+export function ResourcesSection({ id, pod, waiting }: { id: number; pod?: string; waiting?: string }) {
   const { t } = useTranslation();
   const p = usePoll<ResourcesResponse>(`/api/v1/alerts/${id}/resources`, {
     intervalMs: 5000,
@@ -143,6 +147,7 @@ export function ResourcesSection({ id, waiting }: { id: number; waiting?: string
     return null;
   }
   const { lines = [], total = 0 } = r ?? {};
+  const missing = !!pod && !lines.some((l) => l.pod === pod);
   const windows = drawn[0]?.windows.map((x) => x.w) ?? [];
   // The charts that draw the limit of all lines, and that of line i alone.
   const drawsLimit = (shared: boolean, i?: number) =>
@@ -167,12 +172,19 @@ export function ResourcesSection({ id, waiting }: { id: number; waiting?: string
       )}
       {r && drawn.length > 0 && (
         <>
+          {missing && (
+            <p>
+              {waiting
+                ? t('resources.ownNotStarted', { pod, reason: waiting })
+                : t('resources.ownMissing', { pod })}
+            </p>
+          )}
           <div className="chart-windows">
             {windows.map((w, i) => (
               <div key={w.start}>
                 <p className="line">{windowTitle(windows, i, t)}</p>
                 {drawn.map((c) => (
-                  <ResourceChart key={c.name} c={c} i={i} r={r} axis={axis} />
+                  <ResourceChart key={c.name} c={c} i={i} r={r} named={missing || lines.length > 1} axis={axis} />
                 ))}
               </div>
             ))}
@@ -217,9 +229,21 @@ export function ResourcesSection({ id, waiting }: { id: number; waiting?: string
 }
 
 // ResourceChart is window i of c under its last value as text, with the swatch
-// of the line it is of when there are others. The limit of that line is
+// of the line it is of when named. The limit of that line is
 // dashed: red when it is that of all lines, else in the color of the line.
-function ResourceChart({ c, i, r, axis }: { c: Resource; i: number; r: ResourcesResponse; axis: SharedAxis }) {
+function ResourceChart({
+  c,
+  i,
+  r,
+  named,
+  axis,
+}: {
+  c: Resource;
+  i: number;
+  r: ResourcesResponse;
+  named: boolean; // the caption can be taken for that of another container
+  axis: SharedAxis;
+}) {
   const { t } = useTranslation();
   const { w, last } = c.windows[i] ?? {};
   const line = last && r.lines?.[last.line];
@@ -230,7 +254,7 @@ function ResourceChart({ c, i, r, axis }: { c: Resource; i: number; r: Resources
         <span>{t(`resources.${c.name}`)}</span>
         {last && (
           <span>
-            {line && r.lines && r.lines.length > 1 && (
+            {line && named && (
               <span className="swatch" role="img" aria-label={lineName(line)} style={{ borderColor: `var(${color})` }} />
             )}
             <strong>{caption(c, last, t)}</strong>
