@@ -61,7 +61,7 @@ These four metrics come from cAdvisor in the kubelet (`/metrics/cadvisor`) and m
 
 cAdvisor sends its own timestamps, for which Prometheus writes no staleness marker unless the scrape has `track_timestamps_staleness: true`. Without it the lines of a container that dies often can run on for 5 minutes after each death and so hide a restart.
 
-- At most 5 containers are drawn: those of the pod the labels name, then of the snapshot's pods with problems, then of its other pods, all in one namespace. When the labels name a container of that pod, only containers of that name are; otherwise the containers of a pod that were not ready stand first, then those that had restarted.
+- At most 5 containers are drawn: when the labels name a pod, those of that pod alone, without its neighbors; else those of the snapshot's pods with problems, then of its other pods, all in one namespace. When the labels name a container of that pod too, it is the only one; otherwise the containers of a pod that were not ready stand first, then those that had restarted.
 - The limits are those in the snapshot. A pod that only the labels name, as in a cluster without `kubernetes`, is drawn without limits.
 - There is no such section for an alert without pods, such as one about a node, for a namespace in `exclude_namespaces`, and for a Gateway API route whose backends are in another namespace (it has no pod logs either).
 - Nothing of it is stored with the alert: once the TSDB retention has passed, there are no charts.
