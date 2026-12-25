@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Andrei Taranik
 
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { expect, test, vi } from 'vitest';
@@ -70,6 +70,33 @@ test('App links to the source code on GitHub', async () => {
     'noopener noreferrer',
   ]);
   expect(link.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+});
+
+// A release links to its page, a build between releases names its commit.
+test('App tells its version beside the GitHub mark', async () => {
+  await initI18n('ru');
+  const cases: [string, string | undefined][] = [
+    ['0.3.1', 'https://github.com/cicdteam/alertdesk/releases/tag/v0.3.1'],
+    ['v0.4.0-rc.1', 'https://github.com/cicdteam/alertdesk/releases/tag/v0.4.0-rc.1'],
+    ['v0.3.1-4-g6cd2f50', undefined],
+    ['v0.3.1-dirty', undefined],
+    ['dev', undefined],
+  ];
+  for (const [version, href] of cases) {
+    fetchStub({
+      ...signedIn,
+      'GET /api/v1/settings': () => json(200, { severity_order: [], version }),
+      'GET /api/v1/dashboard': pending,
+    });
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <App />
+      </MemoryRouter>,
+    );
+    const el = await screen.findByText(version);
+    expect([version, el.getAttribute('href') ?? undefined, el.title]).toEqual([version, href, `Версия ${version}`]);
+    cleanup();
+  }
 });
 
 // A lost page says so and leads home.

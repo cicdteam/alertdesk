@@ -26,6 +26,7 @@ export type Settings = {
   unstored_alertnames?: string[];
   reporter_containers?: string[];
   max_silence?: string;
+  version?: string; // of the server: "0.3.1", or "v0.3.1-4-g6cd2f50" between releases
 };
 
 // internal/snapshot/summary.go: the snapshot hint of an alert or a row.

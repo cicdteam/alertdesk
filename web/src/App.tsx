@@ -83,6 +83,31 @@ function SourceLink() {
   );
 }
 
+// Version is that of the server; a release links to its page.
+function Version() {
+  const { t } = useTranslation();
+  const { version } = useSession().settings;
+  if (!version) {
+    return null;
+  }
+  const label = { className: 'version wide-only', title: t('version', { version }) };
+  // Between releases git adds the number of commits and the last of them.
+  const release = /^v?(\d+\.\d+\.\d+.*)$/.exec(version)?.[1];
+  if (!release || /-g[0-9a-f]+$|-dirty$/.test(release)) {
+    return <span {...label}>{version}</span>;
+  }
+  return (
+    <a
+      {...label}
+      href={`https://github.com/cicdteam/alertdesk/releases/tag/v${release}`}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {version}
+    </a>
+  );
+}
+
 function LanguageToggle() {
   const { t, i18n } = useTranslation();
   const next = i18n.language === 'ru' ? 'en' : 'ru';
@@ -181,6 +206,7 @@ function Shell() {
         <div className="controls">
           <User />
           <SourceLink />
+          <Version />
           <ThemeToggle />
           <LanguageToggle />
         </div>

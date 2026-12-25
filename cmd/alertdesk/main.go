@@ -222,7 +222,7 @@ func newBackends(cfg *config.Config, st *store.Store, reg prometheus.Registerer)
 	if err != nil {
 		return api.Deps{}, nil, nil, err
 	}
-	deps := api.Deps{Now: time.Now, Queriers: queriers, Silences: sc, MaxSilence: cfg.Silences.MaxDuration}
+	deps := api.Deps{Now: time.Now, Queriers: queriers, Silences: sc, MaxSilence: cfg.Silences.MaxDuration, Version: version}
 	if cfg.Logs != nil {
 		es, err := logs.NewElastic(cfg.Logs, clusterNames(cfg))
 		if err != nil {

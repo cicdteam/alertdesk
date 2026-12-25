@@ -13,6 +13,7 @@
     "silences": "Заглушено"
   },
   "source": "Исходный код на GitHub",
+  "version": "Версия {{version}}",
   "theme": {
     "toDark": "Тёмная тема",
     "toLight": "Светлая тема"

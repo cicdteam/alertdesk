@@ -13,6 +13,7 @@
     "silences": "Silences"
   },
   "source": "Source code on GitHub",
+  "version": "Version {{version}}",
   "theme": {
     "toDark": "Dark theme",
     "toLight": "Light theme"
