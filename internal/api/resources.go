@@ -126,31 +126,26 @@ func (h *resourcesHandler) respond(ctx context.Context, a store.Alert) (resource
 	return resp, nil
 }
 
-// resourcePods is the pod the alert's labels name, then the problem pods of
-// the snapshot, then its others, all of one namespace. The snapshot's focus
-// does not count: a shared snapshot may be of another alert's pod.
+// resourcePods is the pod the alert's labels name, alone: its neighbors, such as
+// those of a DaemonSet on other nodes, tell nothing about it. For another target
+// it is the pods of the snapshot in its namespace, those with problems first.
 func resourcePods(pl snapshot.Plan, doc snapshot.Document) (namespace string, pods []snapshot.PodView) {
-	namespace = doc.Target.Namespace
-	own := pl.Kind == snapshot.TargetPod
-	if own {
-		namespace = pl.Namespace
+	all := doc.Pods.Data.Pods
+	if pl.Kind == snapshot.TargetPod {
+		i := slices.IndexFunc(all, func(p snapshot.PodView) bool { return p.Namespace == pl.Namespace && p.Name == pl.Name })
+		if i < 0 { // not in the snapshot
+			return pl.Namespace, []snapshot.PodView{{Pod: kube.Pod{Namespace: pl.Namespace, Name: pl.Name}}}
+		}
+		return pl.Namespace, all[i : i+1]
 	}
-	add := func(want func(snapshot.PodView) bool) {
-		for _, p := range doc.Pods.Data.Pods {
-			known := slices.ContainsFunc(pods, func(o snapshot.PodView) bool { return o.Name == p.Name })
-			if p.Namespace == namespace && !known && want(p) {
+	namespace = doc.Target.Namespace
+	for _, problem := range []bool{true, false} {
+		for _, p := range all {
+			if p.Namespace == namespace && p.Problem == problem {
 				pods = append(pods, p)
 			}
 		}
 	}
-	if own {
-		add(func(p snapshot.PodView) bool { return p.Name == pl.Name })
-		if len(pods) == 0 { // not in the snapshot
-			pods = append(pods, snapshot.PodView{Pod: kube.Pod{Namespace: namespace, Name: pl.Name}})
-		}
-	}
-	add(func(p snapshot.PodView) bool { return p.Problem })
-	add(func(snapshot.PodView) bool { return true })
 	return namespace, pods
 }
 

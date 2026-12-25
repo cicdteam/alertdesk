@@ -118,29 +118,70 @@ func getResources(t *testing.T, r *readerFake, q series.Querier) resourcesBody {
 	return b
 }
 
-// A shared snapshot may be of another alert's pod: its focus is not put first.
-func TestResourcesOwnPodFirst(t *testing.T) {
-	other := podView("db-1", true)
-	other.Namespace = "billing"
-	doc := shopDoc(other, podView("api-3", false), podView("api-1", true), podView("api-2", false))
-	doc.Target.Focus = "api-2"
-	q := &resourcesQuerierStub{series: containerSeries("api-9/app")}
-	getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "pod": "api-9", "container": "app"}), q)
-	if len(q.exprs) != 3 {
-		t.Fatalf("queries = %d, want 3", len(q.exprs))
-	}
-	if want := `namespace="shop",pod=~"api-9|api-1|api-3|api-2",container=~"app"`; !strings.Contains(q.exprs[0], want) {
-		t.Errorf("expr = %s, want it to contain %s", q.exprs[0], want)
+// An alert about one pod of a DaemonSet: its neighbors are other nodes'.
+func TestResourcesOwnPodAlone(t *testing.T) {
+	agent, proxy := kube.Container{Name: "agent"}, kube.Container{Name: "proxy", Ready: true}
+	mine := podView("node-7", false)
+	mine.Containers = []kube.Container{proxy, agent}
+	// The namesake is of another namespace.
+	namesake := withContainers(podView("node-7", true), "db")
+	namesake.Namespace = "billing"
+	data := containerSeries("node-7/proxy", "node-7/agent", "node-1/agent", "node-2/agent")
+	neighbors := []snapshot.PodView{namesake, withContainers(podView("node-1", true), "agent"), withContainers(podView("node-2", false), "agent")}
+	for _, tc := range []struct {
+		name      string
+		container string
+		pods      []snapshot.PodView
+		wantSel   string
+		want      []series.Line
+	}{
+		{
+			name: "container named", container: "agent", pods: append(neighbors, mine),
+			wantSel: `{namespace="shop",pod=~"node-7",container=~"agent"`,
+			want:    []series.Line{{Pod: "node-7", Container: "agent"}},
+		},
+		{
+			name: "containers of the snapshot", pods: append(neighbors, mine),
+			wantSel: `{namespace="shop",pod=~"node-7",container=~"agent|proxy"`,
+			want:    []series.Line{{Pod: "node-7", Container: "agent"}, {Pod: "node-7", Container: "proxy"}},
+		},
+		{
+			name: "not in the snapshot", pods: neighbors,
+			wantSel: `{namespace="shop",pod=~"node-7",container!="",container!="POD"`,
+			want:    []series.Line{{Pod: "node-7", Container: "agent"}, {Pod: "node-7", Container: "proxy"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := shopDoc(tc.pods...)
+			doc.Target.Focus = "node-1" // a shared snapshot may be of another alert's pod
+			q := &resourcesQuerierStub{series: data}
+			labels := map[string]string{"namespace": "shop", "daemonset": "node", "pod": "node-7", "container": tc.container}
+			b := getResources(t, resourcesReader(t, doc, labels), q)
+			if len(q.exprs) != 3 {
+				t.Errorf("queries = %d, want 3", len(q.exprs))
+			}
+			for _, expr := range q.exprs {
+				if !strings.Contains(expr, tc.wantSel) {
+					t.Errorf("expr = %s, want it to contain %s", expr, tc.wantSel)
+				}
+			}
+			if d := cmp.Diff(tc.want, b.Lines); d != "" {
+				t.Errorf("lines (-want +got):\n%s", d)
+			}
+			if b.Status != "ok" || b.Total != len(tc.want) {
+				t.Errorf("status = %q, total = %d, want ok and %d", b.Status, b.Total, len(tc.want))
+			}
+		})
 	}
 }
 
-func TestResourcesOwnPodInSnapshot(t *testing.T) {
-	doc := shopDoc(withContainers(podView("api-1", true), "app"), withContainers(podView("api-2", false), "app", "proxy"))
-	q := &resourcesQuerierStub{series: containerSeries("api-1/app", "api-2/app", "api-2/proxy")}
-	b := getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "pod": "api-2"}), q)
-	want := []series.Line{{Pod: "api-2", Container: "app"}, {Pod: "api-2", Container: "proxy"}, {Pod: "api-1", Container: "app"}}
-	if d := cmp.Diff(want, b.Lines); d != "" {
-		t.Errorf("lines (-want +got):\n%s", d)
+// Data of the neighbors does not stand in for that of the alert's pod.
+func TestResourcesOwnPodWithoutData(t *testing.T) {
+	doc := shopDoc(withContainers(podView("api-1", true), "app"), withContainers(podView("api-2", false), "app"))
+	q := &resourcesQuerierStub{series: containerSeries("api-2/app")}
+	b := getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "pod": "api-1"}), q)
+	if b.Status != "no_data" || len(b.Lines) != 0 || b.Total != 1 {
+		t.Errorf("got %+v, want no_data, no lines and total 1", b)
 	}
 }
 
@@ -151,20 +192,19 @@ func TestResourcesTroubledContainersFirst(t *testing.T) {
 	pod.Containers = []kube.Container{
 		{Name: "proxy", Ready: true},
 		{Name: "worker", Ready: true, RestartCount: 2},
-		{Name: "agent", Ready: true},
 		{Name: "app", RestartCount: 1},
 		{Name: "batch"},
 	}
 	// The order holds within a pod: the other pod stays behind.
-	doc := shopDoc(pod, withContainers(podView("api-2", false), "app"))
-	q := &resourcesQuerierStub{series: containerSeries("api-1/proxy", "api-1/worker", "api-1/agent", "api-1/app", "api-1/batch", "api-2/app")}
-	b := getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "pod": "api-1"}), q)
+	doc := shopDoc(withContainers(podView("api-2", false), "app"), pod)
+	q := &resourcesQuerierStub{series: containerSeries("api-1/proxy", "api-1/worker", "api-1/app", "api-1/batch", "api-2/app")}
+	b := getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "deployment": "api"}), q)
 	want := []series.Line{
 		{Pod: "api-1", Container: "app"},
 		{Pod: "api-1", Container: "batch"},
 		{Pod: "api-1", Container: "worker"},
 		{Pod: "api-1", Container: "proxy"},
-		{Pod: "api-1", Container: "agent"},
+		{Pod: "api-2", Container: "app"},
 	}
 	if d := cmp.Diff(want, b.Lines); d != "" {
 		t.Errorf("lines (-want +got):\n%s", d)
