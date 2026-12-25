@@ -268,6 +268,20 @@ test('GraphSection names the start and the last hour of a long firing', async ()
   expect(screen.getByText('Last hour: 14:18 - 15:00 (11h 18m skipped)')).toBeTruthy();
 });
 
+// Side by side where there is room, as the charts of the pod resources.
+test('GraphSection puts the charts of both windows into one row', async () => {
+  answers(graph([win('02:00', '03:00', [own]), win('14:18', '15:00', [own])]));
+  const { container } = await show();
+  const rows = [...container.querySelectorAll('.chart-windows')];
+  expect(rows.map((r) => [...r.children].map((c) => c.tagName))).toEqual([['FIGURE', 'FIGURE']]);
+  expect(UPlotFake.made.map((c) => c.opts.height)).toEqual([140, 140]);
+  // Room for the plot and for three labels of its value axis.
+  expect(UPlotFake.made[0]?.opts.axes?.map((a) => [a.size, a.space])).toEqual([
+    [30, undefined],
+    [expect.any(Function), 15],
+  ]);
+});
+
 test('GraphSection gives one window its time alone', async () => {
   answers(graph([win('14:18', '15:00', [own])]));
   await show();
@@ -295,26 +309,60 @@ test('GraphSection shows the values under the cursor beside it', async () => {
   expect(over.querySelectorAll('.graph-tip')).toHaveLength(1);
 });
 
-// The plot is 600 x 200 px, the box under the cursor 150 x 40 px.
-test('GraphSection keeps the box under the cursor inside the plot', async () => {
+// tipPlace draws a graph with a plot of 600 px by plotHeight and a box under the
+// cursor of 150 px by tipHeight, and returns where a cursor puts that box.
+async function tipPlace(plotHeight: number, tipHeight: number) {
   answers(graph([win('14:18', '15:00', [other, own])]));
   await show();
   const chart = UPlotFake.made[0];
   const over = document.createElement('div');
-  Object.defineProperties(over, { clientWidth: { value: 600 }, clientHeight: { value: 200 } });
+  Object.defineProperties(over, { clientWidth: { value: 600 }, clientHeight: { value: plotHeight } });
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(150);
-  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(tipHeight);
   onTestFinished(() => void vi.restoreAllMocks());
-  const move = (left: number, top: number) => {
+  return (left: number, top: number) => {
     const u = { over, cursor: { idx: 1, left, top }, data: chart?.data };
     chart?.opts.hooks?.setCursor?.forEach((h) => h?.(u as unknown as uPlot));
     const tip = over.querySelector<HTMLElement>('.graph-tip');
     return [tip?.style.left, tip?.style.top];
   };
+}
+
+test('GraphSection keeps the box under the cursor inside the plot', async () => {
+  const move = await tipPlace(200, 40);
   // Below right of the cursor where it fits.
   expect(move(50, 20)).toEqual(['62px', '32px']);
   // Left of it at the right edge, above it at the bottom.
   expect(move(500, 170)).toEqual(['338px', '118px']);
+});
+
+// Over the plot it would hide the lines it tells of.
+test('GraphSection puts a box that fits neither below nor above the cursor under the time axis', async () => {
+  const move = await tipPlace(93, 64);
+  // Below and above to the last pixel, with 12 px to the cursor.
+  expect([move(50, 17), move(50, 76)]).toEqual([['62px', '29px'], ['62px', '0px']]);
+  // The plot, then the 30 px of the time axis.
+  expect([move(50, 18), move(500, 75)]).toEqual([['62px', '123px'], ['338px', '123px']]);
+});
+
+// The window of jsdom is 768 px high; under the plot the box takes 94 px.
+test('GraphSection puts the box above a plot at the bottom of the window', async () => {
+  const move = await tipPlace(93, 64);
+  const plotAt = (top: number, bottom: number) =>
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top, bottom } as DOMRect);
+  const cases: [top: number, bottom: number, place: string][] = [
+    [581, 674, '123px'], // room under it, to the last pixel
+    [582, 675, '-64px'],
+    [64, 675, '-64px'], // room above it, to the last pixel
+    [63, 675, '123px'], // no room on either side
+  ];
+  for (const [top, bottom, place] of cases) {
+    plotAt(top, bottom);
+    expect([top, bottom, move(50, 45)[1]]).toEqual([top, bottom, place]);
+  }
+  // Beside the cursor it is on the plot, wherever that stands.
+  plotAt(582, 675);
+  expect([move(50, 17)[1], move(50, 76)[1]]).toEqual(['29px', '0px']);
 });
 
 test('GraphSection draws the chart again in the colors of a new theme, its cursor box too', async () => {

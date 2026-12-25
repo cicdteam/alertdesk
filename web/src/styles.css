@@ -1317,6 +1317,11 @@ button[aria-pressed='true'] {
     grid-auto-columns: minmax(0, 1fr);
     gap: 0 1rem;
   }
+
+  /* In a grid it would add to the margin of the caption. */
+  .chart-windows > figure {
+    margin-top: 0;
+  }
 }
 
 .legend {

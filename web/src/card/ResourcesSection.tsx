@@ -44,6 +44,10 @@ const percent: Format = (v, digits = 6) =>
 
 const iso = (sec: number) => new Date(sec * 1000).toISOString();
 
+// resourceColor is the CSS variable with the color of line i: in an order of their
+// own, for these charts not to be taken for the graph of the rule.
+const resourceColor = (i: number) => `--chart-${[3, 5, 4, 2, 1][i]}`;
+
 const lineName = (l: { pod: string; container: string }) => `${l.pod} / ${l.container}`;
 
 // limitOf is the limit of line i of r, if any; throttling has none.
@@ -192,7 +196,7 @@ export function ResourcesSection({ id, pod, waiting }: { id: number; pod?: strin
           <ul className="legend">
             {lines.map((l, i) => (
               <li key={i}>
-                <span className="swatch" style={{ borderColor: `var(--chart-${i + 1})` }} />
+                <span className="swatch" style={{ borderColor: `var(${resourceColor(i)})` }} />
                 {[lineName(l), ownLimits(r, i, t)].filter(Boolean).join(', ')}
               </li>
             ))}
@@ -206,7 +210,7 @@ export function ResourcesSection({ id, pod, waiting }: { id: number; pod?: strin
               (l, i) =>
                 drawsLimit(false, i) && (
                   <li key={`limit ${i}`}>
-                    <span className="swatch threshold" style={{ borderColor: `var(--chart-${i + 1})` }} />
+                    <span className="swatch threshold" style={{ borderColor: `var(${resourceColor(i)})` }} />
                     {`${t('resources.limit')}: ${lineName(l)}`}
                   </li>
                 ),
@@ -235,7 +239,7 @@ function ResourceChart({ c, i, r, axis }: { c: Resource; i: number; r: Resources
   const { t } = useTranslation();
   const { w, last } = c.windows[i] ?? {};
   const line = last && r.lines?.[last.line];
-  const color = `--chart-${(last?.line ?? 0) + 1}`;
+  const color = resourceColor(last?.line ?? 0);
   return (
     <figure>
       <figcaption className="line">
@@ -253,6 +257,7 @@ function ResourceChart({ c, i, r, axis }: { c: Resource; i: number; r: Resources
         <Chart
           w={w}
           owned={w.series.length}
+          colorOf={resourceColor}
           threshold={last.limit === undefined ? undefined : last.limit / c.unit.size}
           thresholdColor={c.shared ? undefined : color}
           firing={r.firing}

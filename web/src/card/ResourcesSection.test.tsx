@@ -98,7 +98,7 @@ function tip(c: UPlotFake | undefined, idx: number) {
 
 // colorCharts gives the chart colors their own names as values.
 function colorCharts() {
-  const names = ['--fire', '--chart-1', '--chart-2'];
+  const names = ['--fire', '--chart-1', '--chart-2', '--chart-3', '--chart-4', '--chart-5'];
   names.forEach((n) => document.documentElement.style.setProperty(n, n));
   onTestFinished(() => names.forEach((n) => document.documentElement.style.removeProperty(n)));
 }
@@ -181,7 +181,7 @@ test('ResourcesSection marks the values that have no line', async () => {
     await show([resources({ windows: [points(row)] })]);
     const marks = UPlotFake.made.at(-3)?.opts.series[1]?.points;
     // Filled as the line is drawn: uPlot fills them white otherwise.
-    expect([row, marks]).toEqual([row, { filter: marked, fill: '--chart-1' }]);
+    expect([row, marks]).toEqual([row, { filter: marked, fill: '--chart-3' }]);
     cleanup();
   }
 });
@@ -280,8 +280,8 @@ test('ResourcesSection draws the limits of both lines when the windows are of di
     },
   ]);
   expect([UPlotFake.made[0], UPlotFake.made[3]].map((c) => c && dashed(c))).toEqual([
-    [512, '--chart-1'],
-    [128, '--chart-2'],
+    [512, '--chart-3'],
+    [128, '--chart-5'],
   ]);
   expect(legend(container).slice(2)).toEqual([
     'limit: checkout-1 / app',
@@ -298,14 +298,14 @@ test('ResourcesSection draws the own limit of the captioned line when limits dif
       { memory: 1024 * mib, cpu: 2 },
     ]),
   ]);
-  expect(UPlotFake.made.map(dashed)).toEqual([[1, '--chart-2'], [0.5, '--chart-1'], undefined]);
+  expect(UPlotFake.made.map(dashed)).toEqual([[1, '--chart-5'], [0.5, '--chart-3'], undefined]);
   // Each caption is of the first line with a value, against its own limit.
   expect(captions(container).slice(0, 2)).toEqual(['Memory 20 MiB of 1 GiB', 'CPU, cores 0.2 of 0.5']);
   const swatches = screen.getAllByRole<HTMLElement>('img');
   expect(swatches.map((s) => [s.getAttribute('aria-label'), s.style.borderColor])).toEqual([
-    ['checkout-1 / proxy', 'var(--chart-2)'],
-    ['checkout-1 / app', 'var(--chart-1)'],
-    ['checkout-1 / app', 'var(--chart-1)'],
+    ['checkout-1 / proxy', 'var(--chart-5)'],
+    ['checkout-1 / app', 'var(--chart-3)'],
+    ['checkout-1 / app', 'var(--chart-3)'],
   ]);
   expect(legend(container)).toEqual([
     'checkout-1 / app, limits: 512 MiB, CPU 0.5',
@@ -315,7 +315,7 @@ test('ResourcesSection draws the own limit of the captioned line when limits dif
     'firing time',
   ]);
   const marks = [...container.querySelectorAll<HTMLElement>('.swatch.threshold')];
-  expect(marks.map((s) => s.style.borderColor)).toEqual(['var(--chart-1)', 'var(--chart-2)']);
+  expect(marks.map((s) => s.style.borderColor)).toEqual(['var(--chart-3)', 'var(--chart-5)']);
 });
 
 test('ResourcesSection shares no limit that a container lacks', async () => {
@@ -476,6 +476,20 @@ test('ResourcesSection tells the cut', async () => {
   };
   await show([resources({ ...p, total: 7 })]);
   expect(screen.getByText('showing 5 of 7 series')).toBeTruthy();
+});
+
+// Not to be taken for the graph of the rule above, whose first line is blue.
+test('ResourcesSection has its own order of the line colors', async () => {
+  colorCharts();
+  const lines = [1, 2, 3, 4, 5].map((n) => ({ pod: `checkout-${n}`, container: 'app' }));
+  const five = lines.map(() => [1, 1]);
+  const { container } = await show([
+    resources({ lines, limits: undefined, total: 5, windows: [win('14:58', { memory: five, cpu: five, throttling: five })] }),
+  ]);
+  const order = ['--chart-3', '--chart-5', '--chart-4', '--chart-2', '--chart-1'];
+  expect(UPlotFake.made.map((c) => c.opts.series.slice(1).map((s) => s.stroke))).toEqual([order, order, order]);
+  const swatches = [...container.querySelectorAll<HTMLElement>('.legend .swatch')].slice(0, 5);
+  expect(swatches.map((s) => s.style.borderColor)).toEqual(order.map((c) => `var(${c})`));
 });
 
 // total counts a container without data too: that is no cut.
