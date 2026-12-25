@@ -8,6 +8,7 @@ The API serves:
 - `GET /api/v1/clusters` (breaker state).
 - `GET /api/v1/sources`: every configured source in config order with `last_webhook_at`, `last_poll_ok_at`, `last_poll_error_at`, `last_poll_error` and `heartbeats`, the last heartbeat of each of its clusters (`{"prod-1": "<time>"}`); what never happened is left out. `clusters` are the clusters its alerts may belong to: its `cluster`, then those its `clusters` map to. `stale` is true for a source without a good poll for three `poll_interval`: its clusters are `no_data` on the dashboard.
 - `GET /api/v1/alerts/{id}/graph` and `GET /api/v1/alerts/{id}/logs`.
+- `GET /api/v1/alerts/{id}/resources`: the memory, CPU and CPU throttling of the alert's pods (below).
 - `GET /api/v1/alerts/{id}/context`: what surrounds an alert on its card, the nearby and earlier alerts and the links (below).
 - `GET /api/v1/rules`.
 - `GET /api/v1/resolve`: what a link from chat opens (see [Links from chat](#links-from-chat)).
@@ -28,6 +29,17 @@ The API serves:
 - `limit`: resolved alerts per page, 500 by default, at most 5000.
 
 `context` is read from Postgres only: `nearby`, the alerts of the same cluster that started within 15 minutes of the condition start and, for an alert that is not `info` and has a `namespace` label, the `info` alerts of that namespace active when it started (InfoInhibitor releases them once it fires), at most 50, oldest first, each with its `state` and `silenced`; the window itself as `nearby_from` and `nearby_to`; `started_here`, how many alerts of the cluster started in the window, in any state, the alert itself among them when it did; `other_clusters`, the same count for every other cluster as a list `[{"cluster": "...", "count": 0}]`, most first; the earlier firings of the same cluster and alertname with the same app (else node, else fingerprint) over the retention, with how many of them are known to have ended (`resolved`: all resolved ones but those whose source left the config), the median duration of these (without the ones closed over 15 minutes after they were last seen: their source was silent, and when they ended is not known), the last 5 and `started_to`, the alert's start less a microsecond (as the feed's `started_to` it means "before the alert"); `daily_at` when it also started within 30 minutes of the same time of day on at least 3 of the 7 UTC days before its own; and the links.
+
+`resources` is read from the TSDB (see [Pod resources](metrics-and-rules.md#pod-resources)). Its `status` is:
+
+- `ok`: at least one container has data. `failed` lists the metrics whose query failed (`memory`, `cpu`, `throttling`), left out when none did.
+- `no_data`: every query was answered, none with data.
+- `error`: every query failed, or some did and the others have no data; `reason` says why.
+- `pending`: the snapshot, which names the pods, is still being taken; ask again.
+- `no_target`: no pods, or their namespace is in `exclude_namespaces`.
+- `not_configured`: the cluster has no `metrics`.
+
+With `ok`, `lines` are the containers with data, at most 5, as `{"pod": "...", "container": "..."}`; `total` is how many containers there were before the cut to 5, with data or without. `limits` has for each line its `memory` in bytes and `cpu` in cores, each left out when the snapshot knows no such limit. `firing` is the `start` and, once resolved, the `end` of the alert, and `source` is `live`. Each of `windows` has `start` and `end` in Unix seconds, `step` in seconds, and `memory` (bytes), `cpu` (cores) and `throttling` (0 to 1): for each line a list of values at `start`, `start + step` and so on to `end`, `null` where there is none.
 
 Alerts about one target within the resnapshot interval share one snapshot, and its `target` describes the alert that took it. In particular `target.focus` (that alert's pod) and `target.why` (the labels it used) belong to that alert, not necessarily to the one being viewed: a client takes its own focus from the viewed alert's labels. `target.container`, `target.workload_kind` and `target.route_rule` come from the same plan.
 
