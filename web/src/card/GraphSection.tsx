@@ -134,14 +134,14 @@ function Chart({ w, owned, op, threshold, firing }: ChartProps) {
         dash: [6, 4],
         width: 1,
         points: { show: false },
-        ...(edge && { fill: `${fire}1f`, fillTo: (u: uPlot) => u.scales.y?.[edge] ?? 0 }),
+        ...(edge && { fill: `${color('--muted')}26`, fillTo: (u: uPlot) => u.scales.y?.[edge] ?? 0 }),
       });
       data.push(bounds);
     }
     // uPlot gives these a scale of 0 - 100.
     const onlyZeros = [...ys, bounds ?? []].every((line) => line.every((v) => !v));
-    // The firing interval: a tint of the whole height, darker than the zone of
-    // the threshold, and a line at each end of it that is on the plot.
+    // The firing interval: a red tint of the whole height, over the neutral zone
+    // of the threshold, and a line at each end of it that is on the plot.
     const markFiring = (u: uPlot) => {
       if (!firing) {
         return;

@@ -184,6 +184,21 @@ test('GraphSection gives zeros a scale of 0 - 1', async () => {
   expect(UPlotFake.made[1]?.opts.scales?.y).toBe(undefined);
 });
 
+// Red is the firing time alone: the zone of the threshold is there before it.
+test('GraphSection tints the zone of the threshold in a neutral color', async () => {
+  const root = document.documentElement.style;
+  root.setProperty('--muted', '#4f5b6b');
+  root.setProperty('--fire', '#b3261e');
+  onTestFinished(() => {
+    root.removeProperty('--muted');
+    root.removeProperty('--fire');
+  });
+  answers(graph([win('14:18', '15:00', [own])]));
+  await show();
+  const s = UPlotFake.made[0]?.opts.series[2];
+  expect([s?.stroke, s?.fill]).toEqual(['#b3261e', '#4f5b6b26']);
+});
+
 // want > have: the threshold is a line of its own points.
 test('GraphSection draws a threshold that changes and compares with it', async () => {
   const want: Series = { labels: { pod: 'checkout-2' }, points: [[sec('14:50'), 3], [sec('14:51'), 3]] };
