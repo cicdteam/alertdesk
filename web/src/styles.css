@@ -1307,9 +1307,12 @@ button[aria-pressed='true'] {
   background: color-mix(in srgb, var(--fire) 12%, transparent);
 }
 
-/* The firing time: a strip, as above the chart. */
+/* The firing time, tinted as on the chart. */
 .swatch.fire {
-  border-top: 4px solid var(--fire);
+  height: 0.5rem;
+  border-top: 0;
+  border-left: 1px solid var(--fire);
+  background: color-mix(in srgb, var(--fire) 25%, transparent);
 }
 
 .conditions {

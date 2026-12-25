@@ -118,10 +118,10 @@ test('GraphSection draws a chart per window once the graph is collected', async 
   expect(screen.getAllByText('namespace="shop", pod="checkout-2"')).toHaveLength(2); // the legends
   expect(screen.getByText('rate(http_errors_total[5m]) > 0.5')).toBeTruthy();
 
-  // The firing interval, 14:48 to now, on the plot of 14:18 - 15:00: a strip
-  // above the plot, where it cannot be read as a value, and a line at its start.
+  // The firing interval, 14:48 to now, on the plot of 14:18 - 15:00: a tint
+  // of the whole height and a line at its start.
   expect(firingRects(opts)).toEqual([
-    [300, 12, 120, 4],
+    [300, 20, 120, 100],
     [300, 20, 1, 100],
   ]);
 
@@ -134,14 +134,14 @@ test('GraphSection marks the end of a firing too, and no edge outside of the plo
   answers({ ...g, firing: { start: '2026-12-18T14:48:00Z', end: '2026-12-18T14:58:00Z' } });
   await show();
   expect(firingRects(UPlotFake.made[0]?.opts)).toEqual([
-    [300, 12, 100, 4],
+    [300, 20, 100, 100],
     [300, 20, 1, 100],
     [399, 20, 1, 100],
   ]);
   cleanup();
   answers({ ...g, firing: { start: '2026-12-18T10:00:00Z' } });
   await show();
-  expect(firingRects(UPlotFake.made[1]?.opts)).toEqual([[0, 12, 420, 4]]);
+  expect(firingRects(UPlotFake.made[1]?.opts)).toEqual([[0, 20, 420, 100]]);
 });
 
 // The side of the threshold where the condition holds is filled: up to the
