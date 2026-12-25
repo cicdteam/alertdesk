@@ -86,12 +86,12 @@ type resourcesBody struct {
 }
 
 // resourcesServer returns a GET of the resources of alert 5. Cluster prod-1
-// excludes kube-system.
+// excludes kube-system, prod-2 billing.
 func resourcesServer(t *testing.T, r *readerFake, qs map[string]series.Querier) func() *httptest.ResponseRecorder {
 	t.Helper()
 	mux := http.NewServeMux()
 	api.Register(mux, &config.Config{Clusters: []config.Cluster{
-		{Name: "prod-1", ExcludeNamespaces: []string{"kube-system"}}, {Name: "prod-2"},
+		{Name: "prod-1", ExcludeNamespaces: []string{"kube-system"}}, {Name: "prod-2", ExcludeNamespaces: []string{"billing"}},
 	}}, r, api.Deps{Now: func() time.Time { return graphNow }, Queriers: qs})
 	return func() *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -260,6 +260,8 @@ func TestResourcesStates(t *testing.T) {
 		{name: "pending, excluded namespace", labels: system, pending: true, wantStatus: "no_target"},
 		{name: "empty answer", labels: shop, wantStatus: "no_data", wantCalls: 3},
 		{name: "querier error", labels: shop, fail: "container_", wantStatus: "error", wantReason: "tsdb: query memory: boom", wantCalls: 3},
+		{name: "empty answer, one metric failed", labels: shop, fail: "container_memory", wantStatus: "error", wantReason: "tsdb: no data, failed queries: memory", wantCalls: 3},
+		{name: "empty answer, two metrics failed", labels: shop, fail: "container_cpu", wantStatus: "error", wantReason: "tsdb: no data, failed queries: cpu, throttling", wantCalls: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := resourcesReader(t, tc.doc, tc.labels)
@@ -292,6 +294,21 @@ func TestResourcesOverrideCluster(t *testing.T) {
 	}
 }
 
+// Cluster prod-1 does not exclude billing, the snapshot's cluster does.
+func TestResourcesOverrideClusterExcludes(t *testing.T) {
+	r := resourcesReader(t, snapshot.Document{}, map[string]string{"namespace": "billing", "pod": "db-1"})
+	r.view.Snapshot.Cluster = "prod-2"
+	q := &resourcesQuerierStub{series: containerSeries("db-1/app")}
+	w := resourcesServer(t, r, map[string]series.Querier{"prod-1": q, "prod-2": q})()
+	var b resourcesBody
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	if b.Status != "no_target" || len(q.exprs) != 0 {
+		t.Errorf("status = %q after %d queries, want no_target after 0", b.Status, len(q.exprs))
+	}
+}
+
 func TestResourcesCached(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -302,6 +319,7 @@ func TestResourcesCached(t *testing.T) {
 		{name: "ok", series: containerSeries("api-1/app"), want: 3},
 		{name: "no data", want: 3},
 		{name: "one metric failed", series: containerSeries("api-1/app"), fail: "container_memory", want: 6},
+		{name: "no data, one metric failed", fail: "container_memory", want: 6},
 		{name: "error", fail: "container_", want: 6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

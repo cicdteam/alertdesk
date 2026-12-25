@@ -31,7 +31,7 @@ func TestLiveOutlivesViewer(t *testing.T) {
 		defer cancel()
 		_, err := l.get(ctx, 1, now, func(ctx context.Context) (string, bool, error) {
 			time.Sleep(2 * time.Second)
-			return "answer", true, ctx.Err()
+			return "answer", ctx.Err() == nil, ctx.Err()
 		})
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("get of a viewer that left = %v, want %v", err, context.DeadlineExceeded)

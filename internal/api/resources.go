@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
@@ -95,7 +96,11 @@ func (h *resourcesHandler) respond(ctx context.Context, a store.Alert) (resource
 	now := h.d.Now()
 	res, err := h.resources.get(ctx, a.ID, now, func(ctx context.Context) (series.Resources, bool, error) {
 		res, err := series.FetchResources(ctx, q, namespace, resourceLines(pl, pods), series.Windows(a.StartsAt, a.EndsAt, now))
-		return res, err == nil && (len(res.Failed) == 0 || len(res.Lines) == 0), err
+		if err == nil && len(res.Lines) == 0 && len(res.Failed) > 0 {
+			// Nobody checked whether the failed ones have data: not no_data.
+			err = errors.New("no data, failed queries: " + strings.Join(res.Failed, ", "))
+		}
+		return res, err == nil && len(res.Failed) == 0, err
 	})
 	if err != nil {
 		return resourcesResponse{Status: "error", Reason: cut("tsdb: " + err.Error())}, nil
