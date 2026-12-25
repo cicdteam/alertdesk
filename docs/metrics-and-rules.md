@@ -24,7 +24,7 @@ A cluster without `metrics` has no live graph and no pod resources; without `rul
 
 The placeholders are `{cluster}`, `{namespace}`, `{app}`, `{node}`, `{pod}`, `{label.<name>}` for any alert label, and `{from}` and `{to}` in Unix milliseconds: 30 minutes before the condition start (`startsAt` minus the rule's `for`) to 15 minutes after the end, or after now while the alert fires. Every value is query-escaped; a missing one is empty. With every placeholder replaced by `x` the template must be an absolute http(s) URL without userinfo. The card's runbook (`runbook_url` annotation), generator and Grafana links are returned only when they are absolute http(s) URLs without userinfo.
 
-A central VictoriaMetrics can serve many clusters: `extra_labels` sends `extra_label=name=value` with every query so each cluster sees only its own series. Prometheus ignores `extra_label`, so pointing several clusters at one central Prometheus would mix their series in every graph. Use it only with one Prometheus per cluster.
+A central VictoriaMetrics can serve many clusters: `extra_labels` sends `extra_label=name=value` with every query so each cluster sees only its own series. Prometheus ignores `extra_label`, so pointing several clusters at one central Prometheus would mix their series in every graph, and in the pod resources pods of the same name and namespace would become one line. Use it only with one Prometheus per cluster.
 
 With `snapshot.overrides` on, an `alertdesk_cluster` label moves the snapshot, the logs and the pod resources to that cluster; the graph and the rules still use the cluster of the alert's source.
 
@@ -42,7 +42,7 @@ How alertdesk keeps the load on the TSDB low:
 - A range over 7 h, a step below 10 s, a step below range/1100 or a step over the range is refused before any request (a window-less rollup reads one step, so this bounds it too).
 - What the graph draws of the rule's expression is checked before any request: one that does not parse, has a subquery (also an implicit one such as `rate(sum(x))` or `sum(x) offset 1d`) or reads a range window over 24 h (for example `increase(x[30d])`) or below zero gets no graph, only the rule and the reason. A range window over 1 h raises the step to at least a tenth of that window, so `increase(x[6h])` is queried with a step of 36 m or more; a window shorter than that step is widened back to one step. A window given in steps (MetricsQL `[Ni]`) is measured again at the step actually sent, so one that the raised step would push over 24 h gets no graph either.
 - Windows are `[startsAt-30m, now]` while firing and `[startsAt-30m, endsAt+15m]` after; a span over 6 h becomes two windows (`[startsAt-30m, startsAt+1h]` and `[end-1h, end]`). The step is `max(10s, span/500)`, and at least 30 s for the pod resources.
-- The pod resources take three queries for each window, one after another, only when someone opens the card. A query that fails is not sent for the second window, and an answer without failures is reused for 30 s.
+- The pod resources take three queries for each window, one after another, only when someone opens the card. A query that fails is not sent for the second window, and an answer without failures is reused for 30 s. After 45 s no more are sent: the card shows what has arrived and says which metrics failed.
 - At most 2 concurrent queries per backend per replica (`concurrency`), 15 s timeout, 16 MiB response cap (64 MiB for rules), 5 series kept per window.
 - "Before" and "repeats daily" come from Postgres, never from the TSDB.
 
@@ -59,7 +59,9 @@ Under the graph the card draws the memory, CPU and CPU throttling of the alert's
 
 These four metrics come from cAdvisor in the kubelet (`/metrics/cadvisor`) and must keep their labels `namespace`, `pod` and `container`, by which the queries select, as in `{namespace="shop",pod=~"api-1|api-2",container=~"app"}`. Without them the section says that there are no metrics. Throttling is the share of CPU periods in which the container was held back; a container without a CPU limit has no such value, and the chart is left out when none of them has.
 
-- At most 5 containers are drawn: those of the pod the labels name, then of the snapshot's pods with problems, then of its other pods, all in one namespace. When the labels name a container of that pod, only containers of that name are.
+cAdvisor sends its own timestamps, for which Prometheus writes no staleness marker unless the scrape has `track_timestamps_staleness: true`. Without it the lines of a container that dies often can run on for 5 minutes after each death and so hide a restart.
+
+- At most 5 containers are drawn: those of the pod the labels name, then of the snapshot's pods with problems, then of its other pods, all in one namespace. When the labels name a container of that pod, only containers of that name are; otherwise the containers of a pod that were not ready stand first, then those that had restarted.
 - The limits are those in the snapshot. A pod that only the labels name, as in a cluster without `kubernetes`, is drawn without limits.
 - There is no such section for an alert without pods, such as one about a node, for a namespace in `exclude_namespaces`, and for a Gateway API route whose backends are in another namespace (it has no pod logs either).
 - Nothing of it is stored with the alert: once the TSDB retention has passed, there are no charts.
