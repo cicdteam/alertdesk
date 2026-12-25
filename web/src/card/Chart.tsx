@@ -9,8 +9,16 @@ import type { GraphResponse, Series, WindowData } from '../api/types';
 import { formatDuration, formatTime } from '../lib/format';
 import { axisWidth, graphTip, timeTicks } from './graphTip';
 
+// ChartWindow is what a chart draws of a window. A null value is a gap in
+// its line, even where no other line has a point.
+export type ChartWindow = Pick<WindowData, 'start' | 'end' | 'bound'> & {
+  series: { labels: Series['labels']; points: [number, number | null][] }[];
+};
+
+type Labeled = Pick<Series, 'labels'>;
+
 // labelText is the labels of s as name="value" pairs.
-export function labelText(s: Series): string {
+export function labelText(s: Labeled): string {
   return Object.entries(s.labels)
     .map(([k, v]) => `${k}="${v}"`)
     .join(', ');
@@ -18,7 +26,7 @@ export function labelText(s: Series): string {
 
 // tipName is the labels of s that not every series of all shares: what tells
 // it from the others under the cursor. None for a series alone.
-function tipName(s: Series, all: Series[]): string {
+function tipName(s: Labeled, all: Labeled[]): string {
   return Object.entries(s.labels)
     .filter(([k, v]) => !all.every((o) => o.labels[k] === v))
     .map(([k, v]) => `${k}="${v}"`)
@@ -27,9 +35,9 @@ function tipName(s: Series, all: Series[]): string {
 
 // num is v with enough digits not to read 99.97 > 99.95 as 100 > 100;
 // compact for the large.
-export function num(v: number): string {
+export function num(v: number, digits = 6): string {
   return new Intl.NumberFormat(i18n.language, {
-    maximumSignificantDigits: 6,
+    maximumSignificantDigits: digits,
     notation: Math.abs(v) >= 1e4 ? 'compact' : 'standard',
   }).format(v);
 }
@@ -48,7 +56,7 @@ function subscribeTheme(cb: () => void): () => void {
 const currentTheme = () => document.documentElement.dataset.theme;
 
 type ChartProps = {
-  w: WindowData;
+  w: ChartWindow;
   owned: number; // this many series, first, are the alert's own
   op?: string;
   threshold?: number; // else w.bound, if any
@@ -155,6 +163,8 @@ export function Chart({ w, owned, op, threshold, firing, format = num, height = 
       const below = u.over.clientHeight - top - 12;
       tip.style.top = `${tip.offsetHeight > below ? Math.max(0, top - 12 - tip.offsetHeight) : top + 12}px`;
     };
+    // The axes of uPlot leave a low chart half its height and one value label.
+    const low = height < 200;
     const u = new uPlot(
       {
         width: el.clientWidth,
@@ -168,11 +178,13 @@ export function Chart({ w, owned, op, threshold, firing, format = num, height = 
           {
             ...axis,
             values: (_: uPlot, splits: number[]) => timeTicks(splits),
+            ...(low && { size: 30 }),
           },
           {
             ...axis,
             values: (_: uPlot, splits: number[]) => splits.map((v) => format(v)),
             size: (_: uPlot, labels: string[] | null) => axisWidth(labels),
+            ...(low && { space: 20 }),
           },
         ],
         series,
@@ -197,7 +209,7 @@ export function Chart({ w, owned, op, threshold, firing, format = num, height = 
 
 // windowTitle says when window i of ws is. Two windows are the first hour of
 // a long firing and the last one, with the time between them left out.
-export function windowTitle(ws: WindowData[], i: number, t: TFunction): string {
+export function windowTitle(ws: Pick<WindowData, 'start' | 'end'>[], i: number, t: TFunction): string {
   const w = ws[i];
   if (!w) {
     return '';

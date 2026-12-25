@@ -1,0 +1,336 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Andrei Taranik
+
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import type uPlot from 'uplot';
+import { beforeEach, expect, test, vi } from 'vitest';
+import type { ResourcesResponse, ResourceWindow } from '../api/types';
+import { initI18n } from '../i18n';
+import { fetchStub, json } from '../test/fetchStub';
+import UPlotFake from '../test/uPlotFake';
+import { ResourcesSection } from './ResourcesSection';
+
+vi.mock('uplot', () => import('../test/uPlotFake'));
+
+const now = '2026-12-18T15:00:00Z';
+const sec = (hhmm: string) => Date.parse(`2026-12-18T${hhmm}:00Z`) / 1000;
+const mib = 1024 ** 2;
+
+// win is two points, a minute apart, of one container.
+const win = (start: string, p: Partial<ResourceWindow> = {}): ResourceWindow => ({
+  start: sec(start),
+  end: sec(start) + 60,
+  step: 60,
+  memory: [[256 * mib, 512 * mib]],
+  cpu: [[0.25, 0.31]],
+  throttling: [[0, 0.42]],
+  ...p,
+});
+
+const resources = (p: Partial<ResourcesResponse> = {}): ResourcesResponse => ({
+  status: 'ok',
+  source: 'live',
+  firing: { start: '2026-12-18T14:58:30Z' },
+  lines: [{ pod: 'checkout-1', container: 'app' }],
+  limits: [{ memory: 512 * mib, cpu: 1 }],
+  total: 1,
+  windows: [win('14:58')],
+  ...p,
+});
+
+// two is resources of two containers of one pod.
+const two = (limits: ResourcesResponse['limits']) =>
+  resources({
+    lines: [
+      { pod: 'checkout-1', container: 'app' },
+      { pod: 'checkout-1', container: 'proxy' },
+    ],
+    limits,
+    total: 2,
+    windows: [
+      win('14:58', {
+        memory: [[null, null], [10 * mib, 20 * mib]],
+        cpu: [[0.1, 0.2], [0.3, 0.4]],
+        throttling: [[0, 0], [0, 0]],
+      }),
+    ],
+  });
+
+async function tick(ms: number) {
+  await act(() => vi.advanceTimersByTimeAsync(ms));
+}
+
+// show renders the section with rs as its answers, the last one again and
+// again, and returns its container and the request counter.
+async function show(rs: (ResourcesResponse | (() => Response))[], waiting?: string) {
+  let calls = 0;
+  fetchStub({
+    'GET /api/v1/alerts/7/resources': () => {
+      const r = rs[Math.min(calls++, rs.length - 1)];
+      return typeof r === 'function' ? r() : json(200, r);
+    },
+  });
+  const { container } = render(<ResourcesSection id={7} waiting={waiting} />);
+  await tick(0);
+  return { container, calls: () => calls };
+}
+
+const captions = (container: HTMLElement) =>
+  [...container.querySelectorAll('figcaption')].map((c) => [...c.children].map((s) => s.textContent).join(' '));
+
+const legend = (container: HTMLElement) =>
+  [...container.querySelectorAll('.legend li')].map((li) => li.textContent);
+
+// ticks is how chart c labels v on its value axis.
+const ticks = (c: UPlotFake | undefined, v: number) =>
+  (c?.opts.axes?.[1]?.values as unknown as (u: unknown, splits: number[]) => string[])(c, [v])[0];
+
+beforeEach(async () => {
+  await initI18n('en');
+  UPlotFake.made = [];
+  vi.useFakeTimers({
+    now: new Date(now),
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+  });
+});
+
+test('ResourcesSection draws memory, CPU and throttling with the shared limit', async () => {
+  const { container, calls } = await show([resources()]);
+  const x = [sec('14:58'), sec('14:59')];
+  expect(UPlotFake.made.map((c) => c.data)).toEqual([
+    [x, [256, 512], [512, 512]],
+    [x, [0.25, 0.31], [1, 1]],
+    [x, [0, 0.42]],
+  ]);
+  expect(UPlotFake.made.map((c) => c.opts.height)).toEqual([120, 120, 120]);
+  // Room for the plot and for more than one label of its value axis.
+  expect(UPlotFake.made[0]?.opts.axes?.map((a) => [a.size, a.space])).toEqual([
+    [30, undefined],
+    [expect.any(Function), 20],
+  ]);
+  expect(UPlotFake.made[0]?.opts.series[2]?.dash).toEqual([6, 4]);
+  expect(captions(container)).toEqual(['Memory 512 MiB of 512 MiB', 'CPU, cores 0.31 of 1', 'CPU throttling 42%']);
+  expect(UPlotFake.made.map((c) => ticks(c, 0.5))).toEqual(['0.5 MiB', '0.5', '50%']);
+  expect(legend(container)).toEqual(['checkout-1 / app', 'limit', 'firing time']);
+  expect(screen.getByText('14:58 - 14:59')).toBeTruthy();
+  await tick(15_000);
+  expect(calls()).toBe(1);
+});
+
+test('ResourcesSection tints the firing time on every chart', async () => {
+  await show([resources()]);
+  for (const { opts } of UPlotFake.made) {
+    const rects: number[][] = [];
+    const u = {
+      bbox: { left: 0, top: 0, width: 60, height: 100 },
+      valToPos: (v: number) => v - sec('14:58'),
+      ctx: { save() {}, restore() {}, fillRect: (...r: number[]) => rects.push(r) },
+    };
+    opts.hooks?.draw?.forEach((h) => h?.(u as unknown as uPlot));
+    expect(rects[0]).toEqual([30, 0, 30, 100]);
+  }
+});
+
+test('ResourcesSection names the values under the cursor with their unit', async () => {
+  await show([two([{}, {}])]);
+  const over = document.createElement('div');
+  const u = { over, cursor: { idx: 1, left: 50, top: 20 } } as unknown as uPlot;
+  UPlotFake.made[0]?.opts.hooks?.setCursor?.forEach((h) => h?.(u));
+  expect(over.textContent).toBe('14:59:00 | container="proxy" 20 MiB');
+});
+
+// The server rounds to 4 digits of bytes, which are more of MiB.
+test('ResourcesSection rounds the last value in its caption', async () => {
+  const { container } = await show([resources({ windows: [win('14:58', { memory: [[1, 510_700_000]] })] })]);
+  expect(captions(container)[0]).toBe('Memory 487 MiB of 512 MiB');
+});
+
+test('ResourcesSection draws GiB from 1024 MiB on', async () => {
+  const { container } = await show([resources({ limits: [{ memory: 2048 * mib }] })]);
+  expect(UPlotFake.made[0]?.data.slice(1)).toEqual([[0.25, 0.5], [2, 2]]);
+  expect(captions(container)[0]).toBe('Memory 0.5 GiB of 2 GiB');
+});
+
+test('ResourcesSection draws GiB for a large value without a limit', async () => {
+  const { container } = await show([
+    resources({ limits: [{}], windows: [win('14:58', { memory: [[1024 * mib, 512 * mib]] })] }),
+  ]);
+  expect(UPlotFake.made[0]?.data.slice(1)).toEqual([[1, 0.5]]);
+  expect(captions(container)[0]).toBe('Memory 0.5 GiB');
+  expect(legend(container)).toEqual(['checkout-1 / app', 'firing time']);
+});
+
+test('ResourcesSection tells different limits in the legend', async () => {
+  const { container } = await show([
+    two([
+      { memory: 512 * mib, cpu: 0.5 },
+      { memory: 1024 * mib, cpu: 2 },
+    ]),
+  ]);
+  expect(UPlotFake.made.flatMap((c) => c.opts.series).some((s) => s.dash)).toBe(false);
+  // The first line has no memory: the last value is of the second.
+  expect(captions(container).slice(0, 2)).toEqual(['Memory 20 MiB', 'CPU, cores 0.2']);
+  expect(legend(container)).toEqual([
+    'checkout-1 / app, limits: 512 MiB, CPU 0.5',
+    'checkout-1 / proxy, limits: 1 GiB, CPU 2',
+    'firing time',
+  ]);
+});
+
+test('ResourcesSection shares no limit that a container lacks', async () => {
+  const { container } = await show([two([{ memory: 512 * mib, cpu: 1 }, { cpu: 1 }])]);
+  expect(UPlotFake.made.map((c) => c.opts.series.some((s) => s.dash))).toEqual([false, true, false]);
+  expect(legend(container)).toEqual([
+    'checkout-1 / app, limits: 512 MiB',
+    'checkout-1 / proxy',
+    'limit',
+    'firing time',
+  ]);
+});
+
+test('ResourcesSection leaves throttling out without a CPU limit', async () => {
+  const { container } = await show([resources({ windows: [win('14:58', { throttling: [[null, null]] })] })]);
+  expect(UPlotFake.made).toHaveLength(2);
+  expect(captions(container)).toHaveLength(2);
+});
+
+// A killed container has no values until it runs again.
+test('ResourcesSection keeps the gap where a container has no values', async () => {
+  await show([resources({ windows: [win('14:57', { end: sec('14:59'), memory: [[256 * mib, null, 128 * mib]] })] })]);
+  expect(UPlotFake.made[0]?.data).toEqual([
+    [sec('14:57'), sec('14:58'), sec('14:59')],
+    [256, null, 128],
+    [512, 512, 512],
+  ]);
+});
+
+test('ResourcesSection says which chart failed', async () => {
+  const { container } = await show([
+    resources({ failed: ['cpu'], windows: [win('14:58', { cpu: [[null, null]] })] }),
+  ]);
+  expect(UPlotFake.made).toHaveLength(2);
+  expect(captions(container)).toEqual(['Memory 512 MiB of 512 MiB', 'CPU, cores', 'CPU throttling 42%']);
+  const said = screen.getAllByText('Could not get the metrics');
+  expect(said).toHaveLength(1);
+  expect(said[0]?.closest('figure')?.querySelector('figcaption')?.textContent).toBe('CPU, cores');
+});
+
+test('ResourcesSection says that throttling failed rather than leaving it out', async () => {
+  await show([resources({ failed: ['throttling'], windows: [win('14:58', { throttling: [[null, null]] })] })]);
+  expect(UPlotFake.made).toHaveLength(2);
+  expect(screen.getByText('Could not get the metrics')).toBeTruthy();
+});
+
+test('ResourcesSection waits for the snapshot', async () => {
+  const { calls } = await show([{ status: 'pending' }, resources()]);
+  expect(screen.getByText('Waiting for the snapshot')).toBeTruthy();
+  expect(UPlotFake.made).toHaveLength(0);
+  await tick(5000);
+  expect(screen.queryByText('Waiting for the snapshot')).toBe(null);
+  expect([calls(), UPlotFake.made.length]).toEqual([2, 3]);
+});
+
+test('ResourcesSection says why there are no metrics', async () => {
+  const none = resources({ status: 'no_data', lines: [], limits: undefined, total: 0 });
+  const { container } = await show([none], 'ImagePullBackOff');
+  expect(screen.getByText('No metrics: the container did not start (ImagePullBackOff)')).toBeTruthy();
+  expect(container.querySelector('figure, .legend')).toBe(null);
+  await show([none]);
+  expect(screen.getByText('No metrics for this time')).toBeTruthy();
+});
+
+test('ResourcesSection is not there without pods', async () => {
+  for (const status of ['no_target', 'not_configured'] as const) {
+    const { container, calls } = await show([{ status }]);
+    await tick(15_000);
+    expect([status, container.innerHTML, calls()]).toEqual([status, '', 1]);
+  }
+});
+
+test('ResourcesSection is not there before the first answer', async () => {
+  fetchStub({ 'GET /api/v1/alerts/7/resources': () => new Promise<Response>(() => undefined) });
+  const { container } = render(<ResourcesSection id={7} />);
+  await tick(0);
+  expect(container.innerHTML).toBe('');
+});
+
+test('ResourcesSection offers a retry after an error', async () => {
+  const { calls } = await show([{ status: 'error', reason: 'tsdb: connection refused' }, resources()]);
+  // The raw reason is for the title alone.
+  expect(screen.getByText('Could not get the metrics').title).toBe('tsdb: connection refused');
+  await tick(15_000);
+  expect(calls()).toBe(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await tick(0);
+  expect([calls(), UPlotFake.made.length]).toEqual([2, 3]);
+  expect(screen.queryByText('Could not get the metrics')).toBe(null);
+});
+
+test('ResourcesSection offers a retry when its request fails, after a pending answer too', async () => {
+  const fail = () => json(500, { error: 'internal error' });
+  const { calls } = await show([fail, { status: 'pending' }, fail, resources()]);
+  expect(screen.getByText('Could not get the metrics')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await tick(0);
+  expect(screen.getByText('Waiting for the snapshot')).toBeTruthy();
+  await tick(5000);
+  expect(screen.getByText('Could not get the metrics')).toBeTruthy();
+  expect(screen.queryByText('Waiting for the snapshot')).toBe(null);
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await tick(0);
+  expect([calls(), UPlotFake.made.length]).toEqual([4, 3]);
+});
+
+test('ResourcesSection tells the cut', async () => {
+  const lines = [1, 2, 3, 4, 5].map((n) => ({ pod: `checkout-${n}`, container: 'app' }));
+  const five = <T,>(row: T) => lines.map(() => row);
+  const p = {
+    lines,
+    limits: five({ memory: 512 * mib }),
+    windows: [win('14:58', { memory: five([mib, mib]), cpu: five([1, 1]), throttling: five([null, null]) })],
+  };
+  await show([resources({ ...p, total: 7 })]);
+  expect(screen.getByText('showing 5 of 7 series')).toBeTruthy();
+});
+
+// total counts a container without data too: that is no cut.
+test('ResourcesSection tells no cut of a container that has no data', async () => {
+  await show([resources({ total: 2 })]);
+  expect(screen.queryByText(/^showing/)).toBe(null);
+});
+
+test('ResourcesSection draws both windows of a long alert', async () => {
+  const { container } = await show([
+    resources({ windows: [win('02:00', { memory: [[null, null]] }), win('14:58', { throttling: [[null, null]] })] }),
+  ]);
+  // One legend; a chart that only the other window has says so.
+  expect(captions(container)).toEqual([
+    'Memory',
+    'CPU, cores 0.31 of 1',
+    'CPU throttling 42%',
+    'Memory 512 MiB of 512 MiB',
+    'CPU, cores 0.31 of 1',
+    'CPU throttling',
+  ]);
+  expect(screen.getAllByText('No metrics for this time')).toHaveLength(2);
+  expect(UPlotFake.made).toHaveLength(4);
+  expect(container.querySelectorAll('.legend')).toHaveLength(1);
+  expect(screen.getByText('Start: 02:00 - 02:01')).toBeTruthy();
+  expect(screen.getByText('Last hour: 14:58 - 14:59 (12h 57m skipped)')).toBeTruthy();
+});
+
+test('ResourcesSection draws six charts when both windows have it all', async () => {
+  await show([resources({ windows: [win('02:00'), win('14:58')] })]);
+  expect(UPlotFake.made).toHaveLength(6);
+});
+
+test('ResourcesSection speaks Russian, its numbers too', async () => {
+  await initI18n('ru');
+  const { container } = await show([resources({ windows: [win('14:58', { memory: [[0, 0.5 * mib]] })] })]);
+  expect(screen.getByRole('heading', { name: 'Ресурсы подов' })).toBeTruthy();
+  expect(captions(container)).toEqual([
+    'Память 0,5 МиБ из 512 МиБ',
+    'CPU, ядра 0,31 из 1',
+    'Throttling CPU 42\u00a0%',
+  ]);
+});

@@ -10,6 +10,7 @@ import { Findings } from '../card/Findings';
 import { GraphSection } from '../card/GraphSection';
 import { LogsSection } from '../card/LogsSection';
 import { Nearby } from '../card/Nearby';
+import { ResourcesSection } from '../card/ResourcesSection';
 import { SnapshotSection, type SnapshotLine } from '../card/SnapshotSection';
 import { Top } from '../card/Top';
 import { Freshness, LoadFailed } from '../components/Freshness';
@@ -123,6 +124,7 @@ function CardBody({ id }: { id: string }) {
       />
       {!ctx.data && ctx.error && <LoadFailed onRetry={ctx.reload} />}
       <GraphSection id={a.id} labels={a.labels} onValueLine={setValueLine} />
+      <ResourcesSection id={a.id} waiting={a.hint?.waiting?.reason} />
       <SnapshotSection
         id={a.id}
         labels={a.labels}
