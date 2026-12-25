@@ -70,7 +70,8 @@ type Deps struct {
 
 // Register adds GET /api/v1/alerts, /api/v1/alerts/{id}, /api/v1/sources and
 // /api/v1/clusters, /api/v1/rules and /api/v1/alerts/{id}/graph, /api/v1/alerts/{id}/logs,
-// /api/v1/dashboard, /api/v1/alerts/{id}/context, /api/v1/resolve, /api/v1/settings,
+// /api/v1/alerts/{id}/resources, /api/v1/dashboard, /api/v1/alerts/{id}/context,
+// /api/v1/resolve, /api/v1/settings,
 // GET/POST /api/v1/alerts/{id}/snapshot and POST /api/v1/clusters/{cluster}/refresh.
 // /api/v1/sources and /api/v1/clusters list every configured entry, including ones never seen.
 func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
@@ -86,6 +87,7 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	mux.HandleFunc("GET /api/v1/alerts/{id}/graph", newGraphHandler(r, d))
 	mux.HandleFunc("GET /api/v1/rules", listRules(cfg, r))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/logs", newLogsHandler(cfg, r, d))
+	mux.HandleFunc("GET /api/v1/alerts/{id}/resources", newResourcesHandler(cfg, r, d))
 	mux.HandleFunc("GET /api/v1/dashboard", getDashboard(cfg, r, d))
 	mux.HandleFunc("POST /api/v1/clusters/{cluster}/refresh", refreshCluster(cfg, d))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/context", getContext(cfg, r, d))

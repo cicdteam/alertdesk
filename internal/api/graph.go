@@ -17,8 +17,8 @@ import (
 
 const (
 	maxReason = 512
-	// handlerTimeout bounds the graph and logs handlers below the server's
-	// 60 s WriteTimeout, so a slow backend still gets its error JSON out.
+	// handlerTimeout bounds the graph, logs and resources handlers below the
+	// server's 60 s WriteTimeout, so a slow backend still gets its error JSON out.
 	handlerTimeout = 50 * time.Second
 )
 

@@ -89,7 +89,7 @@ func (h *logsHandler) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, logsResponse{Status: "not_configured"})
 		return
 	}
-	doc, docCluster, hasDoc, pending, err := h.document(r.Context(), id)
+	doc, docCluster, hasDoc, pending, err := snapshotDoc(r.Context(), h.rd, id)
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -127,9 +127,9 @@ func (h *logsHandler) serve(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// document reads the snapshot document and its target cluster; hasDoc is false while there is none.
-func (h *logsHandler) document(ctx context.Context, id int64) (doc snapshot.Document, cluster string, hasDoc, pending bool, err error) {
-	v, err := h.rd.SnapshotOf(ctx, id)
+// snapshotDoc reads the snapshot document and its target cluster; hasDoc is false while there is none.
+func snapshotDoc(ctx context.Context, rd Reader, id int64) (doc snapshot.Document, cluster string, hasDoc, pending bool, err error) {
+	v, err := rd.SnapshotOf(ctx, id)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return doc, "", false, false, err
 	}

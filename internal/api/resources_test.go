@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Andrei Taranik
+
+package api_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/go-cmp/cmp"
+
+	"github.com/cicdteam/alertdesk/internal/api"
+	"github.com/cicdteam/alertdesk/internal/config"
+	"github.com/cicdteam/alertdesk/internal/kube"
+	"github.com/cicdteam/alertdesk/internal/prom"
+	"github.com/cicdteam/alertdesk/internal/series"
+	"github.com/cicdteam/alertdesk/internal/snapshot"
+	"github.com/cicdteam/alertdesk/internal/store"
+)
+
+// resourcesQuerierStub answers every query with series, but those that contain
+// fail with an error.
+type resourcesQuerierStub struct {
+	exprs  []string
+	series []prom.Series
+	fail   string
+}
+
+func (q *resourcesQuerierStub) QueryRange(_ context.Context, expr string, _, _ time.Time, _ time.Duration) ([]prom.Series, error) {
+	q.exprs = append(q.exprs, expr)
+	if q.fail != "" && strings.Contains(expr, q.fail) {
+		return nil, errors.New("boom")
+	}
+	return q.series, nil
+}
+
+// containerSeries has one point of every "pod/container".
+func containerSeries(names ...string) []prom.Series {
+	out := make([]prom.Series, 0, len(names))
+	for _, n := range names {
+		pod, container, _ := strings.Cut(n, "/")
+		out = append(out, prom.Series{
+			Labels: map[string]string{"pod": pod, "container": container},
+			Points: [][2]float64{{float64(graphStarts.Unix()), 1}},
+		})
+	}
+	return out
+}
+
+func withContainers(p snapshot.PodView, names ...string) snapshot.PodView {
+	for _, n := range names {
+		p.Containers = append(p.Containers, kube.Container{Name: n})
+	}
+	return p
+}
+
+func shopDoc(pods ...snapshot.PodView) snapshot.Document {
+	return snapshot.Document{
+		Target: snapshot.TargetView{Kind: "workload", Namespace: "shop"},
+		Pods:   snapshot.Part[snapshot.PodsView]{Status: snapshot.PartOK, Data: snapshot.PodsView{Total: len(pods), Pods: pods}},
+	}
+}
+
+func resourcesReader(t *testing.T, doc snapshot.Document, labels map[string]string) *readerFake {
+	t.Helper()
+	r := logsReader(t, doc, labels)
+	r.alert.StartsAt = graphStarts
+	return r
+}
+
+type resourcesBody struct {
+	Status string
+	Reason string
+	Source string
+	Firing map[string]string
+	Limits []map[string]float64
+	Lines  []series.Line
+	Total  int
+	Failed []string
+}
+
+// resourcesServer returns a GET of the resources of alert 5. Cluster prod-1
+// excludes kube-system.
+func resourcesServer(t *testing.T, r *readerFake, qs map[string]series.Querier) func() *httptest.ResponseRecorder {
+	t.Helper()
+	mux := http.NewServeMux()
+	api.Register(mux, &config.Config{Clusters: []config.Cluster{
+		{Name: "prod-1", ExcludeNamespaces: []string{"kube-system"}}, {Name: "prod-2"},
+	}}, r, api.Deps{Now: func() time.Time { return graphNow }, Queriers: qs})
+	return func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/alerts/5/resources", nil))
+		return w
+	}
+}
+
+func getResources(t *testing.T, r *readerFake, q series.Querier) resourcesBody {
+	t.Helper()
+	qs := map[string]series.Querier{}
+	if q != nil {
+		qs["prod-1"] = q
+	}
+	w := resourcesServer(t, r, qs)()
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET resources = %d %s, want 200", w.Code, w.Body)
+	}
+	var b resourcesBody
+	if err := json.Unmarshal(w.Body.Bytes(), &b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// A shared snapshot may be of another alert's pod: its focus is not put first.
+func TestResourcesOwnPodFirst(t *testing.T) {
+	other := podView("db-1", true)
+	other.Namespace = "billing"
+	doc := shopDoc(other, podView("api-3", false), podView("api-1", true), podView("api-2", false))
+	doc.Target.Focus = "api-2"
+	q := &resourcesQuerierStub{series: containerSeries("api-9/app")}
+	getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "pod": "api-9", "container": "app"}), q)
+	if len(q.exprs) != 3 {
+		t.Fatalf("queries = %d, want 3", len(q.exprs))
+	}
+	if want := `namespace="shop",pod=~"api-9|api-1|api-3|api-2",container=~"app"`; !strings.Contains(q.exprs[0], want) {
+		t.Errorf("expr = %s, want it to contain %s", q.exprs[0], want)
+	}
+}
+
+func TestResourcesOwnPodInSnapshot(t *testing.T) {
+	doc := shopDoc(withContainers(podView("api-1", true), "app"), withContainers(podView("api-2", false), "app", "proxy"))
+	q := &resourcesQuerierStub{series: containerSeries("api-1/app", "api-2/app", "api-2/proxy")}
+	b := getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "pod": "api-2"}), q)
+	want := []series.Line{{Pod: "api-2", Container: "app"}, {Pod: "api-2", Container: "proxy"}, {Pod: "api-1", Container: "app"}}
+	if d := cmp.Diff(want, b.Lines); d != "" {
+		t.Errorf("lines (-want +got):\n%s", d)
+	}
+}
+
+func TestResourcesOnlyNamedContainer(t *testing.T) {
+	doc := shopDoc(withContainers(podView("api-1", false), "app", "proxy"))
+	q := &resourcesQuerierStub{series: containerSeries("api-1/app", "api-1/proxy")}
+	b := getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "pod": "api-1", "container": "proxy"}), q)
+	if d := cmp.Diff([]series.Line{{Pod: "api-1", Container: "proxy"}}, b.Lines); d != "" {
+		t.Errorf("lines (-want +got):\n%s", d)
+	}
+}
+
+func TestResourcesWorkload(t *testing.T) {
+	doc := shopDoc(withContainers(podView("api-1", false), "app", "proxy"), withContainers(podView("api-2", false), "app", "proxy"))
+	q := &resourcesQuerierStub{series: containerSeries("api-2/proxy", "api-2/app", "api-1/proxy", "api-1/app")}
+	b := getResources(t, resourcesReader(t, doc, map[string]string{"namespace": "shop", "deployment": "api"}), q)
+	if b.Status != "ok" || b.Source != "live" || b.Firing["start"] == "" || b.Firing["end"] != "" {
+		t.Errorf("got %+v, want ok, live and a firing without an end", b)
+	}
+	want := []series.Line{
+		{Pod: "api-1", Container: "app"},
+		{Pod: "api-1", Container: "proxy"},
+		{Pod: "api-2", Container: "app"},
+		{Pod: "api-2", Container: "proxy"},
+	}
+	if d := cmp.Diff(want, b.Lines); d != "" {
+		t.Errorf("lines (-want +got):\n%s", d)
+	}
+}
+
+func TestResourcesFiringEnd(t *testing.T) {
+	r := resourcesReader(t, shopDoc(podView("api-1", false)), map[string]string{"namespace": "shop", "pod": "api-1"})
+	r.alert.EndsAt = graphNow.Add(-30 * time.Minute)
+	b := getResources(t, r, &resourcesQuerierStub{series: containerSeries("api-1/app")})
+	if want := r.alert.EndsAt.Format(time.RFC3339); b.Firing["end"] != want {
+		t.Errorf("firing = %v, want end %s", b.Firing, want)
+	}
+}
+
+func TestResourcesTotalCountsEveryPod(t *testing.T) {
+	var pods []snapshot.PodView
+	for _, n := range []string{"api-1", "api-2", "api-3", "api-4", "api-5", "api-6", "api-7"} {
+		pods = append(pods, withContainers(podView(n, false), "app"))
+	}
+	q := &resourcesQuerierStub{series: containerSeries("api-1/app")}
+	b := getResources(t, resourcesReader(t, shopDoc(pods...), map[string]string{"namespace": "shop", "deployment": "api"}), q)
+	if b.Total != 7 {
+		t.Errorf("total = %d, want 7", b.Total)
+	}
+}
+
+func TestResourcesWithoutSnapshot(t *testing.T) {
+	r := resourcesReader(t, snapshot.Document{}, map[string]string{"namespace": "shop", "pod": "api-1"})
+	r.view = store.SnapshotView{Status: store.SnapshotNoTarget}
+	q := &resourcesQuerierStub{series: containerSeries("api-1/app", "api-1/proxy")}
+	b := getResources(t, r, q)
+	if b.Status != "ok" || !strings.Contains(q.exprs[0], `container!=""`) {
+		t.Errorf("status = %q, expr = %s, want ok and any container", b.Status, q.exprs[0])
+	}
+	if d := cmp.Diff([]map[string]float64{{}, {}}, b.Limits); d != "" {
+		t.Errorf("limits (-want +got):\n%s", d)
+	}
+}
+
+// The first container has a limit but no data: the limits are those of the
+// lines that are left, in their order.
+func TestResourcesLimits(t *testing.T) {
+	pod := podView("api-1", false)
+	for _, c := range []struct{ name, memory, cpu string }{
+		{name: "idle", memory: "1Ki", cpu: "7"},
+		{name: "a", memory: "512Mi", cpu: "500m"},
+		{name: "b", memory: "1Gi", cpu: "1.5"},
+		{name: "c", memory: "x", cpu: ""},
+		{name: "d", memory: "0", cpu: "0"},
+	} {
+		pod.Containers = append(pod.Containers, kube.Container{Name: c.name, Limits: map[string]string{"memory": c.memory, "cpu": c.cpu}})
+	}
+	q := &resourcesQuerierStub{series: containerSeries("api-1/a", "api-1/b", "api-1/c", "api-1/d")}
+	b := getResources(t, resourcesReader(t, shopDoc(pod), map[string]string{"namespace": "shop", "pod": "api-1"}), q)
+	if len(b.Lines) != 4 || b.Lines[0].Container != "a" {
+		t.Fatalf("lines = %v, want a, b, c and d", b.Lines)
+	}
+	want := []map[string]float64{{"memory": 536870912, "cpu": 0.5}, {"memory": 1073741824, "cpu": 1.5}, {}, {}}
+	if d := cmp.Diff(want, b.Limits); d != "" {
+		t.Errorf("limits (-want +got):\n%s", d)
+	}
+}
+
+func TestResourcesStates(t *testing.T) {
+	shop := map[string]string{"namespace": "shop", "pod": "api-1"}
+	node := map[string]string{"node": "n1"}
+	system := map[string]string{"namespace": "kube-system", "pod": "dns-1"}
+	workload := map[string]string{"namespace": "shop", "deployment": "api"}
+	systemPod := podView("dns-1", true)
+	systemPod.Namespace = "kube-system"
+	systemDoc := shopDoc(systemPod)
+	systemDoc.Target.Namespace = "kube-system"
+	for _, tc := range []struct {
+		name       string
+		labels     map[string]string
+		doc        snapshot.Document
+		pending    bool
+		noQuerier  bool
+		fail       string
+		wantStatus string
+		wantReason string
+		wantCalls  int
+	}{
+		{name: "snapshot pending", labels: shop, pending: true, wantStatus: "pending"},
+		{name: "no querier", labels: shop, noQuerier: true, wantStatus: "not_configured"},
+		{name: "node alert", labels: node, wantStatus: "no_target"},
+		{name: "excluded namespace", labels: system, wantStatus: "no_target"},
+		{name: "snapshot of an excluded namespace", labels: workload, doc: systemDoc, wantStatus: "no_target"},
+		{name: "workload without pods", labels: workload, doc: shopDoc(), wantStatus: "no_target"},
+		// What will never have a section does not wait for the snapshot.
+		{name: "pending, no querier", labels: shop, pending: true, noQuerier: true, wantStatus: "not_configured"},
+		{name: "pending, node alert", labels: node, pending: true, wantStatus: "no_target"},
+		{name: "pending, excluded namespace", labels: system, pending: true, wantStatus: "no_target"},
+		{name: "empty answer", labels: shop, wantStatus: "no_data", wantCalls: 3},
+		{name: "querier error", labels: shop, fail: "container_", wantStatus: "error", wantReason: "tsdb: query memory: boom", wantCalls: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := resourcesReader(t, tc.doc, tc.labels)
+			if tc.pending {
+				r.view = store.SnapshotView{Status: store.SnapshotPending}
+			}
+			stub := &resourcesQuerierStub{fail: tc.fail}
+			var q series.Querier = stub
+			if tc.noQuerier {
+				q = nil
+			}
+			b := getResources(t, r, q)
+			if b.Status != tc.wantStatus || b.Reason != tc.wantReason || b.Limits != nil {
+				t.Errorf("got %+v, want status %q, reason %q and no limits", b, tc.wantStatus, tc.wantReason)
+			}
+			if len(stub.exprs) != tc.wantCalls {
+				t.Errorf("queries = %d, want %d", len(stub.exprs), tc.wantCalls)
+			}
+		})
+	}
+}
+
+func TestResourcesOverrideCluster(t *testing.T) {
+	r := resourcesReader(t, shopDoc(podView("api-1", false)), map[string]string{"namespace": "shop", "pod": "api-1"})
+	r.view.Snapshot.Cluster = "prod-2"
+	own, target := &resourcesQuerierStub{}, &resourcesQuerierStub{series: containerSeries("api-1/app")}
+	resourcesServer(t, r, map[string]series.Querier{"prod-1": own, "prod-2": target})()
+	if len(own.exprs) != 0 || len(target.exprs) != 3 {
+		t.Errorf("queries of prod-1, prod-2 = %d, %d, want 0, 3", len(own.exprs), len(target.exprs))
+	}
+}
+
+func TestResourcesCached(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		series []prom.Series
+		fail   string
+		want   int
+	}{
+		{name: "ok", series: containerSeries("api-1/app"), want: 3},
+		{name: "no data", want: 3},
+		{name: "one metric failed", series: containerSeries("api-1/app"), fail: "container_memory", want: 6},
+		{name: "error", fail: "container_", want: 6},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := &resourcesQuerierStub{series: tc.series, fail: tc.fail}
+			r := resourcesReader(t, shopDoc(podView("api-1", false)), map[string]string{"namespace": "shop", "pod": "api-1"})
+			get := resourcesServer(t, r, map[string]series.Querier{"prod-1": q})
+			first, second := get().Body.String(), get().Body.String()
+			if len(q.exprs) != tc.want {
+				t.Errorf("queries of two GETs = %d, want %d", len(q.exprs), tc.want)
+			}
+			if first != second {
+				t.Errorf("second answer = %s, want that of the first: %s", second, first)
+			}
+		})
+	}
+}
+
+func TestResourcesNotFound(t *testing.T) {
+	if w := resourcesServer(t, &readerFake{alertErr: store.ErrNotFound}, nil)(); w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), `"error":"not found"`) {
+		t.Errorf("unknown alert = %d %s, want 404 from the handler", w.Code, w.Body)
+	}
+}
