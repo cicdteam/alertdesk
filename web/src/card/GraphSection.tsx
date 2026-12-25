@@ -132,7 +132,7 @@ function Chart({ w, owned, op, threshold, firing }: ChartProps) {
         label: op,
         stroke: fire,
         dash: [6, 4],
-        width: 1,
+        width: 2, // as the alert's own line, to be seen on top of it
         points: { show: false },
         ...(edge && { fill: `${color('--muted')}26`, fillTo: (u: uPlot) => u.scales.y?.[edge] ?? 0 }),
       });

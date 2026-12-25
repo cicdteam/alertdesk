@@ -111,7 +111,8 @@ test('GraphSection draws a chart per window once the graph is collected', async 
     'namespace="shop", pod="checkout-1"',
     '>',
   ]);
-  expect(opts?.series[3]?.dash).toEqual([6, 4]);
+  // As wide as the alert's own line, to be seen where both are the same: "== 0".
+  expect(opts?.series.slice(1).map((s) => [s.width, s.dash])).toEqual([[2, undefined], [1, undefined], [2, [6, 4]]]);
   const x = [sec('14:50'), sec('14:50') + 30, sec('14:51')];
   expect(UPlotFake.made[1]?.data).toEqual([x, [0.6, 0.9, null], [0.1, null, 0.2], [0.5, 0.5, 0.5]]);
   expect(lines.at(-1)).toBe('0.9 > 0.5 at 14:50, rising');
