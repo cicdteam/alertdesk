@@ -537,6 +537,61 @@ func TestRequeueSnapshot(t *testing.T) {
 	}
 }
 
+// TestCompleteKeepsGoodSnapshot: a new try that brings nothing does not take
+// what an earlier one read, and that cannot be read again, off the alert.
+func TestCompleteKeepsGoodSnapshot(t *testing.T) {
+	tests := []struct {
+		had, got store.SnapshotStatus
+		keep     bool
+	}{
+		{had: store.SnapshotOK, got: store.SnapshotFailed, keep: true},
+		{had: store.SnapshotPartial, got: store.SnapshotFailed, keep: true},
+		{had: store.SnapshotPartial, got: store.SnapshotNoTarget, keep: true},
+		{had: store.SnapshotPartial, got: store.SnapshotOK},
+		{had: store.SnapshotPartial, got: store.SnapshotSkipped},
+		{had: store.SnapshotFailed, got: store.SnapshotFailed},
+		{had: store.SnapshotNoTarget, got: store.SnapshotFailed},
+	}
+	for _, tc := range tests {
+		t.Run(fmt.Sprintf("%s then %s", tc.had, tc.got), func(t *testing.T) {
+			s := storetest.New(t)
+			ctx := context.Background()
+			id := queue(t, s, "f1", "a", 1)
+			j, _ := claim(t, s, 10)
+			had := okRecord("checkout")
+			had.Status = tc.had
+			first, err := s.CompleteSnapshotJob(ctx, j, had)
+			if err != nil {
+				t.Fatalf("CompleteSnapshotJob(%s) = %v", tc.had, err)
+			}
+			if err := s.RequeueSnapshot(ctx, id); err != nil {
+				t.Fatalf("RequeueSnapshot() = %v", err)
+			}
+			j, _ = claim(t, s, 10)
+			second, err := s.CompleteSnapshotJob(ctx, j, store.SnapshotRecord{Cluster: "a", Status: tc.got, Data: []byte(`{}`)})
+			if err != nil {
+				t.Fatalf("CompleteSnapshotJob(%s) = %v", tc.got, err)
+			}
+
+			wantStatus, wantRows := tc.got, 2
+			if tc.keep {
+				wantStatus, wantRows = tc.had, 1
+			}
+			a := get(t, s, id)
+			if a.SnapshotStatus != wantStatus || a.SnapshotID != second || (second == first) != tc.keep {
+				t.Errorf("alert has %s snapshot %d, want %s, kept = %v (first %d, returned %d)",
+					a.SnapshotStatus, a.SnapshotID, wantStatus, tc.keep, first, second)
+			}
+			if n := queryInt(t, s, "SELECT count(*) FROM snapshots"); n != wantRows {
+				t.Errorf("snapshots = %d, want %d", n, wantRows)
+			}
+			if n := queryInt(t, s, "SELECT count(*) FROM snapshot_jobs"); n != 0 {
+				t.Errorf("jobs = %d, want 0", n)
+			}
+		})
+	}
+}
+
 func TestRetentionDeletesOrphanSnapshots(t *testing.T) {
 	s := storetest.New(t)
 	ctx := context.Background()

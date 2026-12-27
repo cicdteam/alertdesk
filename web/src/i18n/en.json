@@ -235,6 +235,7 @@
     },
     "retry": "Retry snapshot",
     "retryFailed": "Could not queue the snapshot",
+    "kept": "The new snapshot failed, the previous one is shown",
     "taken": "Taken at {{time}}",
     "takenBefore": "taken before this alert started, for an earlier one",
     "notTakenWhy": "Not taken: {{reason}}.",

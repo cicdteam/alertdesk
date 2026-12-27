@@ -138,8 +138,11 @@ func (s *Store) ClaimSnapshotJob(ctx context.Context, o ClaimOptions) (SnapshotJ
 }
 
 // CompleteSnapshotJob stores rec (or reuses rec.ID, keeping its summary),
-// links it to the alert and deletes the job. It returns the snapshot id, or
-// ErrNotFound when the snapshot to reuse is gone (the job stays for a retry).
+// links it to the alert and deletes the job. A failed or no_target rec does
+// not take the place of an ok or partial snapshot the alert has: that one
+// stays, with its status, and rec is dropped. It returns the id of the snapshot
+// the alert has now, or ErrNotFound when the snapshot to reuse is gone (the job
+// stays for a retry).
 func (s *Store) CompleteSnapshotJob(ctx context.Context, job SnapshotJob, rec SnapshotRecord) (int64, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -159,24 +162,21 @@ func (s *Store) CompleteSnapshotJob(ctx context.Context, job SnapshotJob, rec Sn
 	if tag.RowsAffected() == 0 {
 		return 0, ErrLeaseLost
 	}
-	id := rec.ID
-	if id != 0 {
-		// The orphan sweep re-checks a snapshot under its row lock, so a
-		// locked one keeps the link; one it already took is gone.
-		err := tx.QueryRow(ctx, `SELECT id FROM snapshots WHERE id=$1 FOR KEY SHARE`, id).Scan(&id)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, fmt.Errorf("snapshot %d to share: %w", rec.ID, ErrNotFound)
-		}
+	if rec.Status == SnapshotFailed || rec.Status == SnapshotNoTarget {
+		kept, err := keepSnapshot(ctx, tx, job.AlertID)
 		if err != nil {
-			return 0, fmt.Errorf("locking snapshot to share: %w", err)
+			return 0, err
 		}
-	} else {
-		err = tx.QueryRow(ctx, `INSERT INTO snapshots (cluster, target_key, status, app, taken_at, data, summary)
-			VALUES ($1,$2,$3,$4,COALESCE($5, clock_timestamp()),$6,$7) RETURNING id`,
-			rec.Cluster, rec.TargetKey, rec.Status, rec.App, nullTime(rec.TakenAt), rec.Data, rawOrNil(rec.Summary)).Scan(&id)
-		if err != nil {
-			return 0, fmt.Errorf("inserting snapshot: %w", err)
+		if kept != 0 {
+			if err := tx.Commit(ctx); err != nil {
+				return 0, fmt.Errorf("committing: %w", err)
+			}
+			return kept, nil
 		}
+	}
+	id, err := storeSnapshot(ctx, tx, rec)
+	if err != nil {
+		return 0, err
 	}
 	if _, err := tx.Exec(ctx, `UPDATE alerts SET snapshot_id=$2, snapshot_status=$3,
 		app = CASE WHEN $4 <> '' THEN $4 ELSE app END,
@@ -186,6 +186,40 @@ func (s *Store) CompleteSnapshotJob(ctx context.Context, job SnapshotJob, rec Sn
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("committing: %w", err)
+	}
+	return id, nil
+}
+
+// keepSnapshot gives the alert the status of the ok or partial snapshot it has
+// and returns its id, or 0 when it has none.
+func keepSnapshot(ctx context.Context, tx pgx.Tx, alertID int64) (id int64, err error) {
+	err = tx.QueryRow(ctx, `UPDATE alerts a SET snapshot_status=s.status FROM snapshots s
+		WHERE a.id=$1 AND s.id=a.snapshot_id AND s.status IN ('ok','partial') RETURNING s.id`, alertID).Scan(&id)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("keeping the snapshot before: %w", err)
+	}
+	return id, nil
+}
+
+// storeSnapshot inserts rec, or locks the snapshot it reuses, and returns the id.
+func storeSnapshot(ctx context.Context, tx pgx.Tx, rec SnapshotRecord) (id int64, err error) {
+	if rec.ID != 0 {
+		// The orphan sweep re-checks a snapshot under its row lock, so a
+		// locked one keeps the link; one it already took is gone.
+		err := tx.QueryRow(ctx, `SELECT id FROM snapshots WHERE id=$1 FOR KEY SHARE`, rec.ID).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, fmt.Errorf("snapshot %d to share: %w", rec.ID, ErrNotFound)
+		}
+		if err != nil {
+			return 0, fmt.Errorf("locking snapshot to share: %w", err)
+		}
+		return id, nil
+	}
+	err = tx.QueryRow(ctx, `INSERT INTO snapshots (cluster, target_key, status, app, taken_at, data, summary)
+		VALUES ($1,$2,$3,$4,COALESCE($5, clock_timestamp()),$6,$7) RETURNING id`,
+		rec.Cluster, rec.TargetKey, rec.Status, rec.App, nullTime(rec.TakenAt), rec.Data, rawOrNil(rec.Summary)).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("inserting snapshot: %w", err)
 	}
 	return id, nil
 }

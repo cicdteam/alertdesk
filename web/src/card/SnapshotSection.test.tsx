@@ -521,6 +521,30 @@ test('SnapshotSection takes a partial snapshot again', async () => {
   expect(screen.queryByRole('button', { name: 'Retry snapshot' })).toBe(null);
 });
 
+test('SnapshotSection says that the new snapshot failed and the one before is shown', async () => {
+  const kept = 'The new snapshot failed, the previous one is shown';
+  const again: SnapshotResponse = {
+    status: 'partial',
+    queue_position: 0,
+    snapshot: { id: 4, status: 'partial', taken_at: '2026-12-18T15:00:00Z', data: doc() },
+  };
+  const pending: SnapshotResponse = { ...withDoc('partial'), status: 'pending' };
+  answers(withDoc('partial'), pending, withDoc('partial'), pending, again);
+  await show();
+  expect(screen.queryByText(kept)).toBe(null);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry snapshot' }));
+  await tick(0);
+  expect(screen.queryByText(kept)).toBe(null); // queued
+  await tick(5000);
+  expect(screen.getByText(kept)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry snapshot' }));
+  await tick(0);
+  expect(screen.queryByText(kept)).toBe(null);
+  await tick(5000);
+  expect([calls.get, screen.queryByText(kept)]).toEqual([5, null]); // another one, as partial
+});
+
 test('SnapshotSection says why no snapshot was taken', async () => {
   answers({ status: 'received_resolved', queue_position: 0 });
   await show();
