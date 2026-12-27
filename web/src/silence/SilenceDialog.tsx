@@ -68,11 +68,15 @@ function merged(all: PreviewResponse[]): PreviewResponse {
   };
 }
 
-// leftOutNames lists the labels of left_out. Which ones were dropped when the
-// alert came in is not known: they come last.
-function leftOutNames(names: string[], t: TFunction): string {
-  const known = names.filter((n) => n !== 'alertdesk_labels_trimmed');
-  return [...known, ...(known.length < names.length ? [t('silence.droppedLabels')] : [])].join(', ');
+// leftOutText names the labels of left_out. Which ones were dropped when the
+// alert came in is not known.
+function leftOutText(leftOut: string[], t: TFunction): string {
+  const known = leftOut.filter((n) => n !== 'alertdesk_labels_trimmed');
+  const names = known.join(', ');
+  if (known.length === leftOut.length) {
+    return t('silence.reasons.leftOut', { names });
+  }
+  return names ? t('silence.reasons.leftOutAndDropped', { names }) : t('silence.reasons.dropped');
 }
 
 const same = (a: Matcher[], b: Matcher[] | undefined) => JSON.stringify(a) === JSON.stringify(b);
@@ -206,9 +210,8 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
 
   const leftOut = (matchers && ps?.presets.find((x) => same(x.matchers, matchers))?.left_out) ?? [];
   const confirm: Confirm | undefined = conflict ?? preview?.data;
-  // The reasons of the server, which confirmed answers, and that of the dialog.
-  const ofServer = confirm?.confirm_reasons ?? [];
-  const reasons = leftOut.length ? [...ofServer, 'left_out'] : ofServer;
+  // The reasons of the server and that of the dialog.
+  const reasons = [...(confirm?.confirm_reasons ?? []), ...(leftOut.length ? ['left_out'] : [])];
   const understood = reasons.every((r) => agreed.includes(r));
   // blocked is the first reason the silence cannot be sent yet: the state of
   // the request, then the form from top to bottom.
@@ -258,7 +261,7 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
         matchers: ms,
         ...ends,
         comment,
-        confirmed: ofServer.length > 0,
+        confirmed: agreed.filter((r) => r !== 'left_out'),
       });
     const all = pods
       ? send(matchers, extend?.id).then(() => {
@@ -404,7 +407,7 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
               data={preview?.data}
               error={preview?.error && errorText(preview.error, t)}
               confirm={{ confirm_reasons: reasons, unanswered_peers: confirm?.unanswered_peers ?? 0 }}
-              leftOut={leftOutNames(leftOut, t)}
+              leftOut={leftOutText(leftOut, t)}
               understood={understood}
               onUnderstood={(v) => setAgreed(v ? reasons : [])}
             />

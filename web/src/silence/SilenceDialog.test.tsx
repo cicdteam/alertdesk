@@ -246,7 +246,7 @@ test('SilenceDialog asks to confirm a broad silence', async () => {
       matchers: alertMatchers,
       duration: '1h',
       comment: 'deploy of checkout',
-      confirmed: true,
+      confirmed: ['no_cluster'],
     },
   ]);
 });
@@ -352,7 +352,7 @@ const leftOut = presets({
     { kind: 'app', matchers: appMatchers },
   ],
 });
-const leftOutText = 'without the labels k8s.pod.name, those dropped on intake: other alerts of this rule are muted too';
+const leftOutText = 'without the labels k8s.pod.name and those dropped on intake: other alerts of this rule are muted too';
 
 test('SilenceDialog does not call a preset without some labels only this alert, and asks to confirm it', async () => {
   await show({ presets: leftOut });
@@ -365,7 +365,15 @@ test('SilenceDialog does not call a preset without some labels only this alert, 
   fireEvent.click(submit());
   await tick(0);
   // The server asked for nothing: what it may find now is still to be confirmed.
-  expect((sent.create[0] as { confirmed: boolean }).confirmed).toBe(false);
+  expect((sent.create[0] as { confirmed: string[] }).confirmed).toEqual([]);
+});
+
+test.each([
+  [['a', 'k8s.pod.name'], 'without the labels a, k8s.pod.name: other alerts of this rule are muted too'],
+  [['alertdesk_labels_trimmed'], 'without the labels dropped on intake: other alerts of this rule are muted too'],
+])('SilenceDialog names the left out labels %j', async (left_out, want) => {
+  await show({ presets: presets({ presets: [{ kind: 'alert', matchers: alertMatchers, left_out }] }) });
+  expect(screen.getByText(want)).toBeTruthy();
 });
 
 test('SilenceDialog asks about left out labels only for the preset that lacks them', async () => {
@@ -397,7 +405,39 @@ test('SilenceDialog asks again when the server has a reason that was not shown',
   agree();
   fireEvent.click(submit());
   await tick(0);
-  expect((sent.create[1] as { confirmed: boolean }).confirmed).toBe(true);
+  expect((sent.create[1] as { confirmed: string[] }).confirmed).toEqual(['matches_many']);
+});
+
+// The preview failed, so the first the user hears of a reason is the 409 of one
+// of the two silences: it confirms nothing about the other.
+test('Silence of a deployment asks about a reason that only its pods have', async () => {
+  await show({
+    ...ofDeployment,
+    preview: () => json(503, { error: 'alertmanager_unavailable' }),
+    creates: [
+      () => json(409, { error: 'confirm_required', confirm_reasons: ['no_alertname'], unanswered_peers: 0 }),
+      () => json(201, { id: 'a' }),
+      () => json(409, { error: 'confirm_required', confirm_reasons: ['matches_many', 'no_alertname'], unanswered_peers: 0 }),
+      () => json(201, { id: 'b' }),
+    ],
+  });
+  comment('known');
+  fireEvent.click(submit());
+  await tick(0);
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(screen.getByText('matches more than 10 alerts')).toBeTruthy();
+  expect(submit().disabled).toBe(true);
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(sent.create.map((b) => (b as { confirmed: string[] }).confirmed)).toEqual([
+    [],
+    ['no_alertname'],
+    ['no_alertname'],
+    ['matches_many', 'no_alertname'],
+  ]);
 });
 
 test('SilenceDialog resends with confirmed only on a click', async () => {
@@ -420,7 +460,7 @@ test('SilenceDialog resends with confirmed only on a click', async () => {
   fireEvent.click(submit());
   await tick(0);
   expect(sent.create).toHaveLength(2);
-  expect((sent.create[1] as { confirmed: boolean }).confirmed).toBe(true);
+  expect((sent.create[1] as { confirmed: string[] }).confirmed).toEqual(['matches_many']);
   expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);
 });
 
@@ -538,7 +578,7 @@ test('SilenceDialog extends a silence until a given time', async () => {
       matchers: appMatchers,
       ends_at: '2026-12-18T18:30:00.000Z',
       comment: 'deploy of checkout',
-      confirmed: false,
+      confirmed: [],
     },
   ]);
   expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);
@@ -565,7 +605,7 @@ test('SilenceDialog extends from the current end', async () => {
       matchers: appMatchers,
       ends_at: '2026-12-18T17:00:00.000Z',
       comment: 'deploy of checkout',
-      confirmed: false,
+      confirmed: [],
     },
   ]);
 });
@@ -619,7 +659,7 @@ test('SilenceDialog extends a silence near the longest one up to the longest end
       matchers: appMatchers,
       ends_at: '2026-12-25T15:00:00.000Z',
       comment: 'deploy of checkout',
-      confirmed: false,
+      confirmed: [],
     },
   ]);
 });
@@ -847,7 +887,7 @@ test('SilenceDialog extends both silences of a deployment to one end, previewed 
       matchers,
       ends_at: '2026-12-18T18:00:00.000Z',
       comment: 'deploy of checkout',
-      confirmed: true,
+      confirmed: ['no_alertname'],
     })),
   );
   expect([onClose.mock.calls.length, onDone.mock.calls.length]).toEqual([1, 1]);

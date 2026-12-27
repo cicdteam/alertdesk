@@ -56,7 +56,6 @@ test('the server refuses a silence from a viewer', async ({ request }) => {
       matchers: [matcher('e2e_run', runID()), matcher('alertname', 'E2ENoSuchAlert')],
       duration: '1m',
       comment,
-      confirmed: true,
     },
   });
   expect(res.status()).toBe(403);

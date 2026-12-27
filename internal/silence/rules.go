@@ -165,10 +165,51 @@ func ValidateRequest(ms []Matcher, comment string, d, maxDuration time.Duration)
 func Presets(labels map[string]string, src config.Source, appLabels []string, deployment string) []Preset {
 	var out []Preset
 
-	// A subset of the labels still matches the alert, but others too. Past the
-	// matcher limit, alertname and the cluster labels are kept first, then those
-	// that name the object.
-	var names, leftOut []string
+	if names, leftOut := alertNames(labels, src); len(names) > 0 {
+		out = append(out, Preset{Kind: "alert", Matchers: equalities(labels, names), LeftOut: leftOut})
+	}
+
+	cluster := clusterNames(labels, src)
+	build := func(kind string, of ...string) {
+		all := append([]string{"alertname"}, cluster...)
+		if labels["alertname"] == "" {
+			return
+		}
+		for _, n := range of {
+			if n == "" || labels[n] == "" {
+				return
+			}
+			all = append(all, n)
+			// n is then of the exporter that made the alert, the same for all
+			// the objects it tells of.
+			if exported := "exported_" + n; labels[exported] != "" {
+				all = append(all, exported)
+			}
+		}
+		out = append(out, Preset{Kind: kind, Matchers: equalities(labels, all)})
+	}
+
+	var appLabel string
+	for _, n := range appLabels {
+		if labels[n] != "" {
+			appLabel = n
+			break
+		}
+	}
+	build("app", "namespace", appLabel) // an empty appLabel makes build skip the preset
+	if deployment != "" {
+		own, pods := deploymentMatchers(labels, src, deployment)
+		out = append(out, Preset{Kind: "deployment", Matchers: own, PodMatchers: pods})
+	}
+	build("node", "node")
+	return out
+}
+
+// alertNames are the labels of the "alert" preset and those it leaves out, both
+// sorted. A subset of the labels still matches the alert, but others too. Past
+// the matcher limit, alertname and the cluster labels are kept first, then those
+// that name the object.
+func alertNames(labels map[string]string, src config.Source) (names, leftOut []string) {
 	order := slices.Concat([]string{"alertname"}, src.ClusterLabels, ingest.LabelOrder(labels))
 	for _, n := range order {
 		switch v := labels[n]; {
@@ -181,38 +222,7 @@ func Presets(labels map[string]string, src config.Source, appLabels []string, de
 	}
 	slices.Sort(names)
 	slices.Sort(leftOut)
-	if len(names) > 0 {
-		out = append(out, Preset{Kind: "alert", Matchers: equalities(labels, names), LeftOut: leftOut})
-	}
-
-	cluster := clusterNames(labels, src)
-	build := func(kind string, before, after []string) {
-		all := slices.Concat(before, cluster, after)
-		if labels["alertname"] == "" || slices.ContainsFunc(after, func(n string) bool { return n == "" || labels[n] == "" }) {
-			return
-		}
-		out = append(out, Preset{Kind: kind, Matchers: equalities(labels, all)})
-	}
-
-	var appLabel string
-	for _, n := range appLabels {
-		if labels[n] != "" {
-			appLabel = n
-			break
-		}
-	}
-	app := []string{"namespace", appLabel} // an empty appLabel makes build skip the preset
-	if labels["exported_namespace"] != "" {
-		// namespace is then that of the exporter, the same for the apps of all.
-		app = []string{"namespace", "exported_namespace", appLabel}
-	}
-	build("app", []string{"alertname"}, app)
-	if deployment != "" {
-		own, pods := deploymentMatchers(labels, src, deployment)
-		out = append(out, Preset{Kind: "deployment", Matchers: own, PodMatchers: pods})
-	}
-	build("node", []string{"alertname"}, []string{"node"})
-	return out
+	return names, leftOut
 }
 
 // clusterNames are the cluster labels of src that labels have.
@@ -301,11 +311,12 @@ func matchersKey(ms []Matcher) string {
 }
 
 // presetLabel reports whether the label n=v may go into the "alert" preset:
-// one a matcher may hold, so that the preset passes Validate, and not the
-// trimmed marker, which is alertdesk's own and absent from Alertmanager's
-// copy of the alert.
+// one a matcher may hold, so that the preset passes Validate, and one that
+// Alertmanager's copy of the alert has: not the trimmed marker, which is
+// alertdesk's own, nor a value with U+FFFD, which ingest puts for bytes that
+// Postgres does not take.
 func presetLabel(n, v string) bool {
-	return n != store.TrimmedLabel && matcherName.MatchString(n) && len(v) <= maxValueBytes
+	return n != store.TrimmedLabel && matcherName.MatchString(n) && len(v) <= maxValueBytes && !strings.ContainsRune(v, '\uFFFD')
 }
 
 func equalities(labels map[string]string, names []string) []Matcher {

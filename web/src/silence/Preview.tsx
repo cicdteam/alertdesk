@@ -8,18 +8,17 @@ import type { PreviewResponse } from '../api/types';
 // answered with 409 confirm_required.
 export type Confirm = { confirm_reasons: string[]; unanswered_peers: number };
 
-// The texts of the server's confirm_reasons, and of left_out, which the dialog
-// adds for a preset that lacks labels of the alert.
+// The texts of the server's confirm_reasons.
 const reasonKeys: Record<string, string> = {
   matches_many: 'silence.reasons.manyAlerts',
   no_alertname: 'silence.reasons.noAlertname',
   no_cluster: 'silence.reasons.noCluster',
-  left_out: 'silence.reasons.leftOut',
 };
 
 // Preview tells what the matchers mute (data), and whether that is more than
 // the alert to silence (ofAlert), or why it is unknown (error), and asks to
-// confirm what confirm gives reasons for. leftOut names the labels of left_out.
+// confirm what confirm gives reasons for. leftOut is the text of left_out, the
+// reason that the dialog adds.
 export function Preview({
   ofAlert,
   data,
@@ -70,7 +69,7 @@ export function Preview({
           <ul>
             {reasons.map((r) => (
               <li key={r} className="text">
-                {reasonKeys[r] ? t(reasonKeys[r], { names: leftOut }) : r}
+                {r === 'left_out' ? leftOut : reasonKeys[r] ? t(reasonKeys[r]) : r}
               </li>
             ))}
           </ul>

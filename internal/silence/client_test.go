@@ -446,6 +446,47 @@ func TestRedirect(t *testing.T) {
 	}
 }
 
+// TestRedirectOfOnePeer: nothing was written behind the redirect, so the next
+// peer is asked. When none takes the write, the redirect is the error, unless
+// an earlier peer may have expired the silence.
+func TestRedirectOfOnePeer(t *testing.T) {
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/elsewhere", http.StatusFound)
+	}))
+	defer redirect.Close()
+	var calls atomic.Int32
+	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, `{"silenceID":"`+testUUID+`"}`)
+	}))
+	defer good.Close()
+	drops := httptest.NewServer(hangUp(&calls))
+	defer drops.Close()
+	const refused = "http://127.0.0.1:1"
+
+	c := newTestClient(t, redirect.URL, good.URL)
+	if id, err := c.Create(t.Context(), "prod-1", Silence{}); err != nil || id != testUUID {
+		t.Errorf("Create() with a second good peer = %q, %v, want %q, nil", id, err, testUUID)
+	}
+	if err := c.Expire(t.Context(), "prod-1", testUUID); err != nil {
+		t.Errorf("Expire() with a second good peer = %v, want nil", err)
+	}
+	if calls.Load() != 2 {
+		t.Errorf("the good peer got %d writes, want 2", calls.Load())
+	}
+
+	isRedirect := func(err error) bool {
+		ae, ok := errors.AsType[*AMError](err)
+		return ok && ae.Status == http.StatusFound
+	}
+	if _, err := newTestClient(t, refused, redirect.URL).Create(t.Context(), "prod-1", Silence{}); !isRedirect(err) {
+		t.Errorf("Create() after a refused connection = %v, want the redirect", err)
+	}
+	if err := newTestClient(t, drops.URL, redirect.URL).Expire(t.Context(), "prod-1", testUUID); isRedirect(err) || !errors.Is(err, ErrUnavailable) {
+		t.Errorf("Expire() after a dropped connection = %v, want ErrUnavailable without the redirect", err)
+	}
+}
+
 func TestRedirectLoop(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

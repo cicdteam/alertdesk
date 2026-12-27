@@ -137,6 +137,16 @@ func TestAppPresetOfExporter(t *testing.T) {
 	}
 }
 
+// TestNodePresetOfExporter is the same for the node of an alert.
+func TestNodePresetOfExporter(t *testing.T) {
+	labels := map[string]string{"alertname": "A", "node": "n1", "exported_node": "worker-5"}
+	got := findPreset(Presets(labels, config.Source{}, nil, ""), "node")
+	want := &Preset{Kind: "node", Matchers: []Matcher{eq("alertname", "A"), eq("node", "n1"), eq("exported_node", "worker-5")}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("node preset mismatch (-want +got):\n%s", diff)
+	}
+}
+
 // TestAlertPresetLeftOut checks that the alert preset keeps the labels that
 // name the object and tells which it left out.
 func TestAlertPresetLeftOut(t *testing.T) {
@@ -157,8 +167,8 @@ func TestAlertPresetLeftOut(t *testing.T) {
 		},
 		{
 			name:   "no matcher can hold them",
-			labels: map[string]string{"alertname": "A", "k8s.pod.name": "api-1", "message": strings.Repeat("x", 1025)},
-			want:   []string{"k8s.pod.name", "message"},
+			labels: map[string]string{"alertname": "A", "k8s.pod.name": "api-1", "message": strings.Repeat("x", 1025), "raw": "a\uFFFDb"},
+			want:   []string{"k8s.pod.name", "message", "raw"},
 		},
 		{
 			name:   "trimmed by ingest",

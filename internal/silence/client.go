@@ -320,7 +320,10 @@ func escapeValue(v string) string { return valueEscaper.Replace(v) }
 // do sends the request to the peers in order; the first peer that answers
 // with anything but a transport error or 5xx decides. A POST moves on only
 // when no connection to the peer was made: one that may have reached a peer
-// is never sent again, which could store a second silence.
+// is never sent again, which could store a second silence. Behind a redirect
+// that is not followed nothing was read or written, so the next peer is asked;
+// the redirect is the error when no peer answers, but for an expire that an
+// earlier peer may have carried out.
 // Errors name the peer host only.
 func (c *Client) do(ctx context.Context, action, source, method, path string, query url.Values, body []byte, out any) (err error) {
 	defer func() { c.m.requests.WithLabelValues(action, resultOf(err)).Inc() }()
@@ -328,7 +331,7 @@ func (c *Client) do(ctx context.Context, action, source, method, path string, qu
 	if !ok {
 		return ErrUnknownSource
 	}
-	var last error
+	var last, redirect error
 	for _, base := range src.AlertmanagerURLs {
 		target, host, perr := peerURL(base, path, query)
 		if perr != nil {
@@ -336,6 +339,10 @@ func (c *Client) do(ctx context.Context, action, source, method, path string, qu
 			continue
 		}
 		retry, rerr := c.once(ctx, src.Name, host, method, target, body, out)
+		if ae, ok := errors.AsType[*AMError](rerr); ok && ae.Status < 400 {
+			redirect = rerr
+			continue
+		}
 		if !retry {
 			return rerr
 		}
@@ -343,6 +350,9 @@ func (c *Client) do(ctx context.Context, action, source, method, path string, qu
 		if ctx.Err() != nil {
 			break
 		}
+	}
+	if redirect != nil && (last == nil || method != http.MethodDelete) {
+		return redirect
 	}
 	return fmt.Errorf("%w: %w", ErrUnavailable, last)
 }
@@ -448,7 +458,7 @@ func statusError(resp *http.Response, method, host string) (retry bool, err erro
 	case code == http.StatusNotFound && method == http.MethodDelete:
 		return false, ErrNotFound
 	case code >= 300 && code < 400:
-		return false, &AMError{Status: code, Msg: fmt.Sprintf("%s answered %d, a redirect: put the address it leads to in alertmanager_urls", host, code)}
+		return false, &AMError{Status: code, Msg: fmt.Sprintf("a redirect from %s: put the address it leads to in alertmanager_urls", host)}
 	case code >= 400 && code < 500:
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, errMsgLimit))
 		return false, &AMError{Status: code, Msg: strings.TrimSpace(strings.ToValidUTF8(string(msg), ""))}

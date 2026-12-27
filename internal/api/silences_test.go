@@ -176,7 +176,12 @@ func TestCreateSilenceNeedsConfirmation(t *testing.T) {
 	if len(st.created) != 0 {
 		t.Errorf("Create called %d times, want 0", len(st.created))
 	}
-	w, _ = serveSilence(t, &readerFake{}, st, "POST", "/api/v1/silences", body+`,"confirmed":true}`)
+	// Some of the reasons, as when more alerts match by now than were shown.
+	w, _ = serveSilence(t, &readerFake{}, st, "POST", "/api/v1/silences", body+`,"confirmed":["no_alertname","no_cluster"]}`)
+	if w.Code != http.StatusConflict || len(st.created) != 0 {
+		t.Errorf("confirmed in part: status = %d, created = %d, want 409 and 0", w.Code, len(st.created))
+	}
+	w, _ = serveSilence(t, &readerFake{}, st, "POST", "/api/v1/silences", body+`,"confirmed":["matches_many","no_alertname","no_cluster"]}`)
 	if w.Code != http.StatusCreated || len(st.created) != 1 {
 		t.Errorf("confirmed: status = %d, created = %d, want 201 and 1", w.Code, len(st.created))
 	}

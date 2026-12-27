@@ -114,7 +114,7 @@ type silenceRequest struct {
 	Duration  string            `json:"duration"`
 	EndsAt    time.Time         `json:"ends_at"`
 	Comment   string            `json:"comment"`
-	Confirmed bool              `json:"confirmed"`
+	Confirmed []string          `json:"confirmed"` // the confirm_reasons the user has agreed to
 }
 
 // decode reads the capped body into v; it answers 400 and returns false on failure.
@@ -199,7 +199,8 @@ func (a *silenceAPI) create(w http.ResponseWriter, r *http.Request) {
 		silenceError(w, r, err)
 		return
 	}
-	if reasons := silence.ConfirmReasons(req.Matchers, len(got), src); len(reasons) > 0 && !req.Confirmed {
+	reasons := silence.ConfirmReasons(req.Matchers, len(got), src)
+	if slices.ContainsFunc(reasons, func(r string) bool { return !slices.Contains(req.Confirmed, r) }) {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": "confirm_required", "confirm_reasons": reasons, "unanswered_peers": unanswered,
 		})

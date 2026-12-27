@@ -514,9 +514,10 @@
       "manyAlerts": "matches more than 10 alerts",
       "noAlertname": "no alertname matcher",
       "noCluster": "no cluster matcher on an Alertmanager of several clusters",
-      "leftOut": "without the labels {{names}}: other alerts of this rule are muted too"
+      "leftOut": "without the labels {{names}}: other alerts of this rule are muted too",
+      "leftOutAndDropped": "without the labels {{names}} and those dropped on intake: other alerts of this rule are muted too",
+      "dropped": "without the labels dropped on intake: other alerts of this rule are muted too"
     },
-    "droppedLabels": "those dropped on intake",
     "understand": "I understand",
     "create": "Create silence",
     "unavailable": "Alertmanager is unavailable",

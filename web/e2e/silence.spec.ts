@@ -156,7 +156,7 @@ test('one confirmation removes both silences of a deployment', async ({ page, re
   const eq = (name: string, value: string) => ({ name, value, is_regex: false, is_equal: true });
   for (const m of [eq('deployment', name), { ...eq('pod', pods), is_regex: true }]) {
     const res = await request.post(`${API}/api/v1/silences`, {
-      data: { source: 'e2e', matchers: [eq('namespace', 'shop'), m], duration: '1h', comment, confirmed: true },
+      data: { source: 'e2e', matchers: [eq('namespace', 'shop'), m], duration: '1h', comment, confirmed: ['no_alertname'] },
     });
     expect(res.status()).toBe(201);
   }
