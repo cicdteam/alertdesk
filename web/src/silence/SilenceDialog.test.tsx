@@ -346,6 +346,60 @@ test('SilenceDialog stays open while a create is in flight', async () => {
   expect(onClose.mock.calls.length).toBe(1);
 });
 
+const leftOut = presets({
+  presets: [
+    { kind: 'alert', matchers: alertMatchers, left_out: ['alertdesk_labels_trimmed', 'k8s.pod.name'] },
+    { kind: 'app', matchers: appMatchers },
+  ],
+});
+const leftOutText = 'without the labels k8s.pod.name, those dropped on intake: other alerts of this rule are muted too';
+
+test('SilenceDialog does not call a preset without some labels only this alert, and asks to confirm it', async () => {
+  await show({ presets: leftOut });
+  expect(screen.queryByRole('radio', { name: 'only this alert' })).toBe(null);
+  expect(screen.getByRole<HTMLInputElement>('radio', { name: 'this alert and similar ones' }).checked).toBe(true);
+  expect(screen.getByText(leftOutText)).toBeTruthy();
+  comment('known');
+  expect(why()).toBe('Check "I understand"');
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  // The server asked for nothing: what it may find now is still to be confirmed.
+  expect((sent.create[0] as { confirmed: boolean }).confirmed).toBe(false);
+});
+
+test('SilenceDialog asks about left out labels only for the preset that lacks them', async () => {
+  await show({ presets: leftOut });
+  agree();
+  fireEvent.click(screen.getByRole('radio', { name: 'this alert for the app' }));
+  await tick(400);
+  expect(screen.queryByText(leftOutText)).toBe(null);
+  expect(screen.queryByRole('checkbox', { name: 'I understand' })).toBe(null);
+  fireEvent.click(screen.getByRole('radio', { name: 'this alert and similar ones' }));
+  await tick(400);
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'I understand' }).checked).toBe(false);
+});
+
+test('SilenceDialog asks again when the server has a reason that was not shown', async () => {
+  await show({
+    presets: leftOut,
+    creates: [
+      () => json(409, { error: 'confirm_required', confirm_reasons: ['matches_many'], unanswered_peers: 0 }),
+      () => json(201, { id: 'new' }),
+    ],
+  });
+  comment('known');
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect(screen.getByText('matches more than 10 alerts')).toBeTruthy();
+  expect(submit().disabled).toBe(true);
+  agree();
+  fireEvent.click(submit());
+  await tick(0);
+  expect((sent.create[1] as { confirmed: boolean }).confirmed).toBe(true);
+});
+
 test('SilenceDialog resends with confirmed only on a click', async () => {
   const { onClose, onDone } = await show({
     creates: [

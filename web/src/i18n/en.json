@@ -470,6 +470,7 @@
     "forbidden": "You may not silence alerts. The groups in auth.ldap.silence_groups grant it.",
     "preset": {
       "alert": "only this alert",
+      "similar": "this alert and similar ones",
       "app": "this alert for the app",
       "deployment": "the whole deployment {{name}} with its pods",
       "node": "this alert on the node"
@@ -512,8 +513,10 @@
     "reasons": {
       "manyAlerts": "matches more than 10 alerts",
       "noAlertname": "no alertname matcher",
-      "noCluster": "no cluster matcher on an Alertmanager of several clusters"
+      "noCluster": "no cluster matcher on an Alertmanager of several clusters",
+      "leftOut": "without the labels {{names}}: other alerts of this rule are muted too"
     },
+    "droppedLabels": "those dropped on intake",
     "understand": "I understand",
     "create": "Create silence",
     "unavailable": "Alertmanager is unavailable",

@@ -124,6 +124,66 @@ func TestPresets(t *testing.T) {
 	}
 }
 
+// TestAppPresetOfExporter checks that the app of an alert made by an exporter
+// is silenced in its own namespace, not in that of the exporter alone.
+func TestAppPresetOfExporter(t *testing.T) {
+	labels := map[string]string{"alertname": "A", "namespace": "monitoring", "exported_namespace": "staging", "app": "web"}
+	got := findPreset(Presets(labels, config.Source{}, []string{"app"}, ""), "app")
+	want := &Preset{Kind: "app", Matchers: []Matcher{
+		eq("alertname", "A"), eq("namespace", "monitoring"), eq("exported_namespace", "staging"), eq("app", "web"),
+	}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("app preset mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestAlertPresetLeftOut checks that the alert preset keeps the labels that
+// name the object and tells which it left out.
+func TestAlertPresetLeftOut(t *testing.T) {
+	many := map[string]string{"alertname": "A", "zone": "z1", "severity": "critical", "namespace": "shop", "pod": "api-1", "exported_pod": "x"}
+	for i := range 30 {
+		many[fmt.Sprintf("a%02d", i)] = "v" // sort before all of them
+	}
+	tests := []struct {
+		name   string
+		labels map[string]string
+		has    []string
+		want   []string
+	}{
+		{name: "all fit", labels: map[string]string{"alertname": "A", "pod": "api-1", "empty": ""}, has: []string{"pod"}},
+		{
+			name: "36 labels", labels: many, has: []string{"alertname", "zone", "severity", "namespace", "pod", "exported_pod"},
+			want: []string{"a24", "a25", "a26", "a27", "a28", "a29"},
+		},
+		{
+			name:   "no matcher can hold them",
+			labels: map[string]string{"alertname": "A", "k8s.pod.name": "api-1", "message": strings.Repeat("x", 1025)},
+			want:   []string{"k8s.pod.name", "message"},
+		},
+		{
+			name:   "trimmed by ingest",
+			labels: map[string]string{"alertname": "A", store.TrimmedLabel: "true"},
+			want:   []string{store.TrimmedLabel},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := findPreset(Presets(tt.labels, config.Source{ClusterLabels: []string{"zone"}}, nil, ""), "alert")
+			if got == nil {
+				t.Fatal("Presets() has no alert preset")
+			}
+			for _, n := range tt.has {
+				if !slices.ContainsFunc(got.Matchers, func(m Matcher) bool { return m.Name == n }) {
+					t.Errorf("alert preset lacks %s", n)
+				}
+			}
+			if diff := cmp.Diff(tt.want, got.LeftOut); diff != "" {
+				t.Errorf("LeftOut mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 // findPreset is the preset of kind among ps, nil for none.
 func findPreset(ps []Preset, kind string) *Preset {
 	if i := slices.IndexFunc(ps, func(p Preset) bool { return p.Kind == kind }); i >= 0 {

@@ -68,6 +68,13 @@ function merged(all: PreviewResponse[]): PreviewResponse {
   };
 }
 
+// leftOutNames lists the labels of left_out. Which ones were dropped when the
+// alert came in is not known: they come last.
+function leftOutNames(names: string[], t: TFunction): string {
+  const known = names.filter((n) => n !== 'alertdesk_labels_trimmed');
+  return [...known, ...(known.length < names.length ? [t('silence.droppedLabels')] : [])].join(', ');
+}
+
 const same = (a: Matcher[], b: Matcher[] | undefined) => JSON.stringify(a) === JSON.stringify(b);
 
 type Props = {
@@ -84,7 +91,8 @@ type Props = {
 // deployment (halves), with their matchers: from their later end, never
 // shortening one. It previews what valid matchers mute and asks
 // to confirm a broad silence; it sends nothing the server would refuse for
-// its matchers or its length. A create that may have reached Alertmanager is
+// its matchers or its length. A preset that lacks labels of the alert mutes
+// similar alerts too: it says so and asks to confirm that. A create that may have reached Alertmanager is
 // never sent again by itself. The preset of a deployment is two silences, one
 // for it and one for its pods (pods), with one end and comment: when only the
 // first is created or extended the dialog goes on with the second alone.
@@ -108,7 +116,8 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
   const [choice, setChoice] = useState<string>();
   const [until, setUntil] = useState('');
   const [comment, setComment] = useState(extend?.comment ?? '');
-  const [understood, setUnderstood] = useState(false);
+  // The reasons the user has confirmed: one that comes later asks again.
+  const [agreed, setAgreed] = useState<string[]>([]);
   const [conflict, setConflict] = useState<Confirm>();
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<{ text: string; title?: string }>();
@@ -169,7 +178,7 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
     setEdited(true);
     setPreview(undefined);
     setConflict(undefined);
-    setUnderstood(false);
+    setAgreed([]);
   };
 
   const max = ps ? goDuration(ps.max_duration) : longestSilence(settings);
@@ -195,8 +204,12 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
   const earliest = earliestEnd(extended ?? [], now);
   const commentBytes = new TextEncoder().encode(comment.trim()).length;
 
+  const leftOut = (matchers && ps?.presets.find((x) => same(x.matchers, matchers))?.left_out) ?? [];
   const confirm: Confirm | undefined = conflict ?? preview?.data;
-  const reasons = confirm?.confirm_reasons ?? [];
+  // The reasons of the server, which confirmed answers, and that of the dialog.
+  const ofServer = confirm?.confirm_reasons ?? [];
+  const reasons = leftOut.length ? [...ofServer, 'left_out'] : ofServer;
+  const understood = reasons.every((r) => agreed.includes(r));
   // blocked is the first reason the silence cannot be sent yet: the state of
   // the request, then the form from top to bottom.
   const blocked = !loaded
@@ -222,7 +235,7 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
                       ? t('silence.blocked.comment')
                       : commentBytes > maxComment
                         ? t('silence.blocked.commentLong', { n: commentBytes, max: maxComment })
-                        : reasons.length > 0 && !understood
+                        : !understood
                           ? t('silence.blocked.confirm')
                           : undefined;
   const ready = !blocked;
@@ -245,7 +258,7 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
         matchers: ms,
         ...ends,
         comment,
-        confirmed: understood,
+        confirmed: ofServer.length > 0,
       });
     const all = pods
       ? send(matchers, extend?.id).then(() => {
@@ -336,7 +349,7 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
                     checked={same(x.matchers, matchers)}
                     onChange={() => change(x.matchers, x.pod_matchers)}
                   />
-                  {t(`silence.preset.${x.kind}`, { name: deploymentOf(x.matchers) })}
+                  {t(`silence.preset.${x.left_out ? 'similar' : x.kind}`, { name: deploymentOf(x.matchers) })}
                 </label>
               ))}
             </fieldset>
@@ -390,9 +403,10 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
               ofAlert={!extend}
               data={preview?.data}
               error={preview?.error && errorText(preview.error, t)}
-              confirm={confirm}
+              confirm={{ confirm_reasons: reasons, unanswered_peers: confirm?.unanswered_peers ?? 0 }}
+              leftOut={leftOutNames(leftOut, t)}
               understood={understood}
-              onUnderstood={setUnderstood}
+              onUnderstood={(v) => setAgreed(v ? reasons : [])}
             />
           )}
         </>

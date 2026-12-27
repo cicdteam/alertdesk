@@ -145,6 +145,10 @@ func (l mapLimits) fits(m map[string]string) bool {
 	return total <= l.maxTotal
 }
 
+// LabelOrder lists the names of labels, those that tell the most of an alert
+// first.
+func LabelOrder(labels map[string]string) []string { return labelLimits.order(labels) }
+
 // order lists the keys of m in trimming priority: first in its order, then
 // the keys with a firstPrefixes prefix, then the rest, both by name.
 func (l mapLimits) order(m map[string]string) []string {

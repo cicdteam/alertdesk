@@ -30,7 +30,8 @@ func newTestClient(t *testing.T, urls ...string) *Client {
 		Name:             "prod-1",
 		AlertmanagerURLs: urls,
 		HTTPConfig: commoncfg.HTTPClientConfig{
-			BasicAuth: &commoncfg.BasicAuth{Username: "u", Password: "secret"},
+			BasicAuth:       &commoncfg.BasicAuth{Username: "u", Password: "secret"},
+			FollowRedirects: true, // the default of a loaded configuration
 		},
 	}}}
 	c, err := NewClient(cfg, NewMetrics(prometheus.NewRegistry()))
@@ -362,6 +363,101 @@ func TestList(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("List mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestListEndPastYear9999: Alertmanager stores and writes such an end, which
+// time.Time does not read; one of them must not hide the other silences.
+func TestListEndPastYear9999(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `[
+{"id":"a","status":{"state":"active"},"startsAt":"2026-01-02T03:04:05Z","endsAt":"12026-01-02T04:04:05.000Z"},
+{"id":"b","status":{"state":"active"},"startsAt":"2026-01-02T03:04:05Z","endsAt":"2026-01-02T04:04:05Z"}]`)
+	}))
+	defer srv.Close()
+	got, err := newTestClient(t, srv.URL).List(t.Context(), "prod-1")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("List() = %+v, %v, want two silences", got, err)
+	}
+	if want := time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC); !got[0].EndsAt.Equal(want) {
+		t.Errorf("EndsAt = %v, want %v", got[0].EndsAt, want)
+	}
+	if _, err := json.Marshal(got); err != nil {
+		t.Errorf("Marshal(List()) = %v, want nil", err)
+	}
+}
+
+// TestListOfSilentPeers: the browser waits 20 s for the silences of all
+// sources, so two dead peers of one source must take well less.
+func TestListOfSilentPeers(t *testing.T) {
+	t.Parallel()
+	silent := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+	defer silent.Close()
+	start := time.Now()
+	_, err := newTestClient(t, silent.URL, silent.URL).List(t.Context(), "prod-1")
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("List took %s, want at most 10s", took.Round(time.Millisecond))
+	}
+	if !errors.Is(err, ErrUnavailable) {
+		t.Errorf("List() error = %v, want ErrUnavailable", err)
+	}
+}
+
+// TestRedirect: a 301, 302 or 303 makes a GET of a write, whose 200 says
+// nothing about the silence. It is an error then, and one that is certain:
+// nothing was written. 307 and 308 keep the method, and reads follow any.
+func TestRedirect(t *testing.T) {
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var writes atomic.Int32
+			am := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					_, _ = io.WriteString(w, `[]`)
+					return
+				}
+				writes.Add(1)
+				_, _ = io.WriteString(w, `{"silenceID":"`+testUUID+`"}`)
+			}))
+			defer am.Close()
+			front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, am.URL+r.URL.Path, status)
+			}))
+			defer front.Close()
+			c := newTestClient(t, front.URL)
+
+			if _, err := c.List(t.Context(), "prod-1"); err != nil {
+				t.Errorf("List() = %v, want nil", err)
+			}
+			_, createErr := c.Create(t.Context(), "prod-1", Silence{})
+			expireErr := c.Expire(t.Context(), "prod-1", testUUID)
+			if status >= 307 {
+				if createErr != nil || expireErr != nil || writes.Load() != 2 {
+					t.Errorf("Create() = %v, Expire() = %v, %d writes, want nil, nil, 2", createErr, expireErr, writes.Load())
+				}
+				return
+			}
+			for name, err := range map[string]error{"Create": createErr, "Expire": expireErr} {
+				ae, ok := errors.AsType[*AMError](err)
+				if !ok || ae.Status != status || !strings.Contains(ae.Msg, "alertmanager_urls") {
+					t.Errorf("%s() = %v, want AMError %d that names alertmanager_urls", name, err, status)
+				}
+			}
+		})
+	}
+}
+
+func TestRedirectLoop(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Redirect(w, r, r.URL.Path, http.StatusFound)
+	}))
+	defer srv.Close()
+	if _, err := newTestClient(t, srv.URL).List(t.Context(), "prod-1"); err == nil {
+		t.Error("List() through a redirect loop = nil, want an error")
+	}
+	if calls.Load() != 10 {
+		t.Errorf("%d requests, want 10", calls.Load())
 	}
 }
 

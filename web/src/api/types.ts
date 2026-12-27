@@ -608,6 +608,9 @@ export type SilencesResponse = {
 export type Preset = {
   kind: 'alert' | 'app' | 'deployment' | 'node';
   matchers: Matcher[];
+  // Of 'alert': labels that matchers lack, so that similar alerts are muted too;
+  // alertdesk_labels_trimmed stands for those dropped when the alert came in.
+  left_out?: string[];
   pod_matchers?: Matcher[]; // of 'deployment': a second silence, for the alerts of its pods
 };
 

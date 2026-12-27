@@ -207,8 +207,10 @@ func (a *silenceAPI) create(w http.ResponseWriter, r *http.Request) {
 	}
 	// A browser that goes away must not cancel a write on its way to
 	// Alertmanager; each peer still has its own timeout.
+	// Alertmanager makes a start in the past its own now: with that of a clock
+	// ahead of it the silence would be pending.
 	id, err := a.d.Silences.Create(context.WithoutCancel(r.Context()), src.Name, silence.Silence{
-		ID: req.ID, Matchers: req.Matchers, StartsAt: now, EndsAt: end,
+		ID: req.ID, Matchers: req.Matchers, StartsAt: now.Add(-time.Hour), EndsAt: end,
 		CreatedBy: user.Login, Comment: strings.TrimSpace(req.Comment),
 	})
 	attrs = append(attrs, "id", id, "ends_at", end.UTC().Format(time.RFC3339))

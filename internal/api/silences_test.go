@@ -131,7 +131,8 @@ func TestCreateSilence(t *testing.T) {
 	}
 	want := []silence.Silence{{
 		Matchers: []silence.Matcher{{Name: "alertname", Value: "HighCPU", IsEqual: true}},
-		StartsAt: silenceNow, EndsAt: silenceNow.Add(90 * time.Minute),
+		// Well in the past: Alertmanager makes it its own now, whatever its clock.
+		StartsAt: silenceNow.Add(-time.Hour), EndsAt: silenceNow.Add(90 * time.Minute),
 		CreatedBy: "alice", Comment: "deploy",
 	}}
 	if diff := cmp.Diff(want, st.created); diff != "" {
