@@ -123,11 +123,7 @@ func TestSessionOnReadOnlyDatabase(t *testing.T) {
 		}
 	}
 	execSQL(t, s, "UPDATE sessions SET last_seen_at = now() - interval '2 hours' WHERE id_hash = $1", due)
-	ro, err := store.Open(ctx, storetest.URL(t, s)+"&default_transaction_read_only=on")
-	if err != nil {
-		t.Fatalf("Open() of a read-only database = %v, want nil", err)
-	}
-	defer ro.Close()
+	ro := openReadOnly(t, s)
 	for _, id := range [][]byte{fresh, due} {
 		got, slid, err := ro.Session(ctx, id, testTTL)
 		if err != nil || slid || got.Login != "alice" || !got.CanSilence {

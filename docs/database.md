@@ -4,7 +4,7 @@ alertdesk keeps all state in Postgres, version 14 or newer, given as `database_u
 
 Connect directly or through PgBouncer in session mode. alertdesk applies `idle_in_transaction_session_timeout`, `tcp_user_timeout` and `tcp_keepalives_*` with `SET` after connecting, unless the URL sets them; behind PgBouncer those TCP settings cover only the PgBouncer to Postgres hop, so a dead alertdesk client is detected by PgBouncer's own `tcp_keepalive` settings (`tcp_keepidle`, `tcp_keepintvl`, `tcp_keepcnt`, `tcp_user_timeout`).
 
-alertdesk connects to a primary only, so with several hosts in the URL it finds the current one, and after a failover it moves to the new primary by itself; until there is one `/readyz` answers 503. A database host that vanishes without closing its connections is given up after 30 seconds. On a primary that takes no writes, such as a managed one with a nearly full disk, signed-in users still see what is stored, but no alert is added and nobody can log in.
+alertdesk connects to a primary only, so with several hosts in the URL it finds the current one, and after a failover it moves to the new primary by itself; until there is one `/readyz` answers 503. A database host that vanishes without closing its connections is given up after 30 seconds (behind PgBouncer set its `tcp_user_timeout`, for example to 30000, since alertdesk then sees only PgBouncer). On a primary that takes no writes, such as a managed one with a nearly full disk, signed-in users still see what is stored, but no alert is added and nobody can log in.
 
 ## What is kept, and for how long
 
@@ -37,11 +37,15 @@ With the Postgres of the chart, for the release and namespace `alertdesk`, the b
     kubectl -n alertdesk exec alertdesk-postgres-0 -- pg_dump -U alertdesk -Fc alertdesk > alertdesk.dump
     kubectl -n alertdesk exec -it alertdesk-postgres-0 -- psql -U alertdesk alertdesk
 
+### Restore a backup
+
+Scale alertdesk to 0 before the new, empty database exists, restore into it with `pg_restore`, then scale alertdesk up again. A running alertdesk creates its tables in an empty database within seconds and fills them from the Alertmanagers; `pg_restore` then fails on them with `duplicate key value` and goes on, and the history is missing. The dump stays good: empty the database and restore again.
+
 ### Give disk space back
 
 The files of the database do not shrink after a deletion, since Postgres keeps the space for new rows; in regular use that is fine. To give the space back once, for example after lowering `retention`:
 
-1. Check the free disk space. `VACUUM FULL` writes a new copy of each table, one after another, and the WAL grows meanwhile: have free at least the size of the largest of the four tables plus 1 GB. **With less, do not run it**: if the disk fills up, Postgres can stop and not start again until the volume is larger. Dump the database and restore it into a new volume instead.
+1. Check the free disk space. `VACUUM FULL` writes a new copy of each table, one after another, and the WAL grows meanwhile: have free at least the size of the largest of the four tables plus 1 GB. **With less, do not run it**: if the disk fills up, Postgres can stop and not start again until the volume is larger. Dump the database and [restore](#restore-a-backup) it into a new volume instead.
 
        SELECT relname, pg_size_pretty(pg_total_relation_size(oid)) FROM pg_class
        WHERE relkind = 'r' AND relname IN ('alerts', 'alert_metrics', 'alert_resources', 'snapshots');
@@ -58,4 +62,4 @@ The files of the database do not shrink after a deletion, since Postgres keeps t
 - Choose `postgres.persistence.size` before the install: Kubernetes refuses a later change of it, and `helm upgrade` fails.
 - On the first install alertdesk waits for Postgres up to 2 minutes, then restarts and waits again.
 - `helm uninstall` leaves the volume (`data-<release>-postgres-0`). A new install under the same name finds the data again and needs the same password. Delete the PersistentVolumeClaim to start over.
-- Do not change `postgres.image.tag` to another major version: Postgres does not start on the data of the old one. Dump and restore instead.
+- Do not change `postgres.image.tag` to another major version: Postgres does not start on the data of the old one. Dump and [restore](#restore-a-backup) instead.

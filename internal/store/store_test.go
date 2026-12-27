@@ -34,6 +34,27 @@ func TestMigrateIdempotent(t *testing.T) {
 	}
 }
 
+// A replica that restarts while the database takes no writes must come up: with
+// no migration pending there is nothing to write.
+func TestMigrateOnReadOnlyDatabase(t *testing.T) {
+	if err := openReadOnly(t, storetest.New(t)).Migrate(context.Background()); err != nil {
+		t.Errorf("Migrate() of a migrated read-only database = %v, want nil", err)
+	}
+}
+
+// openReadOnly opens the database of s as one that takes no writes.
+func openReadOnly(t *testing.T, s *store.Store) *store.Store {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ro, err := store.Open(ctx, storetest.URL(t, s)+"&default_transaction_read_only=on")
+	if err != nil {
+		t.Fatalf("Open() of a read-only database = %v, want nil", err)
+	}
+	t.Cleanup(ro.Close)
+	return ro
+}
+
 func TestDatabaseSize(t *testing.T) {
 	s := storetest.New(t)
 	if n, err := s.DatabaseSize(context.Background()); err != nil || n <= 0 {
@@ -308,6 +329,10 @@ func TestConnectionsGiveUpOnDeadPeer(t *testing.T) {
 	}
 	if got != 30000 {
 		t.Errorf("TCP_USER_TIMEOUT = %d ms, want 30000", got)
+	}
+	// The ping of an idle connection finds out sooner, and also behind a proxy.
+	if got, want := s.PoolPingTimeout(), 5*time.Second; got != want {
+		t.Errorf("PingTimeout of the pool = %v, want %v", got, want)
 	}
 }
 
