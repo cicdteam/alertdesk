@@ -157,7 +157,8 @@ func (p *Poller) PollSource(ctx context.Context, source string) {
 	p.pollSource(ctx, r.src, false)
 }
 
-// peerResult is the outcome of one Alertmanager peer.
+// peerResult is the outcome of one Alertmanager peer; alerts are those read
+// before err.
 type peerResult struct {
 	alerts []amAlert
 	err    error
@@ -327,7 +328,8 @@ type gettableAlert struct {
 	} `json:"status"`
 }
 
-// fetch reads the alerts of one peer. Errors carry the URL without userinfo.
+// fetch reads the alerts of one peer. With an error it returns the alerts read
+// before it. Errors carry the URL without userinfo.
 func (p *Poller) fetch(ctx context.Context, src config.Source, base string) ([]amAlert, error) {
 	u, err := url.Parse(base + alertsAPIv2)
 	if err != nil {
@@ -356,9 +358,9 @@ func (p *Poller) fetch(ctx context.Context, src config.Source, base string) ([]a
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil, fmt.Errorf("GET %s: status %d", shown, resp.StatusCode)
 	}
-	var got []gettableAlert
-	if err := json.NewDecoder(io.LimitReader(resp.Body, pollMaxBody)).Decode(&got); err != nil {
-		return nil, fmt.Errorf("decoding response of %s: %w", shown, err)
+	got, err := decodeAlerts[gettableAlert](json.NewDecoder(io.LimitReader(resp.Body, pollMaxBody)))
+	if err != nil {
+		err = fmt.Errorf("decoding response of %s: %w", shown, err)
 	}
 	out := make([]amAlert, len(got))
 	for i, g := range got {
@@ -375,5 +377,5 @@ func (p *Poller) fetch(ctx context.Context, src config.Source, base string) ([]a
 			State: g.Status.State, SilencedBy: g.Status.SilencedBy, InhibitedBy: g.Status.InhibitedBy,
 		}
 	}
-	return out, nil
+	return out, err
 }

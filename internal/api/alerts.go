@@ -133,8 +133,15 @@ func unstoredAlertnames(cfg *config.Config) []string {
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	// Encoded before the status goes out, so that a value JSON cannot hold is
+	// an error and not an empty 200.
+	b, err := json.Marshal(v)
+	if err != nil {
+		slog.Error("encoding response", "err", err)
+		code, b = http.StatusInternalServerError, []byte(`{"error":"internal error"}`)
+	}
 	w.WriteHeader(code)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
+	if _, err := w.Write(append(b, '\n')); err != nil {
 		slog.Error("writing response", "err", err)
 	}
 }
