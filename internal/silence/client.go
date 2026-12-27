@@ -322,8 +322,8 @@ func escapeValue(v string) string { return valueEscaper.Replace(v) }
 // when no connection to the peer was made: one that may have reached a peer
 // is never sent again, which could store a second silence. Behind a redirect
 // that is not followed nothing was read or written, so the next peer is asked;
-// the redirect is the error when no peer answers, but for an expire that an
-// earlier peer may have carried out.
+// the redirect is the error when no peer answers, but for an expire that also
+// failed at another peer in another way: that peer may have carried it out.
 // Errors name the peer host only.
 func (c *Client) do(ctx context.Context, action, source, method, path string, query url.Values, body []byte, out any) (err error) {
 	defer func() { c.m.requests.WithLabelValues(action, resultOf(err)).Inc() }()

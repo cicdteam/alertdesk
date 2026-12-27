@@ -33,8 +33,11 @@ export function silenceTitle([{ cluster, matchers }, pods]: Row, settings: Setti
   const appLabels = settings.app_labels ?? [];
   // With an exported namespace the app is that of the exporter, as in own.
   const app = labels.exported_namespace ? undefined : appLabels.find((l) => labels[l]);
+  // Next to an alert the other matchers go unsaid, so the node is the one it is
+  // about, not that of its exporter.
+  const node = labels[labels.alertname ? from('node') : 'node'] ?? '';
   const [kind, bare] =
-    subject({ labels, node: labels.node ?? '' }, settings.reporter_containers) ??
+    subject({ labels, node }, settings.reporter_containers) ??
     (app ? ['app', labels[app]] : ['namespace', namespace]);
   const object = kind === 'node' || kind === 'namespace' ? bare : appName(bare, namespace);
 
