@@ -84,6 +84,84 @@ func TestHeavyAnswersAreBuiltTwoAtATime(t *testing.T) {
 	})
 }
 
+// A link by fingerprint reads a few rows, so it does not wait for the answers
+// that may read every firing alert, as a link by labels does.
+func TestFingerprintLinkNeedsNoSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rd := &gatedReaderFake{gate: make(chan struct{})}
+		mux := heavyMux(rd)
+		for _, path := range heavyPaths[:2] {
+			go mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+			synctest.Wait()
+		}
+		for _, tc := range []struct {
+			query    string
+			wantCode int
+		}{
+			{"fingerprint=aaaaaaaaaaaaaaaa", http.StatusOK},
+			{"fingerprint=aaaaaaaaaaaaaaaa&label.app=web", http.StatusOK},
+			{"label.app=web", http.StatusInternalServerError}, // waited until its deadline
+		} {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/v1/resolve?"+tc.query, nil))
+			cancel()
+			if rec.Code != tc.wantCode {
+				t.Errorf("resolve?%s with every slot taken = %d, want %d", tc.query, rec.Code, tc.wantCode)
+			}
+		}
+		if rd.entered != 2 {
+			t.Errorf("requests that read every firing alert = %d, want 2", rd.entered)
+		}
+		for range heavyPaths[:2] {
+			rd.gate <- struct{}{}
+			synctest.Wait()
+		}
+	})
+}
+
+// panicReaderFake panics in every heavy read while broken.
+type panicReaderFake struct {
+	readerFake
+	broken bool
+}
+
+func (r *panicReaderFake) Alerts(ctx context.Context, f store.Filter) (store.Page, error) {
+	if r.broken {
+		panic("broken")
+	}
+	return r.readerFake.Alerts(ctx, f)
+}
+
+func TestPanicGivesTheSlotBack(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rd := &panicReaderFake{broken: true}
+		mux := heavyMux(rd)
+		serve := func(path string) (code int, panicked bool) {
+			defer func() { panicked = recover() != nil }()
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil))
+			return rec.Code, false
+		}
+		paths := []string{"/api/v1/alerts", "/api/v1/resolve?label.app=web"}
+		for range 3 {
+			for _, path := range paths {
+				if code, panicked := serve(path); !panicked {
+					t.Errorf("GET %s = %d, want the panic of the reader", path, code)
+				}
+			}
+		}
+		rd.broken = false
+		for _, path := range paths {
+			if code, _ := serve(path); code != http.StatusOK {
+				t.Errorf("GET %s after the panics = %d, want 200", path, code)
+			}
+		}
+	})
+}
+
 // slowClientStub takes no byte of the body until read is closed.
 type slowClientStub struct {
 	*httptest.ResponseRecorder
@@ -226,7 +304,6 @@ func TestHeavyAnswersAreGzipped(t *testing.T) {
 	}{
 		{"feed", "/api/v1/alerts", "gzip, deflate, br", good, true, 200},
 		{"dashboard", "/api/v1/dashboard", "gzip", good, true, 200},
-		{"resolve", "/api/v1/resolve?label.app=web", "gzip", good, true, 200},
 		{"no header", "/api/v1/alerts", "", good, false, 200},
 		{"other codings", "/api/v1/alerts", "br, x-gzip2", good, false, 200},
 		{"refused", "/api/v1/alerts", "br, gzip;q=0", good, false, 200},

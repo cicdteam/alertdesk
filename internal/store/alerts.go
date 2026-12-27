@@ -213,13 +213,11 @@ type knownAlert struct {
 }
 
 // refreshKnown does in one statement what refresh does for each firing
-// alerts[i], i in idx, whose row is firing with the same starts_at, and sets
-// its res[i]. The rows it leaves, those a later poll has written among them,
-// keep a zero res[i] and are for upsertOne. So is a fingerprint that idx has
-// more than once: its alerts are written one after another.
-//
-// It leaves starts_at alone: a change of a key column locks the row FOR UPDATE,
-// which upsertOne tells why to avoid.
+// alerts[i], i in idx, whose row is firing with the same starts_at, or with an
+// earlier one and last seen at or after the alert's start, and sets its res[i].
+// The rows it leaves, those a later poll has written among them, keep a zero
+// res[i] and are for upsertOne. So is a fingerprint that idx has more than
+// once: its alerts are written one after another.
 func refreshKnown(ctx context.Context, tx pgx.Tx, alerts []Alert, idx []int, res []UpsertResult, o UpsertOptions) error {
 	same := func(x, y int) bool {
 		return alerts[x].Source == alerts[y].Source && alerts[x].Fingerprint == alerts[y].Fingerprint
@@ -232,7 +230,8 @@ func refreshKnown(ctx context.Context, tx pgx.Tx, alerts []Alert, idx []int, res
 		a := &alerts[i]
 		state, silenced, inhibited := stateFields(a, o)
 		known = append(known, knownAlert{
-			N: i, Source: a.Source, Fingerprint: a.Fingerprint, StartsAt: a.StartsAt, Annotations: nonNilMap(a.Annotations),
+			N: i, Source: a.Source, Fingerprint: a.Fingerprint, Annotations: nonNilMap(a.Annotations),
+			StartsAt:     a.StartsAt.Truncate(time.Microsecond), // as pgx does; Postgres rounds what it reads from JSON
 			GeneratorURL: a.GeneratorURL, State: state, SilencedBy: silenced, InhibitedBy: inhibited,
 		})
 	}
@@ -249,7 +248,9 @@ func refreshKnown(ctx context.Context, tx pgx.Tx, alerts []Alert, idx []int, res
 		polled_at=COALESCE($5, a.polled_at), updated_at=clock_timestamp()
 		FROM json_to_recordset($1::json) u(n int, source text, fingerprint text, starts_at timestamptz, annotations jsonb,
 			generator_url text, state text, silenced_by text[], inhibited_by text[])
-		WHERE a.source=u.source AND a.fingerprint=u.fingerprint AND a.starts_at=u.starts_at AND a.status='firing'
+		WHERE a.source=u.source AND a.fingerprint=u.fingerprint AND a.status='firing'
+			AND (a.starts_at=u.starts_at OR a.starts_at<u.starts_at AND u.starts_at<=a.last_seen_at AND NOT EXISTS (
+				SELECT 1 FROM alerts e WHERE e.source=u.source AND e.fingerprint=u.fingerprint AND e.starts_at=u.starts_at))
 			AND (a.polled_at > $5 AND a.polled_at <= clock_timestamp()) IS NOT TRUE
 		RETURNING u.n, a.id`,
 		in, SnapshotReceivedResolved, SnapshotPending, SnapshotSuppressed, nullTime(o.PollStart))

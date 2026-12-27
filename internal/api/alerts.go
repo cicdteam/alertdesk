@@ -95,7 +95,7 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	mux.HandleFunc("GET /api/v1/dashboard", heavy.limit(getDashboard(cfg, r, d)))
 	mux.HandleFunc("POST /api/v1/clusters/{cluster}/refresh", refreshCluster(cfg, d))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/context", getContext(cfg, r, d))
-	mux.HandleFunc("GET /api/v1/resolve", heavy.limit(resolveLink(cfg, r, d)))
+	mux.HandleFunc("GET /api/v1/resolve", resolveLink(cfg, r, d, heavy))
 	mux.HandleFunc("GET /api/v1/settings", getSettings(cfg, d.MaxSilence, d.Version))
 	if d.Silences != nil {
 		registerSilences(mux, cfg, r, d)

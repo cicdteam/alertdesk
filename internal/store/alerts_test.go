@@ -540,6 +540,7 @@ func TestUpsertDoesNotWaitForKeyShareLocks(t *testing.T) {
 		{"batch", []store.Alert{a}},
 		{"one by one", []store.Alert{a, a}},
 		{"later start", []store.Alert{attached}},
+		{"later start one by one", []store.Alert{attached, attached}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := storetest.New(t)
@@ -584,6 +585,10 @@ func TestUpsertRefreshesKnownInBatches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpsertAlerts() = %v", err)
 	}
+	// A peer or a restarted evaluator may give a later start for good.
+	for i := range batch {
+		batch[i].StartsAt = t0.Add([]time.Duration{0, time.Minute, 999 * time.Nanosecond}[i%3])
+	}
 	var spy statementSpy
 	if err := s.Trace(ctx, &spy); err != nil {
 		t.Fatalf("Trace() = %v", err)
@@ -627,6 +632,11 @@ func TestUpsertBatchEqualsOneByOne(t *testing.T) {
 	unprocessed.State = "unprocessed"
 	later, earlier, ended := changed, changed, changed
 	later.StartsAt = t0.Add(time.Minute)
+	laterFine, knownFine := later, changed // finer than Postgres stores
+	laterFine.StartsAt = later.StartsAt.Add(999 * time.Nanosecond)
+	knownFine.StartsAt = t0.Add(999 * time.Nanosecond)
+	const laterResolved = `INSERT INTO alerts (source, cluster, fingerprint, status, starts_at, ends_at, resolved_by, labels, annotations, snapshot_status)
+		SELECT source, cluster, fingerprint, 'resolved', starts_at + interval '1 minute', starts_at + interval '2 minutes', 'poll', '{}', '{}', 'ok' FROM alerts`
 	earlier.StartsAt = t0.Add(-time.Minute)
 	ended.Status, ended.EndsAt = store.StatusResolved, t0.Add(time.Hour)
 
@@ -653,7 +663,15 @@ func TestUpsertBatchEqualsOneByOne(t *testing.T) {
 		{name: "same poll wrote", stored: silenced, by: poll(0), in: []store.Alert{changed}, o: poll(0)},
 		{name: "polled ahead of the clock", stored: silenced, by: poll(48 * time.Hour), in: []store.Alert{changed}, o: poll(0)},
 		{name: "resolved row", stored: known, by: web, sql: "UPDATE alerts SET status='resolved', ends_at=now(), resolved_by='poll'", in: []store.Alert{changed}, o: poll(0)},
-		{name: "later start", stored: known, by: web, sql: "UPDATE alerts SET last_seen_at=starts_at", in: []store.Alert{later}, o: poll(0)},
+		{name: "later start in the episode", stored: known, by: web, in: []store.Alert{later}, o: poll(0)},
+		{name: "later start in the episode, silenced before", stored: silenced, by: poll(0), in: []store.Alert{later}, o: poll(time.Second)},
+		{name: "later start in the episode, later poll wrote", stored: silenced, by: poll(time.Second), in: []store.Alert{later}, o: poll(0)},
+		// Every last_seen_at goes back by an hour below.
+		{name: "later start at the last sighting", stored: known, by: web, sql: "UPDATE alerts SET last_seen_at=starts_at + interval '61 minutes'", in: []store.Alert{later}, o: poll(0)},
+		{name: "later start after the episode", stored: known, by: web, sql: "UPDATE alerts SET last_seen_at=starts_at + interval '60 minutes'", in: []store.Alert{later}, o: poll(0)},
+		{name: "later start with a resolved row", stored: known, by: web, sql: laterResolved, in: []store.Alert{later}, o: poll(0)},
+		{name: "later start with a resolved row, nanoseconds", stored: known, by: web, sql: laterResolved, in: []store.Alert{laterFine}, o: poll(0)},
+		{name: "nanoseconds", stored: known, by: web, in: []store.Alert{knownFine}, o: poll(0)},
 		{name: "earlier start", stored: known, by: web, in: []store.Alert{earlier}, o: poll(0)},
 		{name: "ended", stored: known, by: web, in: []store.Alert{ended}, o: web},
 		{name: "repeated", stored: known, by: web, in: []store.Alert{silenced, changed}, o: poll(0)},

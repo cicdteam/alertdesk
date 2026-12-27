@@ -6,6 +6,7 @@ package api
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -18,12 +19,24 @@ import (
 // the chart's limit of 512 MiB two answers of 5000 alerts of 12 KiB each, about
 // what a single poll can bring at most, peak at 494 MiB with the poll beside
 // them, while three are OOM-killed; three of 6 KiB an alert peak at 483 MiB.
-// ponytail: a fixed number for the worst case; a weight by the size of the
-// rows if the wait for a turn ever matters.
+// ponytail: finished answers that wait for slow clients are not counted, so
+// alerts that large fit only while the clients read quickly; a budget of
+// unsent bytes if that is ever met.
 const heavyAnswers = 2
 
 // slots bounds the answers in work that may each hold every firing alert.
 type slots chan struct{}
+
+// run returns what f does in a slot, waiting for one until ctx is done.
+func (s slots) run(ctx context.Context, f func() error) error {
+	select {
+	case s <- struct{}{}:
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for other answers: %w", ctx.Err())
+	}
+	defer func() { <-s }()
+	return f()
+}
 
 // limit runs next in a slot, waiting for one as long as the request lasts, and
 // gzips the body when the client takes it. The finished answer is sent after
@@ -31,17 +44,11 @@ type slots chan struct{}
 func (s slots) limit(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Vary", "Accept-Encoding")
-		select {
-		case s <- struct{}{}:
-		case <-r.Context().Done():
-			internalError(w, r, fmt.Errorf("waiting for other answers: %w", r.Context().Err()))
+		b := builtAnswer{ResponseWriter: w, code: http.StatusOK}
+		if err := s.run(r.Context(), func() error { b.build(next, r); return nil }); err != nil {
+			internalError(w, r, err)
 			return
 		}
-		b := builtAnswer{ResponseWriter: w, code: http.StatusOK}
-		func() {
-			defer func() { <-s }()
-			b.build(next, r)
-		}()
 		w.Header().Set("Content-Length", strconv.Itoa(b.body.Len()))
 		w.WriteHeader(b.code)
 		if _, err := w.Write(b.body.Bytes()); err != nil {
