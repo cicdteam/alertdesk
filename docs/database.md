@@ -1,8 +1,10 @@
 # Database
 
-alertdesk keeps all state in Postgres, given as `database_url`. Pool settings ride on the URL, for example `postgres://alertdesk@db.example.com:5432/alertdesk?sslmode=verify-full&pool_max_conns=10`. Use `sslmode=verify-full` (add `sslrootcert=<file>` for a private CA); with any mode that does not verify the server's certificate alertdesk logs a warning at startup. The database and its backups hold container log excerpts from the snapshots: protect them like the logs themselves. Each replica opens up to `pool_max_conns + snapshot.workers + 1` connections: the main pool, one connection per snapshot worker for its target lock, and one for leader election. Size the server's `max_connections` for every replica. A write transaction holds up to 100 advisory locks, one per alert, in the lock table the whole server shares, which has room for about `max_locks_per_transaction * max_connections` locks: keep that well above `100 * pool_max_conns * replicas`. Set `pool_max_conns` explicitly, since pgx defaults it to the larger of 4 and the node's CPU count, not the container's CPU limit.
+alertdesk keeps all state in Postgres, version 14 or newer, given as `database_url`. Pool settings ride on the URL, for example `postgres://alertdesk@db.example.com:5432/alertdesk?sslmode=verify-full&pool_max_conns=10`. Use `sslmode=verify-full` (add `sslrootcert=<file>` for a private CA); with any mode that does not verify the server's certificate alertdesk logs a warning at startup. The database and its backups hold container log excerpts from the snapshots: protect them like the logs themselves. Each replica opens up to `pool_max_conns + snapshot.workers + 1` connections: the main pool, one connection per snapshot worker for its target lock, and one for leader election. Size the server's `max_connections` for every replica. A write transaction holds up to 100 advisory locks, one per alert, in the lock table the whole server shares, which has room for about `max_locks_per_transaction * max_connections` locks: keep that well above `100 * pool_max_conns * replicas`. Set `pool_max_conns` explicitly, since pgx defaults it to the larger of 4 and the node's CPU count, not the container's CPU limit.
 
 Connect directly or through PgBouncer in session mode. alertdesk applies `idle_in_transaction_session_timeout`, `tcp_user_timeout` and `tcp_keepalives_*` with `SET` after connecting, unless the URL sets them; behind PgBouncer those TCP settings cover only the PgBouncer to Postgres hop, so a dead alertdesk client is detected by PgBouncer's own `tcp_keepalive` settings (`tcp_keepidle`, `tcp_keepintvl`, `tcp_keepcnt`, `tcp_user_timeout`).
+
+alertdesk connects to a primary only, so with several hosts in the URL it finds the current one, and after a failover it moves to the new primary by itself; until there is one `/readyz` answers 503. A database host that vanishes without closing its connections is given up after 30 seconds (behind PgBouncer set its `tcp_user_timeout`, for example to 30000, since alertdesk then sees only PgBouncer). On a primary that takes no writes, such as a managed one with a nearly full disk, signed-in users still see what is stored, but no alert is added and nobody can log in.
 
 ## What is kept, and for how long
 
@@ -35,11 +37,22 @@ With the Postgres of the chart, for the release and namespace `alertdesk`, the b
     kubectl -n alertdesk exec alertdesk-postgres-0 -- pg_dump -U alertdesk -Fc alertdesk > alertdesk.dump
     kubectl -n alertdesk exec -it alertdesk-postgres-0 -- psql -U alertdesk alertdesk
 
+### Restore a backup
+
+1. Scale alertdesk to 0 before the new, empty database exists. With the chart set `replicaCount: 0` in the values: a `helm upgrade`, as for a new `postgres.image.tag`, undoes a `kubectl scale`.
+2. Restore. With the Postgres of the chart:
+
+       kubectl -n alertdesk exec -i alertdesk-postgres-0 -- pg_restore -U alertdesk -d alertdesk --clean --if-exists < alertdesk.dump
+
+3. Scale alertdesk back up.
+
+A running alertdesk creates its tables in an empty database within seconds and fills them from the Alertmanagers; `pg_restore` then fails on them with `duplicate key value` and goes on, and the history is missing. The dump stays good: scale alertdesk to 0 and restore again; `--clean` drops what is there.
+
 ### Give disk space back
 
 The files of the database do not shrink after a deletion, since Postgres keeps the space for new rows; in regular use that is fine. To give the space back once, for example after lowering `retention`:
 
-1. Check the free disk space. `VACUUM FULL` writes a new copy of each table, one after another, and the WAL grows meanwhile: have free at least the size of the largest of the four tables plus 1 GB. **With less, do not run it**: if the disk fills up, Postgres can stop and not start again until the volume is larger. Dump the database and restore it into a new volume instead.
+1. Check the free disk space. `VACUUM FULL` writes a new copy of each table, one after another, and the WAL grows meanwhile: have free at least the size of the largest of the four tables plus 1 GB. **With less, do not run it**: if the disk fills up, Postgres can stop and not start again until the volume is larger. Dump the database and [restore](#restore-a-backup) it into a new volume instead.
 
        SELECT relname, pg_size_pretty(pg_total_relation_size(oid)) FROM pg_class
        WHERE relkind = 'r' AND relname IN ('alerts', 'alert_metrics', 'alert_resources', 'snapshots');
@@ -50,10 +63,10 @@ The files of the database do not shrink after a deletion, since Postgres keeps t
 
 ## The Postgres of the chart
 
-`postgres.enabled: true` installs Postgres 18 next to alertdesk with the [CloudPirates chart](https://github.com/CloudPirates-io/helm-charts/tree/main/charts/postgres), whose values go under `postgres:`; the chart then sets `database_url` itself. It is one pod with one volume (`postgres.persistence.size`, 8 GiB, and `storageClass`), without a replica, backups or TLS: while it is down so is alertdesk, and without the volume the history and the snapshots are gone (what still fires is read again from the Alertmanagers). When that is not enough, use a managed Postgres or an operator such as [CloudNativePG](https://cloudnative-pg.io/), and give its address as `database_url`.
+`postgres.enabled: true` installs Postgres 18 next to alertdesk with the [CloudPirates chart](https://github.com/CloudPirates-io/helm-charts/tree/main/charts/postgres), whose values go under `postgres:`; the chart then sets `database_url` itself. It is one pod with one volume (`postgres.persistence.size`, 8 GiB, and `storageClass`), without a replica, backups or TLS: while it is down so is alertdesk, and without the volume the history and the snapshots are gone (alertdesk creates the tables again within seconds, and reads what still fires from the Alertmanagers). When that is not enough, use a managed Postgres or an operator such as [CloudNativePG](https://cloudnative-pg.io/), and give its address as `database_url`.
 
 - The password is yours to set, in `postgres.auth.password` or in the key `postgres-password` of the Secret `postgres.auth.existingSecret`. It is used once, on an empty volume. Do not change it later in the values or the Secret: Postgres keeps the old one, and alertdesk cannot log in with the new one (`helm upgrade` ignores a new `postgres.auth.password`, a GitOps tool applies it).
 - Choose `postgres.persistence.size` before the install: Kubernetes refuses a later change of it, and `helm upgrade` fails.
 - On the first install alertdesk waits for Postgres up to 2 minutes, then restarts and waits again.
 - `helm uninstall` leaves the volume (`data-<release>-postgres-0`). A new install under the same name finds the data again and needs the same password. Delete the PersistentVolumeClaim to start over.
-- Do not change `postgres.image.tag` to another major version: Postgres does not start on the data of the old one. Dump and restore instead.
+- Do not change `postgres.image.tag` to another major version: Postgres does not start on the data of the old one. Dump and [restore](#restore-a-backup) instead.

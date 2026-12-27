@@ -3,7 +3,10 @@
 
 package store
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // SetTakeHook installs f to run between the reservation and the lock in
 // TakeLoginAttempt; it returns a restore func.
@@ -26,3 +29,9 @@ func (s *Store) PoolSetting(ctx context.Context, name string) (string, error) {
 	err := s.pool.QueryRow(ctx, "SELECT current_setting($1)", name).Scan(&v)
 	return v, err
 }
+
+// PoolPingTimeout returns how long the main pool waits for a ping.
+func (s *Store) PoolPingTimeout() time.Duration { return s.pool.Config().PingTimeout }
+
+// TCPUserTimeout is the socket option dialDatabase sets.
+const TCPUserTimeout = tcpUserTimeout

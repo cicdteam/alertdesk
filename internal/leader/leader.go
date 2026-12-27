@@ -60,7 +60,11 @@ func session(ctx context.Context, cc *pgx.ConnConfig, name string, check time.Du
 	}
 	for {
 		var held bool
-		if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&held); err != nil {
+		// Behind a proxy the socket does not tell of a dead database host.
+		lctx, cancel := context.WithTimeout(ctx, check)
+		err := conn.QueryRow(lctx, "SELECT pg_try_advisory_lock($1)", key).Scan(&held)
+		cancel()
+		if err != nil {
 			return fmt.Errorf("locking: %w", err)
 		}
 		if held {

@@ -111,6 +111,30 @@ VALUES ($1, 'alice', 'Alice', now() + interval '1 hour', now() + interval '2 hou
 	}
 }
 
+// A database that takes no writes, as one with a nearly full disk may, still
+// holds the alerts: its sessions must stay good for reading them.
+func TestSessionOnReadOnlyDatabase(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	fresh, due := []byte("fresh"), []byte("due")
+	for _, id := range [][]byte{fresh, due} {
+		if _, err := s.CreateSession(ctx, id, "alice", "Alice", true, testTTL, testMaxAge); err != nil {
+			t.Fatalf("CreateSession() = %v", err)
+		}
+	}
+	execSQL(t, s, "UPDATE sessions SET last_seen_at = now() - interval '2 hours' WHERE id_hash = $1", due)
+	ro := openReadOnly(t, s)
+	for _, id := range [][]byte{fresh, due} {
+		got, slid, err := ro.Session(ctx, id, testTTL)
+		if err != nil || slid || got.Login != "alice" || !got.CanSilence {
+			t.Errorf("Session(%s) = (%+v, %v, %v), want that of alice, slid=false", id, got, slid, err)
+		}
+	}
+	if _, _, err := ro.Session(ctx, []byte("other"), testTTL); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Session() of an unknown id = %v, want ErrNotFound", err)
+	}
+}
+
 func TestSessionExpired(t *testing.T) {
 	s := storetest.New(t)
 	ctx := context.Background()

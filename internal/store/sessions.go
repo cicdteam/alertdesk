@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -24,9 +25,10 @@ type Session struct {
 
 const sessionCols = "login, name, can_silence, created_at, last_seen_at, expires_at, max_expires_at"
 
-func scanSession(row pgx.Row) (Session, error) {
+// scanSession reads the sessionCols of row, then more.
+func scanSession(row pgx.Row, more ...any) (Session, error) {
 	var x Session
-	err := row.Scan(&x.Login, &x.Name, &x.CanSilence, &x.CreatedAt, &x.LastSeenAt, &x.ExpiresAt, &x.MaxExpiresAt)
+	err := row.Scan(append([]any{&x.Login, &x.Name, &x.CanSilence, &x.CreatedAt, &x.LastSeenAt, &x.ExpiresAt, &x.MaxExpiresAt}, more...)...)
 	return x, err
 }
 
@@ -44,27 +46,32 @@ RETURNING `+sessionCols, idHash, login, name, canSilence, ttl.Microseconds(), ma
 }
 
 // Session returns the live session (expires_at > now()). When last_seen_at is
-// older than 1 h it first slides the session: last_seen_at = now(),
-// expires_at = least(now() + ttl, max_expires_at), and slid is true. A missing
-// or expired session is ErrNotFound.
+// older than 1 h it also slides the session: last_seen_at = now(),
+// expires_at = least(now() + ttl, max_expires_at), and slid is true. A session
+// that cannot be slid, as on a read-only database, is returned as it is. A
+// missing or expired session is ErrNotFound.
 func (s *Store) Session(ctx context.Context, idHash []byte, ttl time.Duration) (sess Session, slid bool, err error) {
-	sess, err = scanSession(s.pool.QueryRow(ctx, `UPDATE sessions
-SET last_seen_at = now(), expires_at = least(now() + $2 * interval '1 microsecond', max_expires_at)
-WHERE id_hash = $1 AND expires_at > now() AND last_seen_at < now() - interval '1 hour'
-RETURNING `+sessionCols, idHash, ttl.Microseconds()))
-	if err == nil {
-		return sess, true, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return Session{}, false, fmt.Errorf("sliding session: %w", err)
-	}
-	sess, err = scanSession(s.pool.QueryRow(ctx,
-		"SELECT "+sessionCols+" FROM sessions WHERE id_hash = $1 AND expires_at > now()", idHash))
+	var due bool
+	sess, err = scanSession(s.pool.QueryRow(ctx, "SELECT "+sessionCols+`, last_seen_at < now() - interval '1 hour'
+FROM sessions WHERE id_hash = $1 AND expires_at > now()`, idHash), &due)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, false, ErrNotFound
 	}
 	if err != nil {
 		return Session{}, false, fmt.Errorf("reading session: %w", err)
+	}
+	if !due {
+		return sess, false, nil
+	}
+	next, err := scanSession(s.pool.QueryRow(ctx, `UPDATE sessions
+SET last_seen_at = now(), expires_at = least(now() + $2 * interval '1 microsecond', max_expires_at)
+WHERE id_hash = $1 AND expires_at > now() AND last_seen_at < now() - interval '1 hour'
+RETURNING `+sessionCols, idHash, ttl.Microseconds()))
+	if err == nil {
+		return next, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		slog.Warn("sliding session", "err", err)
 	}
 	return sess, false, nil
 }

@@ -36,10 +36,19 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 	}()
 
-	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version    TEXT PRIMARY KEY,
-		applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
-		return fmt.Errorf("creating schema_migrations: %w", err)
+	// Not CREATE TABLE IF NOT EXISTS: a read-only database refuses that even
+	// when the table exists, and with nothing pending it must do.
+	var exists bool
+	if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_tables
+		WHERE schemaname = current_schema() AND tablename = 'schema_migrations')`).Scan(&exists); err != nil {
+		return fmt.Errorf("looking for schema_migrations: %w", err)
+	}
+	if !exists {
+		if _, err := conn.Exec(ctx, `CREATE TABLE schema_migrations (
+			version    TEXT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
+			return fmt.Errorf("creating schema_migrations: %w", err)
+		}
 	}
 	files, err := migrationFS.ReadDir("migrations")
 	if err != nil {
