@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Andrei Taranik
+
+package api
+
+import (
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+)
+
+// heavyAnswers is how many heavy answers one replica builds at a time. One
+// answer of 5000 alerts of 12 KiB, about what a single poll can bring at most,
+// peaks at 460 MiB, and the chart's limit is 512 MiB: a second beside it is
+// OOM-killed. At 1.5 KiB an alert even three peak at 175 MiB.
+// ponytail: a fixed number for the worst case; a weight by the size of the
+// rows, or encoding them one by one, if the wait for a turn ever matters.
+const heavyAnswers = 1
+
+// slots bounds the answers in work that may each hold every firing alert.
+type slots chan struct{}
+
+// limit runs next in a slot, waiting for one as long as the request lasts, and
+// gzips the body when the client takes it. The finished answer is sent after
+// the slot is free again, so a slow client holds none.
+func (s slots) limit(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Vary", "Accept-Encoding")
+		select {
+		case s <- struct{}{}:
+		case <-r.Context().Done():
+			internalError(w, r, fmt.Errorf("waiting for other answers: %w", r.Context().Err()))
+			return
+		}
+		b := builtAnswer{ResponseWriter: w, code: http.StatusOK}
+		func() {
+			defer func() { <-s }()
+			b.build(next, r)
+		}()
+		w.Header().Set("Content-Length", strconv.Itoa(b.body.Len()))
+		w.WriteHeader(b.code)
+		if _, err := w.Write(b.body.Bytes()); err != nil {
+			slog.Error("writing response", "err", err)
+		}
+	}
+}
+
+// builtAnswer keeps the status and the body, gzipped with zw, instead of
+// sending them.
+type builtAnswer struct {
+	http.ResponseWriter
+	code int
+	body bytes.Buffer
+	zw   *gzip.Writer // nil: plain
+}
+
+func (b *builtAnswer) build(next http.HandlerFunc, r *http.Request) {
+	if !acceptsGzip(r.Header) {
+		next(b, r)
+		return
+	}
+	b.Header().Set("Content-Encoding", "gzip")
+	b.zw, _ = gzip.NewWriterLevel(&b.body, gzip.BestSpeed) // fails on a bad level only
+	next(b, r)
+	_ = b.zw.Close() // the buffer takes every write
+	b.zw = nil       // its tables are larger than most bodies: not kept while sending
+}
+
+func (b *builtAnswer) WriteHeader(code int) { b.code = code }
+
+func (b *builtAnswer) Write(p []byte) (int, error) {
+	if b.zw != nil {
+		return b.zw.Write(p)
+	}
+	return b.body.Write(p)
+}
+
+// acceptsGzip reports whether Accept-Encoding names gzip, not with q=0. A bare
+// * is not taken for it: plain is always right.
+func acceptsGzip(h http.Header) bool {
+	for v := range strings.SplitSeq(strings.Join(h.Values("Accept-Encoding"), ","), ",") {
+		coding, param, _ := strings.Cut(strings.ToLower(v), ";")
+		if strings.TrimSpace(coding) != "gzip" {
+			continue
+		}
+		q, weighted := strings.CutPrefix(strings.TrimSpace(param), "q=")
+		weight, err := strconv.ParseFloat(q, 64)
+		return !weighted || err == nil && weight > 0
+	}
+	return false
+}

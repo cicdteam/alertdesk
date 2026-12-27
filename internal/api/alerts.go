@@ -80,7 +80,8 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	mux.HandleFunc("GET /api/v1/alerts", listAlerts(cfg, r))
+	heavy := make(slots, heavyAnswers)
+	mux.HandleFunc("GET /api/v1/alerts", heavy.limit(listAlerts(cfg, r)))
 	mux.HandleFunc("GET /api/v1/alerts/{id}", getAlert(r))
 	mux.HandleFunc("GET /api/v1/sources", listSources(cfg, r, d.Now))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/snapshot", getSnapshot(r))
@@ -90,10 +91,10 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	mux.HandleFunc("GET /api/v1/rules", listRules(cfg, r))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/logs", newLogsHandler(cfg, r, d))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/resources", newResourcesHandler(cfg, r, d))
-	mux.HandleFunc("GET /api/v1/dashboard", getDashboard(cfg, r, d))
+	mux.HandleFunc("GET /api/v1/dashboard", heavy.limit(getDashboard(cfg, r, d)))
 	mux.HandleFunc("POST /api/v1/clusters/{cluster}/refresh", refreshCluster(cfg, d))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/context", getContext(cfg, r, d))
-	mux.HandleFunc("GET /api/v1/resolve", resolveLink(cfg, r, d))
+	mux.HandleFunc("GET /api/v1/resolve", heavy.limit(resolveLink(cfg, r, d)))
 	mux.HandleFunc("GET /api/v1/settings", getSettings(cfg, d.MaxSilence, d.Version))
 	if d.Silences != nil {
 		registerSilences(mux, cfg, r, d)
@@ -133,17 +134,35 @@ func unstoredAlertnames(cfg *config.Config) []string {
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	// Encoded before the status goes out, so that a value JSON cannot hold is
-	// an error and not an empty 200.
-	b, err := json.Marshal(v)
-	if err != nil {
-		slog.Error("encoding response", "err", err)
-		code, b = http.StatusInternalServerError, []byte(`{"error":"internal error"}`)
-	}
-	w.WriteHeader(code)
-	if _, err := w.Write(append(b, '\n')); err != nil {
+	// Encode writes nothing of a value JSON cannot hold, so the status waits
+	// for the first byte: that is an error and not an empty 200. Unlike
+	// Marshal it makes no second copy of the body.
+	b := lateStatus{w: w, code: code}
+	err := json.NewEncoder(&b).Encode(v)
+	switch {
+	case err == nil:
+	case b.sent:
 		slog.Error("writing response", "err", err)
+	default:
+		slog.Error("encoding response", "err", err)
+		b.code = http.StatusInternalServerError
+		_, _ = b.Write([]byte(`{"error":"internal error"}` + "\n"))
 	}
+}
+
+// lateStatus sends the status code with the first bytes of the body.
+type lateStatus struct {
+	w    http.ResponseWriter
+	code int
+	sent bool
+}
+
+func (b *lateStatus) Write(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		b.w.WriteHeader(b.code)
+	}
+	return b.w.Write(p)
 }
 
 func writeError(w http.ResponseWriter, code int, msg string) {
