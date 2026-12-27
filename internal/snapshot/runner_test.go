@@ -492,6 +492,31 @@ func TestRunnerUnavailablePartFeedsBreaker(t *testing.T) {
 	}
 }
 
+// Events have no watch cache, so their lists can fail alone: the snapshot is
+// still worth taking, and the cluster's other ones too.
+func TestRunnerUnavailableEventsStayOffTheBreaker(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{err: kube.ErrUnavailable, want: 0},
+		{err: kube.ErrUnauthorized, want: 1}, // the token is that of every call
+	} {
+		f := newKubeFake()
+		f.addPod(kube.Pod{Namespace: "shop", Name: "web1", UID: "u1"})
+		f.errs = map[string]error{"Events": tc.err}
+		r, s := newRunner(t, map[string]Kube{"a": f})
+		upsertAlert(t, s, podAlert("a", "f1", "web1"))
+		drain(t, r)
+		if f.calls["Events"] == 0 {
+			t.Fatal("events were not read")
+		}
+		if got := failures(t, s, "a"); got != tc.want {
+			t.Errorf("Events error %v: breaker failures = %d, want %d", tc.err, got, tc.want)
+		}
+	}
+}
+
 func TestRunnerOverrideMovesJob(t *testing.T) {
 	fa, fb := newKubeFake(), newKubeFake()
 	fb.addPod(kube.Pod{Namespace: "shop", Name: "web1"})

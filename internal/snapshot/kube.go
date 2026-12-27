@@ -67,8 +67,8 @@ type budgetKube struct {
 	k    Kube
 	left atomic.Int64
 
-	// Set once any call, other than Log, returned kube.ErrUnavailable or
-	// kube.ErrUnauthorized.
+	// Set once any call returned kube.ErrUnavailable, other than Log and
+	// Events, or kube.ErrUnauthorized, other than Log.
 	unavailable, unauthorized atomic.Bool
 }
 
@@ -138,7 +138,12 @@ func (b *budgetKube) Events(ctx context.Context, q kube.EventQuery) ([]kube.Even
 		return nil, err
 	}
 	v, err := b.k.Events(ctx, q)
-	b.note(err)
+	// Unavailable is not noted: events are read from etcd, at times one of
+	// their own, and not from the watch cache, so their lists can fail while
+	// the API server answers everything else.
+	if !errors.Is(err, kube.ErrUnavailable) {
+		b.note(err)
+	}
 	return v, err
 }
 
