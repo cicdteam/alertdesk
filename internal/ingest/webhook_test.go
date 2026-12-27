@@ -36,9 +36,13 @@ type alertWriterFake struct {
 	webhooks   []string
 	heartbeats [][]string // the clusters of each RecordHeartbeat call
 	upsertErr  error
+	onUpsert   func() // runs before an upsert, outside the lock
 }
 
 func (f *alertWriterFake) UpsertAlerts(_ context.Context, alerts []store.Alert, o store.UpsertOptions) ([]store.UpsertResult, error) {
+	if f.onUpsert != nil {
+		f.onUpsert()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.upsertErr != nil {
@@ -212,6 +216,7 @@ func TestWebhookStoresOversizedAlerts(t *testing.T) {
 func TestWebhookRejects(t *testing.T) {
 	valid := alertJSON("A", "0123456789abcdef")
 	big := `{"alerts":[],"pad":"` + strings.Repeat("a", 10<<20) + `"}`
+	many := `{"alerts":[` + strings.Repeat("{},", maxAlerts) + "{}]}"
 	tests := []struct {
 		name string
 		r    req
@@ -224,6 +229,8 @@ func TestWebhookRejects(t *testing.T) {
 		{"text/plain", req{token: goodToken, ctype: "text/plain", body: valid}, 415},
 		{"malformed json", req{token: goodToken, body: "{"}, 400},
 		{"too large", req{token: goodToken, body: big}, 413},
+		{"too many alerts", req{token: goodToken, body: many}, 413},
+		{"alerts not a list", req{token: goodToken, body: `{"alerts":{}}`}, 400},
 		{"all invalid", req{token: goodToken, body: alertJSON("A", "zz")}, 400},
 		{"GET", req{method: http.MethodGet, token: goodToken}, 405},
 	}
@@ -237,6 +244,67 @@ func TestWebhookRejects(t *testing.T) {
 				t.Errorf("wrote %d batches, want none", len(e.w.batches))
 			}
 		})
+	}
+}
+
+func TestWebhookWithoutAlerts(t *testing.T) {
+	for _, body := range []string{`{}`, `{"alerts":null}`, `{"alerts":[]}`} {
+		e := newEnv(t, nil)
+		if got := e.do(req{token: goodToken, body: body}); got != http.StatusOK {
+			t.Errorf("status of %s = %d, want 200", body, got)
+		}
+	}
+}
+
+// The bodies of one source in work at once are bounded, so one source cannot
+// exhaust the memory; the others go on.
+func TestWebhookBoundsBodiesInWork(t *testing.T) {
+	e := newEnv(t, nil)
+	started, release := make(chan struct{}, 10), make(chan struct{})
+	e.w.onUpsert = func() {
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-time.After(5 * time.Second): // let in by mistake: fail, do not hang
+		}
+	}
+	full := strings.TrimSuffix(alertJSON("A", "0123456789abcdef"), "}")
+	full += `,"pad":"` + strings.Repeat("a", maxBodyBytes-len(full)-len(`,"pad":""}`)) + `"}`
+	var wg sync.WaitGroup
+	for range webhookBudget / maxBodyBytes {
+		wg.Go(func() {
+			if got := e.do(req{token: goodToken, body: full}); got != http.StatusOK {
+				t.Errorf("status within the budget = %d, want 200", got)
+			}
+		})
+		<-started
+	}
+
+	small := alertJSON("B", "1111111111111111")
+	for _, length := range []int64{int64(len(small)), -1} { // -1: a chunked body
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		over := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/webhook/alertmanager/prod-1", strings.NewReader(small))
+		over.ContentLength = length
+		over.Header.Set("Content-Type", "application/json")
+		over.Header.Set("Authorization", "Bearer "+goodToken)
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, over)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("status over the budget, length %d = %d, want 503, which Alertmanager retries", length, rec.Code)
+		}
+	}
+
+	wg.Go(func() {
+		if got := e.do(req{source: "open", body: alertJSON("C", "2222222222222222")}); got != http.StatusOK {
+			t.Errorf("status of another source = %d, want 200", got)
+		}
+	})
+	<-started
+	close(release)
+	wg.Wait()
+	if got := e.do(req{token: goodToken, body: full}); got != http.StatusOK {
+		t.Errorf("status after the others are done = %d, want 200", got)
 	}
 }
 

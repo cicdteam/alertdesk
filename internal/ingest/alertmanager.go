@@ -27,8 +27,11 @@ type mapLimits struct {
 // Limits on the labels and the annotations of one alert.
 var (
 	// ponytail: fixed priority, config-aware (app_labels, cluster_labels) if a dropped label hurts
+	// maxVal keeps the labels that are index keys (alertname, node, namespace)
+	// within the 2704 bytes of a Postgres index row: over it the insert fails,
+	// and with it the alerts stored together with this one.
 	labelLimits = mapLimits{
-		maxN: 64, maxName: 128, maxVal: 4096, maxTotal: 32768,
+		maxN: 64, maxName: 128, maxVal: 2048, maxTotal: 32768,
 		first:         []string{"alertname", "severity", "namespace", "pod", "container", "node", "cluster", "job", "instance", "service", "app"},
 		firstPrefixes: []string{"exported_", "alertdesk_"},
 		marker:        store.TrimmedLabel,
@@ -54,6 +57,18 @@ type amAlert struct {
 	State       string   `json:"-"`
 	SilencedBy  []string `json:"-"`
 	InhibitedBy []string `json:"-"`
+
+	trimmedLabels, trimmedAnnotations bool // set by trim
+}
+
+// trim brings the labels and the annotations within their limits, and notes
+// what it had to trim. A second call changes nothing.
+func (a *amAlert) trim() {
+	var labels, annotations bool
+	a.Labels, labels = fitMap(a.Labels, labelLimits)
+	a.Annotations, annotations = fitMap(a.Annotations, annotationLimits)
+	a.trimmedLabels = a.trimmedLabels || labels
+	a.trimmedAnnotations = a.trimmedAnnotations || annotations
 }
 
 // cleanText replaces NUL and invalid UTF-8 with U+FFFD.
@@ -161,6 +176,11 @@ func cutText(s string, n int) string {
 	return strings.ToValidUTF8(s[:max(n, 0)], "")
 }
 
+// maxYear is the last year (in UTC) of a time that is stored. JSON holds none
+// past 9999, so one later time would fail every answer that lists its alert;
+// the margin is for the times computed from it.
+const maxYear = 9000
+
 // validateAlert returns "" for a usable alert, else the rejection reason,
 // and whether the labels and the annotations were trimmed to their limits.
 // It repairs NUL and invalid UTF-8 in place.
@@ -170,18 +190,17 @@ func validateAlert(a *amAlert) (reason string, trimmedLabels, trimmedAnnotations
 		return "status", false, false
 	case !store.ValidFingerprint(a.Fingerprint):
 		return "fingerprint", false, false
-	case a.StartsAt.IsZero() || a.StartsAt.Year() <= 1:
+	case a.StartsAt.IsZero() || a.StartsAt.Year() <= 1 || a.StartsAt.UTC().Year() > maxYear:
 		return "starts_at", false, false
 	}
 	// An oversized alert is trimmed, not dropped: dropping it from a poll
 	// would close a live alert as stale.
-	a.Labels, trimmedLabels = fitMap(a.Labels, labelLimits)
-	a.Annotations, trimmedAnnotations = fitMap(a.Annotations, annotationLimits)
+	a.trim()
 	a.GeneratorURL = cleanText(a.GeneratorURL)
 	a.State = cleanText(a.State)
 	a.SilencedBy = cleanTexts(a.SilencedBy)
 	a.InhibitedBy = cleanTexts(a.InhibitedBy)
-	return "", trimmedLabels, trimmedAnnotations
+	return "", a.trimmedLabels, a.trimmedAnnotations
 }
 
 // alertStates are the Alertmanager alert states a poll may report.
@@ -221,7 +240,7 @@ func toStoreAlert(cfg *config.Config, src config.Source, a amAlert, m *Metrics) 
 
 		SnapshotPriority: cfg.SeverityRank(a.Labels[cfg.SeverityLabel]),
 	}
-	if out.Status == store.StatusResolved && a.EndsAt.Year() > 1 {
+	if out.Status == store.StatusResolved && a.EndsAt.Year() > 1 && a.EndsAt.UTC().Year() <= maxYear {
 		out.EndsAt = normTime(a.EndsAt)
 	}
 	return out

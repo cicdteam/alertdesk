@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -287,6 +288,122 @@ func TestPollKeepsAlertWithGrownAnnotation(t *testing.T) {
 	}
 	if v := testutil.ToFloat64(e.m.trimmed.WithLabelValues("prod-1", "annotations")); v != 1 {
 		t.Errorf("trimmed{annotations} = %v, want 1", v)
+	}
+}
+
+// randomText returns n random letters and digits. Repeated ones would not do
+// for an index limit: Postgres compresses them.
+func randomText(n int) string {
+	const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	rnd := rand.New(rand.NewPCG(1, 2))
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = chars[rnd.IntN(len(chars))]
+	}
+	return string(b)
+}
+
+// The labels that are index keys must fit into an index row at any length:
+// one alert that Postgres refuses stops every alert stored with it.
+func TestPollStoresAlertsNextToLongLabel(t *testing.T) {
+	for _, label := range []string{"alertname", "node", "namespace"} {
+		for _, size := range []int{labelLimits.maxVal, labelLimits.maxVal + 1, 4096} {
+			t.Run(fmt.Sprintf("%s of %d", label, size), func(t *testing.T) {
+				long := amJSON("0000000000000000", "Long", startA, "active")
+				labels := map[string]string{"alertname": "Long", "severity": "info"}
+				labels[label] = randomText(size)
+				long["labels"] = labels
+				am := newAMFake(t, long, amJSON("0123456789abcdef", "HighCPU", startA, "active"))
+				e := newPollEnv(t, nil, am.srv.URL)
+				e.poll()
+				if _, text := e.pollStatus(t); text != "" {
+					t.Errorf("poll error = %q, want none", text)
+				}
+				if n := e.count(t, "status='firing'"); n != 2 {
+					t.Errorf("firing alerts = %d, want 2", n)
+				}
+			})
+		}
+	}
+}
+
+// An answer that breaks off keeps the alerts read before the break, and
+// counts as a failed poll, so that it closes nothing.
+func TestPollStoresAlertsBeforeBreak(t *testing.T) {
+	am := newAMFake(t)
+	one, err := json.Marshal(amJSON("0123456789abcdef", "HighCPU", startA, "active"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	am.setRaw(http.StatusOK, "["+string(one)+`,{"labels":{"alertname":`)
+	e := newPollEnv(t, nil, am.srv.URL)
+	e.webhookUpsert(t, "1111111111111111", "Unlisted", startA)
+	e.poll()
+	if got := e.row(t, "prod-1", "0123456789abcdef"); got.Status != store.StatusFiring {
+		t.Errorf("status of the alert read = %s, want firing", got.Status)
+	}
+	if got := e.row(t, "prod-1", "1111111111111111"); got.Status != store.StatusFiring {
+		t.Errorf("status of the alert not listed = %s, want firing", got.Status)
+	}
+	if okAt, text := e.pollStatus(t); okAt != nil || !strings.Contains(text, "unexpected EOF") {
+		t.Errorf("poll status ok=%v err=%q, want a failure with unexpected EOF", okAt, text)
+	}
+}
+
+func TestFetchStopsAtMaxAlerts(t *testing.T) {
+	tests := []struct {
+		name    string
+		n       int
+		want    int
+		wantErr bool
+	}{
+		{name: "at the limit", n: maxAlerts, want: maxAlerts},
+		{name: "over the limit", n: maxAlerts + 1, want: maxAlerts, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			am := newAMFake(t)
+			am.setRaw(http.StatusOK, "["+strings.TrimSuffix(strings.Repeat("{},", tt.n), ",")+"]")
+			cfg := testConfig()
+			p, err := NewPoller(cfg, nil, NewMetrics(prometheus.NewRegistry(), cfg.Sources))
+			if err != nil {
+				t.Fatalf("NewPoller() = %v", err)
+			}
+			got, err := p.fetch(context.Background(), cfg.Sources[0], am.srv.URL)
+			if len(got) != tt.want {
+				t.Errorf("fetch() returned %d alerts, want %d", len(got), tt.want)
+			}
+			if errors.Is(err, errTooManyAlerts) != tt.wantErr || (err != nil) != tt.wantErr {
+				t.Errorf("fetch() error = %v, want errTooManyAlerts: %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// The alerts of all peers are held at once, so each must be within its limits
+// as soon as it is read, and still be counted as trimmed.
+func TestPollTrimsAlertsAsRead(t *testing.T) {
+	big := amJSON("0123456789abcdef", "HighCPU", startA, "active")
+	labels, annotations := map[string]string{"alertname": "HighCPU"}, map[string]string{}
+	for i := range 500 {
+		labels[fmt.Sprintf("l%03d", i)] = "v"
+		annotations[fmt.Sprintf("a%03d", i)] = "v"
+	}
+	big["labels"], big["annotations"] = labels, annotations
+	am := newAMFake(t, big)
+	e := newPollEnv(t, nil, am.srv.URL)
+	got, err := e.p.fetch(context.Background(), e.cfg.Sources[0], am.srv.URL)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("fetch() = %d alerts, %v, want 1 and no error", len(got), err)
+	}
+	if n, m := len(got[0].Labels), len(got[0].Annotations); n != labelLimits.maxN || m != annotationLimits.maxN {
+		t.Errorf("fetch() kept %d labels and %d annotations, want %d and %d", n, m, labelLimits.maxN, annotationLimits.maxN)
+	}
+	e.poll()
+	for _, part := range []string{"labels", "annotations"} {
+		if v := testutil.ToFloat64(e.m.trimmed.WithLabelValues("prod-1", part)); v != 1 {
+			t.Errorf("trimmed{%s} = %v, want 1", part, v)
+		}
 	}
 }
 

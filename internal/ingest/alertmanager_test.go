@@ -60,6 +60,7 @@ func TestToStoreAlertNormalizes(t *testing.T) {
 		{"zero end", "firing", time.Time{}, time.Time{}},
 		{"year one", "firing", time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC), time.Time{}},
 		{"future end while firing", "firing", future, time.Time{}},
+		{"resolved with an end JSON cannot hold", "resolved", time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("", -12*3600)), time.Time{}},
 		{"resolved keeps end", "resolved", time.Date(2026, 12, 17, 8, 0, 0, 999_000_000, time.UTC), time.Date(2026, 12, 17, 8, 0, 0, 999_000_000, time.UTC)},
 	}
 	for _, tt := range tests {
@@ -108,9 +109,14 @@ func TestValidateAlert(t *testing.T) {
 		{name: "fingerprint 15", mod: func(a *amAlert) { a.Fingerprint = "0123456789abcde" }, want: "fingerprint"},
 		{name: "fingerprint 17", mod: func(a *amAlert) { a.Fingerprint = "0123456789abcdef0" }, want: "fingerprint"},
 		{name: "starts_at", mod: func(a *amAlert) { a.StartsAt = time.Time{} }, want: "starts_at"},
+		{name: "starts_at year 9000", mod: func(a *amAlert) { a.StartsAt = time.Date(9000, 12, 31, 23, 0, 0, 0, time.UTC) }},
+		{name: "starts_at year 9001", mod: func(a *amAlert) { a.StartsAt = time.Date(9001, 1, 1, 0, 0, 0, 0, time.UTC) }, want: "starts_at"},
+		{name: "starts_at year 9001 in UTC only", mod: func(a *amAlert) {
+			a.StartsAt = time.Date(9000, 12, 31, 23, 0, 0, 0, time.FixedZone("", -12*3600))
+		}, want: "starts_at"},
 		{name: "too many labels", mod: func(a *amAlert) { a.Labels = many }, wantLabels: true},
-		{name: "label value too long", mod: func(a *amAlert) { a.Labels["x"] = strings.Repeat("a", 4097) }, wantLabels: true},
-		{name: "label value at limit", mod: func(a *amAlert) { a.Labels["x"] = strings.Repeat("a", 4096) }},
+		{name: "label value too long", mod: func(a *amAlert) { a.Labels["x"] = strings.Repeat("a", 2049) }, wantLabels: true},
+		{name: "label value at limit", mod: func(a *amAlert) { a.Labels["x"] = strings.Repeat("a", 2048) }},
 		{name: "label name too long", mod: func(a *amAlert) { a.Labels[strings.Repeat("a", 129)] = "v" }, wantLabels: true},
 		{name: "annotation too long", mod: func(a *amAlert) { a.Annotations["x"] = strings.Repeat("a", 16385) }, wantAnnots: true},
 		{name: "annotation name too long", mod: func(a *amAlert) { a.Annotations[strings.Repeat("a", 129)] = "v" }, wantAnnots: true},
@@ -152,16 +158,16 @@ func TestFitMap(t *testing.T) {
 			manyWant[k] = "v"
 		}
 	}
-	// Ten 4 KiB labels overflow the total from l7 on; zz still fits after them.
+	// Twenty 2 KiB labels overflow the total from l15 on; zz still fits after them.
 	bigLabels := map[string]string{"alertname": "HighCPU", "zz": "small"}
-	for i := range 10 {
-		bigLabels[fmt.Sprintf("l%d", i)] = strings.Repeat("v", 4096)
+	for i := range 20 {
+		bigLabels[fmt.Sprintf("l%02d", i)] = strings.Repeat("v", 2048)
 	}
 	bigAnnots := map[string]string{"summary": "CPU is high", "description": "The checkout pods use all their CPU."}
 	for _, k := range []string{"a", "b", "c"} {
 		bigAnnots[k] = strings.Repeat("v", 16384)
 	}
-	within := map[string]string{"alertname": "HighCPU", "x": strings.Repeat("a", 4096)}
+	within := map[string]string{"alertname": "HighCPU", "x": strings.Repeat("a", 2048)}
 	for i := range 62 {
 		within[fmt.Sprintf("l%02d", i)] = "v"
 	}
@@ -184,7 +190,7 @@ func TestFitMap(t *testing.T) {
 			want:        map[string]string{"alertname": "HighCPU", "alertdesk_labels_trimmed": "true"},
 			wantTrimmed: true,
 		},
-		{name: "labels over total", in: bigLabels, l: labelLimits, keep: []string{"alertname", "l6", "zz"}, wantTrimmed: true},
+		{name: "labels over total", in: bigLabels, l: labelLimits, keep: []string{"alertname", "l14", "zz"}, wantTrimmed: true},
 		{name: "annotations over total", in: bigAnnots, l: annotationLimits, keep: []string{"summary", "description"}, wantTrimmed: true},
 		{name: "within limits", in: within, l: labelLimits, want: within},
 	}

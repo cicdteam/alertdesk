@@ -13,12 +13,23 @@ import (
 	"mime"
 	"net/http"
 	"slices"
+	"time"
+
+	"golang.org/x/sync/semaphore"
 
 	"github.com/cicdteam/alertdesk/internal/config"
 	"github.com/cicdteam/alertdesk/internal/store"
 )
 
-const maxBodyBytes = 10 << 20
+const (
+	maxBodyBytes = 10 << 20
+	// webhookBudget bounds the bytes of the bodies of one source in work at
+	// once. Usual bodies are of some KiB, so many of them fit.
+	webhookBudget = 2 * maxBodyBytes
+	// webhookWait is how long a request waits for room in the budget. Then it
+	// answers 503, which Alertmanager retries.
+	webhookWait = 5 * time.Second
+)
 
 // AlertWriter is satisfied by *store.Store.
 type AlertWriter interface {
@@ -28,18 +39,25 @@ type AlertWriter interface {
 }
 
 type webhookPayload struct {
-	Alerts []amAlert `json:"alerts"`
+	Alerts alertList `json:"alerts"`
 }
 
 type webhookHandler struct {
 	cfg *config.Config
 	w   AlertWriter
 	m   *Metrics
+	// budgets holds the webhookBudget of each source: one source, whose token
+	// may have leaked, cannot use up the room of the others.
+	budgets map[string]*semaphore.Weighted
 }
 
 // NewWebhookHandler serves POST /api/v1/webhook/alertmanager/{source}.
 func NewWebhookHandler(cfg *config.Config, w AlertWriter, m *Metrics) http.Handler {
-	return &webhookHandler{cfg: cfg, w: w, m: m}
+	h := &webhookHandler{cfg: cfg, w: w, m: m, budgets: make(map[string]*semaphore.Weighted, len(cfg.Sources))}
+	for _, src := range cfg.Sources {
+		h.budgets[src.Name] = semaphore.NewWeighted(webhookBudget)
+	}
+	return h
 }
 
 // authorized compares SHA-256 digests so the token length is not leaked.
@@ -111,8 +129,24 @@ func (h *webhookHandler) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	size := r.ContentLength
+	if size < 0 || size > maxBodyBytes {
+		size = maxBodyBytes // not told, or cut there below
+	}
+	wctx, cancel := context.WithTimeout(r.Context(), webhookWait)
+	defer cancel()
+	if err := h.budgets[src.Name].Acquire(wctx, size); err != nil {
+		slog.Warn("too many webhook bodies at once", "source", src.Name)
+		http.Error(rw, "too many requests in work", http.StatusServiceUnavailable)
+		return
+	}
+	defer h.budgets[src.Name].Release(size)
 	var p webhookPayload
 	if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, maxBodyBytes)).Decode(&p); err != nil {
+		if errors.Is(err, errTooManyAlerts) {
+			http.Error(rw, errTooManyAlerts.Error(), http.StatusRequestEntityTooLarge)
+			return
+		}
 		if _, tooBig := errors.AsType[*http.MaxBytesError](err); tooBig {
 			http.Error(rw, "request body too large", http.StatusRequestEntityTooLarge)
 			return
