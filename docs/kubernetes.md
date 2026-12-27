@@ -34,4 +34,5 @@ How alertdesk keeps the load low:
 - One snapshot has a budget: a request cap, at most 50 pods considered, details for at most 5, and a 60 s deadline. Each log read has its own 5 s deadline; logs come from kubelets, so their failures do not count against the cluster.
 - At most 2 snapshot jobs of one cluster run at once, across all replicas.
 - A circuit breaker shared through Postgres opens for a minute after 3 consecutive failures: the API server unavailable (transport error, timeout, 5xx, 429) or a rejected token (401). Event lists that fail do not count, since they can fail alone: the snapshot is then stored without the events.
+- An answer of the API server over 32 MiB, or one that redirects elsewhere, is refused and counts as unavailable.
 - No `watch`, no informers, no cache of cluster objects.

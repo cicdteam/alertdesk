@@ -61,6 +61,7 @@ const (
 	maxEvents       = 500 // per object
 	maxNotReadyPods = 10
 	protobuf        = "application/vnd.kubernetes.protobuf"
+	maxBody         = 32 << 20 // of one answer, decompressed; a list of 500 pods is a few MiB
 )
 
 // Options configures a Client.
@@ -114,6 +115,8 @@ func New(k config.Kubernetes, o Options) (*Client, error) {
 			return promhttp.InstrumentRoundTripperDuration(dur, promhttp.InstrumentRoundTripperCounter(cnt, rt))
 		})
 	}
+	// For both clients, and around the metrics, which so count a redirect.
+	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper { return guard{rt} })
 
 	// The CRDs of Gateway API have no protobuf encoding: the dynamic client gets JSON.
 	dcfg := rest.CopyConfig(cfg)
@@ -133,6 +136,38 @@ func New(k config.Kubernetes, o Options) (*Client, error) {
 		keep[key] = true
 	}
 	return &Client{cs: cs, dyn: dyn, keep: keep}, nil
+}
+
+// guard is a transport that refuses redirects and fails an answer over maxBody.
+// The API server sends neither for what alertdesk reads.
+type guard struct{ rt http.RoundTripper }
+
+func (g guard) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := g.rt.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 == 3 {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("redirect refused: HTTP %d", resp.StatusCode)
+	}
+	resp.Body = &limitedBody{ReadCloser: resp.Body, left: maxBody}
+	return resp, nil
+}
+
+// limitedBody fails once more than left bytes were read: a silent end would
+// pass for the whole answer.
+type limitedBody struct {
+	io.ReadCloser
+	left int64
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if b.left -= int64(n); b.left < 0 {
+		return n, fmt.Errorf("answer over %d MiB", maxBody>>20)
+	}
+	return n, err
 }
 
 // mapErr turns a client-go error into one of the package sentinels.
