@@ -6,6 +6,7 @@
 package prom
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -28,6 +30,11 @@ const (
 	rulesBodyLimit = 64 << 20
 	maxErrText     = 512
 )
+
+// nul replaces an escaped NUL, which Postgres stores in no text, with U+FFFD,
+// as ingest does in alerts. An escaped backslash goes first, so that the
+// backslash and "u0000" of a text stay as they are.
+var nul = strings.NewReplacer(`\\`, `\\`, `\u0000`, `\ufffd`)
 
 // ErrTooHeavy is returned, without sending anything, for a query that could load the TSDB too much.
 var ErrTooHeavy = errors.New("query refused: too heavy")
@@ -260,6 +267,9 @@ func (c *Client) get(ctx context.Context, op, path string, q url.Values, limit i
 	body, code, err := c.fetch(ctx, op, path, q, limit)
 	if err != nil {
 		return false, err
+	}
+	if bytes.Contains(body, []byte(`\u0000`)) {
+		body = []byte(nul.Replace(string(body)))
 	}
 	var env struct {
 		Status    string          `json:"status"`

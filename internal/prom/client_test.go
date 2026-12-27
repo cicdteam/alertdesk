@@ -6,6 +6,7 @@ package prom
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -297,5 +298,42 @@ func TestRulesVmalertAndPrometheus(t *testing.T) {
 		if q.Get("type") != "alert" {
 			t.Errorf("%s: type param = %q, want alert", f, q.Get("type"))
 		}
+	}
+}
+
+// Postgres takes no NUL, in a label or anywhere else.
+func TestNULReplaced(t *testing.T) {
+	// The second value is a backslash followed by "u0000", not a NUL.
+	const text = `"a\u0000b\\\u0000c\\u0000"`
+	want := "a\uFFFDb\\\uFFFDc\\u0000"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/rules") {
+			fmt.Fprintf(w, `{"status":"success","data":{"groups":[{"name":%[1]s,"rules":[{"type":"alerting","name":%[1]s,
+				"annotations":{"summary":%[1]s},"alerts":[{"labels":{"path":%[1]s},"state":"firing"}]}]}]}}`, text)
+			return
+		}
+		fmt.Fprintf(w, `{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"path":%s},"values":[[1700000000,"1"]]}]}}`, text)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv, nil)
+
+	groups, err := c.Rules(context.Background())
+	if err != nil {
+		t.Fatalf("Rules() error = %v", err)
+	}
+	wantGroups := []RuleGroup{{Name: want, Rules: []APIRule{{
+		Type: "alerting", Name: want, Annotations: map[string]string{"summary": want},
+		Alerts: []APIAlert{{Labels: map[string]string{"path": want}, State: "firing"}},
+	}}}}
+	if d := cmp.Diff(wantGroups, groups); d != "" {
+		t.Errorf("Rules() mismatch (-want +got):\n%s", d)
+	}
+	series, err := c.QueryRange(context.Background(), "up", t0, t0.Add(time.Hour), 15*time.Second)
+	if err != nil {
+		t.Fatalf("QueryRange() error = %v", err)
+	}
+	wantSeries := []Series{{Labels: map[string]string{"path": want}, Points: [][2]float64{{1700000000, 1}}}}
+	if d := cmp.Diff(wantSeries, series); d != "" {
+		t.Errorf("QueryRange() mismatch (-want +got):\n%s", d)
 	}
 }

@@ -465,3 +465,36 @@ func dbNow(t *testing.T, s *store.Store) time.Time {
 	}
 	return now
 }
+
+// TestCaptureBadDataLeavesQueue: a graph that Postgres refuses ends its row
+// with a reason instead of being due, and first in the queue, for ever.
+func TestCaptureBadDataLeavesQueue(t *testing.T) {
+	s := storetest.New(t)
+	putRule(t, s)
+	id := newAlert(t, s, store.StatusFiring, time.Now().Add(-time.Minute), time.Time{})
+	bad := &querierStub{data: []prom.Series{{Labels: map[string]string{"pod": "p\x00"}, Points: [][2]float64{{1, 2}}}}}
+	c := series.NewCapturer(cfgOf(true, true), s, map[string]series.Querier{"prod-1": bad}, nil)
+	run(t, c)
+	m := metricsOf(t, s, id)
+	if m.Status != store.MetricsFailed || !m.TailDone || m.Reason != "graph not stored: refused by the database" {
+		t.Errorf("metrics = %+v, want failed for good, without the words of Postgres", m)
+	}
+}
+
+// TestCaptureBadTailKeepsFire: the tail that Postgres refuses is dropped, the
+// graph of the fire time stays.
+func TestCaptureBadTailKeepsFire(t *testing.T) {
+	s := storetest.New(t)
+	putRule(t, s)
+	id := newAlert(t, s, store.StatusFiring, time.Now().Add(-time.Hour), time.Time{})
+	q := &querierStub{data: oneSeries}
+	c := series.NewCapturer(cfgOf(true, true), s, map[string]series.Querier{"prod-1": q}, nil)
+	run(t, c)
+	sqlExec(t, s, "UPDATE alerts SET status='resolved', ends_at=now() - interval '16 minutes' WHERE id=$1", id)
+	q.data = []prom.Series{{Labels: map[string]string{"pod": "p\x00"}, Points: [][2]float64{{1, 2}}}}
+	run(t, c)
+	m := metricsOf(t, s, id)
+	if m.Status != store.MetricsOK || m.Fire == nil || m.Tail != nil || !m.TailDone || m.Reason != "tail not captured: graph not stored: refused by the database" {
+		t.Errorf("metrics = %+v, want ok with the fire graph and the reason of the tail", m)
+	}
+}
