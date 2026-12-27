@@ -17,8 +17,8 @@ const retryable: SnapshotStatus[] = ['partial', 'failed', 'no_target'];
 // These looked at the cluster: the time they did is worth telling.
 const looked: SnapshotStatus[] = ['ok', 'partial', 'no_target'];
 
-// PartView shows one part of the document under its heading, or why it is
-// missing. A skipped part does not apply to the target (every part starts
+// PartView shows one part of the document under its heading. One that failed
+// says why, and then shows what was read before that, if anything. A skipped part does not apply to the target (every part starts
 // skipped), so it is left out.
 function PartView<T>({
   name,
@@ -39,7 +39,7 @@ function PartView<T>({
     <>
       {/* The findings link the logs by this id, the tables are named by it. */}
       <h3 id={`snapshot-${name}`}>{t(`snapshot.parts.${name}`)}</h3>
-      {part.status !== 'ok' ? (
+      {part.status !== 'ok' && (
         <p className="text" title={error?.raw}>
           {[
             t(`snapshot.missing.${name}`),
@@ -49,11 +49,10 @@ function PartView<T>({
             .filter(Boolean)
             .join(': ')}
         </p>
-      ) : part.data === undefined ? (
-        <p className="muted">{t('snapshot.none')}</p>
-      ) : (
-        children(part.data)
       )}
+      {part.data !== undefined
+        ? children(part.data)
+        : part.status === 'ok' && <p className="muted">{t('snapshot.none')}</p>}
     </>
   );
 }

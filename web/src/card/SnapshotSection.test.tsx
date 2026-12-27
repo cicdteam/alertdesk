@@ -485,6 +485,30 @@ test('SnapshotSection says which parts it could not get, in words', async () => 
   expect(screen.queryByRole('heading', { name: 'Owner' })).toBe(null);
 });
 
+test('SnapshotSection shows what was read of a part that failed later, after the reason', async () => {
+  const d = doc();
+  answers(
+    withDoc(
+      'partial',
+      doc({
+        services: { status: 'forbidden', data: d.services.data },
+        events: { status: 'error', error: 'kubernetes API unavailable', data: d.events.data },
+        logs: { status: 'not_found', data: d.logs.data },
+      }),
+    ),
+  );
+  const { container } = await show();
+  const text = container.textContent;
+  for (const [reason, read] of [
+    ['could not get services: no permission', 'checkout: '],
+    ['could not get events', 'Back-off restarting failed container'],
+    ['could not get logs: not found', 'out of memory'],
+  ] as const) {
+    expect(text).toContain(reason);
+    expect(text.slice(text.indexOf(reason))).toContain(read);
+  }
+});
+
 test('SnapshotSection tells when the snapshot was taken before offering to take it again', async () => {
   answers(withDoc('partial'));
   await show();
