@@ -126,7 +126,7 @@ func (c *Capturer) fire(ctx context.Context, t store.MetricsTask) (store.Metrics
 	a := t.Alert
 	cl, _ := c.cfg.Cluster(a.Cluster)
 	if ns := snapshot.Namespace(a.Labels, c.cfg.Snapshot.LabelAliases); ns != "" && slices.Contains(cl.ExcludeNamespaces, ns) {
-		return store.MetricsUpdate{Status: store.MetricsNoRule, Reason: "excluded namespace", TailDone: true}, "no_rule", nil
+		return store.MetricsUpdate{Status: store.MetricsNoRule, Reason: snapshot.ExcludedNamespace, TailDone: true}, "no_rule", nil
 	}
 	if cl.Rules == nil {
 		return store.MetricsUpdate{Status: store.MetricsNoRule, Reason: "no rules source", TailDone: true}, "no_rule", nil

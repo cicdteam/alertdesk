@@ -201,7 +201,7 @@ func (r *Runner) giveUp(ctx context.Context, job store.SnapshotJob, why string) 
 // failInternal ends a job whose processing panicked, so that it does not
 // crash-loop every replica. It is a failed snapshot, not a cluster failure.
 func (r *Runner) failInternal(ctx context.Context, job store.SnapshotJob) error {
-	d := newDoc(store.Alert{}, TargetView{Kind: string(TargetNone), NoTarget: "internal error"})
+	d := SkippedDocument("internal error")
 	d.Pods = Part[PodsView]{Status: PartError, Error: "internal error"}
 	_, err := r.complete(ctx, job, store.SnapshotRecord{Cluster: job.Cluster, Status: store.SnapshotFailed}, &d, "")
 	return err
@@ -423,6 +423,11 @@ func (r *Runner) retry(ctx context.Context, job store.SnapshotJob, cluster, errT
 func (r *Runner) record(ctx context.Context, cluster, failure string) error {
 	s := &r.cfg.Snapshot
 	return r.st.RecordClusterResult(ctx, cluster, failure, s.BreakerFailures, s.BreakerCooldown)
+}
+
+// SkippedDocument is the document of a snapshot that was not taken because of why.
+func SkippedDocument(why string) Document {
+	return newDoc(store.Alert{}, TargetView{Kind: string(TargetNone), NoTarget: why})
 }
 
 // newDoc is a version 1 document with every part skipped.

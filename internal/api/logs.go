@@ -212,9 +212,8 @@ func (h *logsHandler) linkOnly(a store.Alert, win logsWindow) *logs.Result {
 	}
 	es := h.cfg.Logs.Elasticsearch
 	ns := a.Labels["namespace"]
-	cl, _ := h.cfg.Cluster(a.Cluster)
 	kql := ""
-	if es.Fields.Namespace != "" && len(validation.IsDNS1123Label(ns)) == 0 && !slices.Contains(cl.ExcludeNamespaces, ns) {
+	if es.Fields.Namespace != "" && len(validation.IsDNS1123Label(ns)) == 0 && !slices.Contains(h.cfg.ExcludedNamespaces(a.Cluster), ns) {
 		kql = es.Fields.Namespace + `:"` + ns + `"` // ns is a DNS label: nothing to escape
 	}
 	res.Link = logs.KibanaLink(es.KibanaURL, win.From, win.To, kql)

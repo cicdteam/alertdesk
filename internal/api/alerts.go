@@ -81,6 +81,7 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
+	r = excluding(cfg, r)
 	heavy := make(slots, heavyAnswers)
 	mux.HandleFunc("GET /api/v1/alerts", heavy.limit(listAlerts(cfg, r)))
 	mux.HandleFunc("GET /api/v1/alerts/{id}", getAlert(r))
@@ -88,7 +89,7 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	mux.HandleFunc("GET /api/v1/alerts/{id}/snapshot", getSnapshot(r))
 	mux.HandleFunc("POST /api/v1/alerts/{id}/snapshot", requeueSnapshot(r))
 	mux.HandleFunc("GET /api/v1/clusters", listClusters(cfg, r))
-	mux.HandleFunc("GET /api/v1/alerts/{id}/graph", newGraphHandler(r, d))
+	mux.HandleFunc("GET /api/v1/alerts/{id}/graph", newGraphHandler(cfg, r, d))
 	mux.HandleFunc("GET /api/v1/rules", listRules(cfg, r))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/logs", newLogsHandler(cfg, r, d))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/resources", newResourcesHandler(cfg, r, d))

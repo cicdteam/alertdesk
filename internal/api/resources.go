@@ -95,12 +95,11 @@ func (h *resourcesHandler) respond(ctx context.Context, a store.Alert) (resource
 	cluster := cmp.Or(docCluster, pl.Cluster)
 	q := h.d.Queriers[cluster]
 	namespace, pods := resourcePods(pl, doc)
-	cl, _ := h.cfg.Cluster(cluster)
 	// What will never have a section is told before pending, which shows one.
 	switch {
 	case q == nil:
 		return resourcesResponse{Status: "not_configured"}, nil
-	case pl.Skip != "" || slices.Contains(cl.ExcludeNamespaces, namespace):
+	case pl.Skip != "" || slices.Contains(h.cfg.ExcludedNamespaces(cluster), namespace):
 		return resourcesResponse{Status: "no_target"}, nil
 	case pending && pl.Kind != snapshot.TargetNone: // no target: no pods to wait for
 		return resourcesResponse{Status: "pending"}, nil

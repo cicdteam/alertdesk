@@ -9,9 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
+	"github.com/cicdteam/alertdesk/internal/config"
 	"github.com/cicdteam/alertdesk/internal/series"
+	"github.com/cicdteam/alertdesk/internal/snapshot"
 	"github.com/cicdteam/alertdesk/internal/store"
 )
 
@@ -39,13 +42,14 @@ type graphResponse struct {
 }
 
 type graphHandler struct {
+	cfg    *config.Config
 	rd     Reader
 	d      Deps
 	graphs live[series.Graph]
 }
 
-func newGraphHandler(rd Reader, d Deps) http.HandlerFunc {
-	return (&graphHandler{rd: rd, d: d}).serve
+func newGraphHandler(cfg *config.Config, rd Reader, d Deps) http.HandlerFunc {
+	return (&graphHandler{cfg: cfg, rd: rd, d: d}).serve
 }
 
 func (h *graphHandler) serve(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +66,11 @@ func (h *graphHandler) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		internalError(w, r, err)
+		return
+	}
+	// As series.Capturer does: a graph stored before the namespace was excluded is not shown.
+	if slices.Contains(h.cfg.ExcludedNamespaces(a.Cluster), snapshot.Namespace(a.Labels, h.cfg.Snapshot.LabelAliases)) {
+		writeJSON(w, http.StatusOK, graphResponse{Status: string(store.MetricsNoRule), Reason: snapshot.ExcludedNamespace})
 		return
 	}
 	m, err := h.rd.AlertMetricsOf(ctx, id)
