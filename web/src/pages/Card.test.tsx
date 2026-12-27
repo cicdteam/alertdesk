@@ -711,6 +711,18 @@ test('Card says an id that is not a number does not exist', async () => {
   expect(screen.queryByRole('button', { name: 'Try again' })).toBe(null);
 });
 
+test.each([404, 400])('Card takes a %i of a proxy for a failed load, not for a missing alert', async (status) => {
+  let up = false;
+  await open('/a/7', {
+    alert: () => (up ? json(200, alert()) : new Response('<h1>nginx</h1>', { status })),
+  });
+  expect(screen.queryByText('Deleted by the retention period or never existed')).toBe(null);
+  up = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await tick(0);
+  expect(screen.getByRole('heading', { level: 1 })).toBeTruthy();
+});
+
 test('Card offers a retry when the first load fails', async () => {
   let fail = true;
   await open('/a/7', { alert: () => (fail ? json(500, { error: 'internal error' }) : json(200, alert())) });

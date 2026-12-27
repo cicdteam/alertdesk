@@ -17,6 +17,13 @@ export class ApiError extends Error {
     this.body = body;
     this.retryAfter = retryAfter;
   }
+
+  // ownStatus is the status when alertdesk itself answered, else 0. A proxy in
+  // front that answers in its place, say while it reloads, sends none of its
+  // error codes: a 404 of that one does not tell that there is no such thing.
+  get ownStatus(): number {
+    return this.code === '' ? 0 : this.status;
+  }
 }
 
 const timeoutMs = 20_000;

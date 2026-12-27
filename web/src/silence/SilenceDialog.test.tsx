@@ -408,6 +408,13 @@ test('SilenceDialog asks again when the server has a reason that was not shown',
   expect((sent.create[1] as { confirmed: string[] }).confirmed).toEqual(['matches_many']);
 });
 
+test('SilenceDialog does not blame the matchers for a preview that a proxy refused', async () => {
+  await show({ preview: () => new Response('<h1>nginx</h1>', { status: 400 }) });
+  comment('deploy of checkout');
+  expect(submit().disabled).toBe(false);
+  expect(document.body.textContent).not.toContain('check the matchers');
+});
+
 // The preview failed, so the first the user hears of a reason is the 409 of one
 // of the two silences: it confirms nothing about the other.
 test('Silence of a deployment asks about a reason that only its pods have', async () => {

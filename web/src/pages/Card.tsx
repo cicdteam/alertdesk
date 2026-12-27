@@ -71,7 +71,7 @@ function CardBody({ id }: { id: string }) {
   }, [snapshot?.id, summaryOf, reload]);
   if (!a) {
     // Go answers 400 for an id that is not a number: no such alert either.
-    if (alert.error?.status === 404 || alert.error?.status === 400) {
+    if (alert.error?.ownStatus === 404 || alert.error?.ownStatus === 400) {
       return <p>{t('card.notFound')}</p>;
     }
     return alert.error ? <LoadFailed onRetry={alert.reload} /> : null;

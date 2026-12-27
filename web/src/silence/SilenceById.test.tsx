@@ -34,3 +34,18 @@ test('SilenceById tells a user without the right that they may not silence, and 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
   expect(onClose).toHaveBeenCalledTimes(1);
 });
+
+test('SilenceById offers a retry after a 404 of a proxy', async () => {
+  fetchStub({ ...signedIn, 'GET /api/v1/alerts/8': () => new Response('<h1>nginx</h1>', { status: 404 }) });
+  render(
+    <MemoryRouter>
+      <SessionProvider>
+        <SessionGate>
+          <SilenceById id={8} preset="node" onClose={vi.fn()} />
+        </SessionGate>
+      </SessionProvider>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole('button', { name: 'Try again' })).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).not.toBe('This alert is gone.');
+});

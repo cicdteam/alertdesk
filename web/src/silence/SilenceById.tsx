@@ -30,7 +30,7 @@ export function SilenceById({
   if (data) {
     return <SilenceDialog alert={data} preset={preset} onClose={onClose} onDone={onDone} />;
   }
-  const gone = error?.status === 404;
+  const gone = error?.ownStatus === 404;
   // No right and no alert leave nothing to retry: the dialog only tells why.
   const final = !can_silence || gone;
   const why = !can_silence ? 'silence.forbidden' : gone ? 'silence.alertGone' : error ? 'poll.failed' : undefined;
