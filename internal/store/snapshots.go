@@ -80,11 +80,13 @@ func truncate(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, ""), "\x00", "")
 }
 
-// enqueue adds the snapshot job of an active, pending alert; a no-op otherwise.
-func enqueue(ctx context.Context, tx pgx.Tx, alertID int64, priority int) error {
+// enqueue adds the snapshot jobs of the active, pending alerts among alertIDs,
+// each with its priority; a no-op for the others.
+func enqueue(ctx context.Context, tx pgx.Tx, alertIDs []int64, priorities []int) error {
 	_, err := tx.Exec(ctx, `INSERT INTO snapshot_jobs (alert_id, cluster, priority)
-		SELECT id, cluster, $2 FROM alerts WHERE id=$1 AND snapshot_status='pending' AND state='active'
-		ON CONFLICT (alert_id) DO NOTHING`, alertID, priority)
+		SELECT a.id, a.cluster, u.priority FROM unnest($1::bigint[], $2::int[]) u(id, priority) JOIN alerts a ON a.id=u.id
+		WHERE a.snapshot_status='pending' AND a.state='active'
+		ON CONFLICT (alert_id) DO NOTHING`, alertIDs, priorities)
 	if err != nil {
 		return fmt.Errorf("enqueueing snapshot: %w", err)
 	}

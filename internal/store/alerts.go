@@ -127,8 +127,9 @@ const alertFrom = `alerts a LEFT JOIN snapshots s ON s.id = a.snapshot_id`
 // UpsertAlerts writes a batch sorted by (fingerprint, starts_at), each alert
 // under pg_advisory_xact_lock for its (source, fingerprint). The sorted batch
 // is committed in transactions of at most batchLimit alerts (the lock table is
-// finite); locks stay ordered within each. Results are in input order.
-// Deadlocks surface as errors.
+// finite); locks stay ordered within each. The alerts that already fire are
+// refreshed together, the others written one by one. Results are in input
+// order. Deadlocks surface as errors.
 func (s *Store) UpsertAlerts(ctx context.Context, alerts []Alert, o UpsertOptions) ([]UpsertResult, error) {
 	order := make([]int, len(alerts))
 	for i := range order {
@@ -160,7 +161,16 @@ func (s *Store) upsertChunk(ctx context.Context, alerts []Alert, idx []int, res 
 		return fmt.Errorf("beginning transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := lockAlerts(ctx, tx, alerts, idx); err != nil {
+		return err
+	}
+	if err := refreshKnown(ctx, tx, alerts, idx, res, o); err != nil {
+		return err
+	}
 	for _, i := range idx {
+		if res[i].ID != 0 {
+			continue // refreshed
+		}
 		if res[i], err = upsertOne(ctx, tx, &alerts[i], o); err != nil {
 			return fmt.Errorf("upserting alert %s/%s: %w", alerts[i].Source, alerts[i].Fingerprint, err)
 		}
@@ -169,6 +179,98 @@ func (s *Store) upsertChunk(ctx context.Context, alerts []Alert, idx []int, res 
 		return fmt.Errorf("committing: %w", err)
 	}
 	return nil
+}
+
+// lockAlerts takes the advisory locks of alerts[i] for i in idx, in that order.
+// The statements after it see what the holders it waited for have committed;
+// one that also locked would read as of before the wait.
+func lockAlerts(ctx context.Context, tx pgx.Tx, alerts []Alert, idx []int) error {
+	sources, fps := make([]string, len(idx)), make([]string, len(idx))
+	for n, i := range idx {
+		sources[n], fps[n] = alerts[i].Source, alerts[i].Fingerprint
+	}
+	// Postgres calls a volatile function in the select list after the sort.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(u.source || '/' || u.fingerprint, 0))
+		FROM unnest($1::text[], $2::text[]) WITH ORDINALITY u(source, fingerprint, n) ORDER BY u.n`, sources, fps); err != nil {
+		return fmt.Errorf("locking alerts: %w", err)
+	}
+	return nil
+}
+
+// knownAlert is an incoming firing alert as refreshKnown sends it. JSON,
+// because silenced_by and inhibited_by differ in length from alert to alert,
+// which an array of arrays cannot hold.
+type knownAlert struct {
+	N            int               `json:"n"` // index in the batch
+	Source       string            `json:"source"`
+	Fingerprint  string            `json:"fingerprint"`
+	StartsAt     time.Time         `json:"starts_at"`
+	Annotations  map[string]string `json:"annotations"`
+	GeneratorURL string            `json:"generator_url"`
+	State        string            `json:"state"`
+	SilencedBy   []string          `json:"silenced_by"`
+	InhibitedBy  []string          `json:"inhibited_by"`
+}
+
+// refreshKnown does in one statement what refresh does for each firing
+// alerts[i], i in idx, whose row is firing with the same starts_at, and sets
+// its res[i]. The rows it leaves, those a later poll has written among them,
+// keep a zero res[i] and are for upsertOne. So is a fingerprint that idx has
+// more than once: its alerts are written one after another.
+//
+// It leaves starts_at alone: a change of a key column locks the row FOR UPDATE,
+// which upsertOne tells why to avoid.
+func refreshKnown(ctx context.Context, tx pgx.Tx, alerts []Alert, idx []int, res []UpsertResult, o UpsertOptions) error {
+	same := func(x, y int) bool {
+		return alerts[x].Source == alerts[y].Source && alerts[x].Fingerprint == alerts[y].Fingerprint
+	}
+	var known []knownAlert
+	for n, i := range idx {
+		if n > 0 && same(idx[n-1], i) || n+1 < len(idx) && same(i, idx[n+1]) || alerts[i].Status == StatusResolved {
+			continue
+		}
+		a := &alerts[i]
+		state, silenced, inhibited := stateFields(a, o)
+		known = append(known, knownAlert{
+			N: i, Source: a.Source, Fingerprint: a.Fingerprint, StartsAt: a.StartsAt, Annotations: nonNilMap(a.Annotations),
+			GeneratorURL: a.GeneratorURL, State: state, SilencedBy: silenced, InhibitedBy: inhibited,
+		})
+	}
+	if len(known) == 0 {
+		return nil
+	}
+	in, err := json.Marshal(known)
+	if err != nil {
+		return fmt.Errorf("encoding known alerts: %w", err)
+	}
+	rows, err := tx.Query(ctx, `UPDATE alerts a SET last_seen_at=clock_timestamp(), annotations=u.annotations, generator_url=u.generator_url,
+		state=u.state, silenced_by=u.silenced_by, inhibited_by=u.inhibited_by,
+		snapshot_status=CASE WHEN a.snapshot_status=$2 OR (a.snapshot_status=$4 AND u.state='active') THEN $3 ELSE a.snapshot_status END,
+		polled_at=COALESCE($5, a.polled_at), updated_at=clock_timestamp()
+		FROM json_to_recordset($1::json) u(n int, source text, fingerprint text, starts_at timestamptz, annotations jsonb,
+			generator_url text, state text, silenced_by text[], inhibited_by text[])
+		WHERE a.source=u.source AND a.fingerprint=u.fingerprint AND a.starts_at=u.starts_at AND a.status='firing'
+			AND (a.polled_at > $5 AND a.polled_at <= clock_timestamp()) IS NOT TRUE
+		RETURNING u.n, a.id`,
+		in, SnapshotReceivedResolved, SnapshotPending, SnapshotSuppressed, nullTime(o.PollStart))
+	if err != nil {
+		return fmt.Errorf("refreshing known alerts: %w", err)
+	}
+	var ids []int64
+	var priorities []int
+	var n int
+	var id int64
+	if _, err := pgx.ForEachRow(rows, []any{&n, &id}, func() error {
+		res[n] = UpsertResult{ID: id}
+		ids, priorities = append(ids, id), append(priorities, alerts[n].SnapshotPriority)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("refreshing known alerts: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return enqueue(ctx, tx, ids, priorities)
 }
 
 func cmpChain(cs ...int) int {
@@ -205,15 +307,13 @@ func find(ctx context.Context, tx pgx.Tx, q string, args ...any) (*existing, err
 	return &e, nil
 }
 
-// upsertOne locks the rows it reads FOR NO KEY UPDATE: it never deletes a row
+// upsertOne writes one alert whose advisory lock the transaction holds. It
+// locks the rows it reads FOR NO KEY UPDATE: it never deletes a row
 // and changes a key column only when an earlier start attaches (starts_at =
 // LEAST(...)). FOR UPDATE would block the KEY SHARE locks of foreign key
 // checks (EnqueueMetrics inserting alert_metrics), which take alerts in scan
 // order, not in the chunk's order, and deadlock with the chunk.
 func upsertOne(ctx context.Context, tx pgx.Tx, a *Alert, o UpsertOptions) (UpsertResult, error) {
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))`, a.Source, a.Fingerprint); err != nil {
-		return UpsertResult{}, fmt.Errorf("locking: %w", err)
-	}
 	const sel = `SELECT id, status, resolved_by, updated_at, last_seen_at FROM alerts `
 	e, err := find(ctx, tx, sel+`WHERE source=$1 AND fingerprint=$2 AND starts_at=$3 FOR NO KEY UPDATE`, a.Source, a.Fingerprint, a.StartsAt)
 	if err != nil {
@@ -299,6 +399,7 @@ func resolveIncoming(ctx context.Context, tx pgx.Tx, a *Alert, e, open *existing
 // silence change may overtake a slow poll, which still has the old silences.
 // A polled_at ahead of the clock is no later poll: the clock stepped back (a
 // failover to another host), and obeying it would freeze the row until then.
+// refreshKnown does the same for many rows: change both together.
 func refresh(ctx context.Context, tx pgx.Tx, a *Alert, o UpsertOptions, id int64) (UpsertResult, error) {
 	state, silenced, inhibited := stateFields(a, o)
 	annotations, err := json.Marshal(nonNilMap(a.Annotations))
@@ -316,7 +417,7 @@ func refresh(ctx context.Context, tx pgx.Tx, a *Alert, o UpsertOptions, id int64
 	if err != nil {
 		return UpsertResult{}, fmt.Errorf("refreshing: %w", err)
 	}
-	if err := enqueue(ctx, tx, id, a.SnapshotPriority); err != nil {
+	if err := enqueue(ctx, tx, []int64{id}, []int{a.SnapshotPriority}); err != nil {
 		return UpsertResult{}, err
 	}
 	return UpsertResult{ID: id}, nil
@@ -355,7 +456,7 @@ func insert(ctx context.Context, tx pgx.Tx, a *Alert, o UpsertOptions) (UpsertRe
 	if err != nil {
 		return UpsertResult{}, fmt.Errorf("inserting: %w", err)
 	}
-	if err := enqueue(ctx, tx, id, a.SnapshotPriority); err != nil {
+	if err := enqueue(ctx, tx, []int64{id}, []int{a.SnapshotPriority}); err != nil {
 		return UpsertResult{}, err
 	}
 	return UpsertResult{ID: id, Inserted: true}, nil
@@ -785,7 +886,7 @@ const lockOrder = `(fingerprint COLLATE "C", source COLLATE "C") > ($3, $4)
 // resolveLocked works through candidate (source, fingerprint) pairs in batches
 // of batchLimit, one transaction per batch. sel (ordered, without LIMIT)
 // selects a batch and takes the keyset cursor (fingerprint, source) as its
-// last two parameters, after selArgs. Within a batch it takes the same advisory lock as upsertOne for
+// last two parameters, after selArgs. Within a batch it takes the same advisory lock as upsertChunk for
 // each pair in order, then runs upd, which re-checks the condition so a row
 // refreshed after the selection is left alone. The cursor advances past
 // skipped rows, so the loop always terminates.

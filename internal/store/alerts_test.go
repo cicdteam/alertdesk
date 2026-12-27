@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -449,6 +451,28 @@ func TestUpsertConcurrentMixedOrder(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	var wg sync.WaitGroup
+	// The other writers of these rows and their snapshot jobs.
+	wg.Go(func() {
+		ctx := context.Background()
+		for time.Now().Before(deadline) {
+			if _, err := s.EnqueueMetrics(ctx); err != nil {
+				t.Errorf("EnqueueMetrics() = %v", err)
+			}
+			job, ok, err := s.ClaimSnapshotJob(ctx, store.ClaimOptions{ClusterLimit: 10, Lease: time.Minute})
+			if err != nil {
+				t.Errorf("ClaimSnapshotJob() = %v", err)
+			}
+			if !ok {
+				continue
+			}
+			if _, err := s.CompleteSnapshotJob(ctx, job, okRecord("")); err != nil {
+				t.Errorf("CompleteSnapshotJob() = %v", err)
+			}
+			if err := s.RequeueSnapshot(ctx, job.AlertID); err != nil {
+				t.Errorf("RequeueSnapshot() = %v", err)
+			}
+		}
+	})
 	for _, batch := range [][]store.Alert{fwd, rev} {
 		wg.Go(func() {
 			for time.Now().Before(deadline) {
@@ -503,57 +527,205 @@ func eventually(t *testing.T, what string, cond func() bool) {
 }
 
 // EnqueueMetrics key-share-locks alerts through the alert_metrics foreign key
-// in scan order, while an upsert chunk locks them in fingerprint order. The
-// upsert's row locks must not conflict with key-share locks, or the two
-// deadlock.
-func TestUpsertDoesNotDeadlockWithEnqueueMetrics(t *testing.T) {
+// in scan order, while an upsert chunk locks them in another. The upsert's row
+// locks must not conflict with key-share locks, or the two deadlock.
+func TestUpsertDoesNotWaitForKeyShareLocks(t *testing.T) {
+	a := firing("aaaaaaaaaaaaaaaa", t0)
+	attached := a
+	attached.StartsAt = t0.Add(time.Second)
+	for _, tc := range []struct {
+		name  string
+		batch []store.Alert
+	}{
+		{"batch", []store.Alert{a}},
+		{"one by one", []store.Alert{a, a}},
+		{"later start", []store.Alert{attached}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := storetest.New(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			upsert(t, s, a, web)
+			tx, err := dial(t, s).Begin(ctx)
+			if err != nil {
+				t.Fatalf("Begin() = %v", err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM alerts FOR KEY SHARE`); err != nil {
+				t.Fatalf("locking: %v", err)
+			}
+			if _, err := s.UpsertAlerts(ctx, tc.batch, store.UpsertOptions{Origin: store.OriginPoll, PollStart: time.Now()}); err != nil {
+				t.Errorf("UpsertAlerts() beside a key-share lock = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// statementSpy counts the statements of a store.
+type statementSpy struct{ n atomic.Int64 }
+
+func (s *statementSpy) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	s.n.Add(1)
+	return ctx
+}
+
+func (*statementSpy) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// A poll of alerts that already fire costs five statements per transaction
+// (begin, lock, refresh, enqueue, commit), however many alerts are in it.
+func TestUpsertRefreshesKnownInBatches(t *testing.T) {
 	s := storetest.New(t)
 	ctx := context.Background()
-	x1, x2 := firing("aaaaaaaaaaaaaaaa", t0), firing("bbbbbbbbbbbbbbbb", t0)
-	upsert(t, s, x2, web) // scan order x2, x1; upsert order x1, x2
-	upsert(t, s, x1, web)
-
-	// hold stops the upsert after it locked x1, before x2.
-	hold := dial(t, s)
-	tx, err := hold.Begin(ctx)
+	batch := make([]store.Alert, 250)
+	for i := range batch {
+		batch[i] = firing(fmt.Sprintf("%016x", len(batch)-i), t0)
+	}
+	first, err := s.UpsertAlerts(ctx, batch, web)
 	if err != nil {
-		t.Fatalf("Begin() = %v", err)
+		t.Fatalf("UpsertAlerts() = %v", err)
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))`, x2.Source, x2.Fingerprint); err != nil {
-		t.Fatalf("locking x2: %v", err)
+	var spy statementSpy
+	if err := s.Trace(ctx, &spy); err != nil {
+		t.Fatalf("Trace() = %v", err)
 	}
-	uerr := make(chan error, 1)
-	go func() {
-		_, err := s.UpsertAlerts(ctx, []store.Alert{x1, x2}, store.UpsertOptions{Origin: store.OriginPoll, PollStart: time.Now()})
-		uerr <- err
-	}()
-	mon := dial(t, s)
-	var u int64
-	eventually(t, "the upsert to wait for x2", func() bool {
-		var ok bool
-		u, ok = blocked(t, mon, int64(hold.PgConn().PID()))
-		return ok
-	})
+	again, err := s.UpsertAlerts(ctx, batch, store.UpsertOptions{Origin: store.OriginPoll, PollStart: time.Now()})
+	if err != nil {
+		t.Fatalf("UpsertAlerts() again = %v", err)
+	}
+	if got, want := spy.n.Load(), int64(3*5); got != want {
+		t.Errorf("statements for %d known alerts = %d, want %d", len(batch), got, want)
+	}
+	for i := range first {
+		first[i].Inserted = false
+	}
+	if d := cmp.Diff(first, again); d != "" {
+		t.Errorf("UpsertAlerts() again mismatch (-want +got):\n%s", d)
+	}
+}
 
-	merr := make(chan error, 1)
-	go func() {
-		_, err := s.EnqueueMetrics(ctx)
-		merr <- err
-	}()
-	// EnqueueMetrics either finishes or waits for x1 while it holds x2.
-	eventually(t, "EnqueueMetrics to finish or wait", func() bool {
-		_, ok := blocked(t, mon, u)
-		return ok || len(merr) == 1
-	})
-	if err := tx.Rollback(ctx); err != nil {
-		t.Fatalf("Rollback() = %v", err)
+// The batch must leave the same rows and jobs as writing one by one.
+func TestUpsertBatchEqualsOneByOne(t *testing.T) {
+	const fp = "aaaaaaaaaaaaaaaa"
+	start := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	poll := func(d time.Duration) store.UpsertOptions {
+		return store.UpsertOptions{Origin: store.OriginPoll, PollStart: start.Add(d)}
 	}
-	if err := <-uerr; err != nil {
-		t.Errorf("UpsertAlerts() = %v, want nil", err)
+	known := firing(fp, t0)
+	known.SnapshotPriority = 3
+	changed := known
+	changed.Annotations = map[string]string{"summary": `cpu "90%" <\> é`}
+	changed.GeneratorURL = "http://prom/other"
+	changed.Labels = map[string]string{"alertname": "Other"} // a refresh keeps the stored ones
+	changed.SnapshotPriority = 1
+	bare := known
+	bare.Annotations = nil
+	silenced := changed
+	silenced.State, silenced.SilencedBy, silenced.InhibitedBy = "suppressed", []string{"s1", `s,"2"`}, []string{"i1"}
+	inhibited := known
+	inhibited.State, inhibited.InhibitedBy = "suppressed", []string{"i1", "i2", "i3"}
+	unprocessed := known
+	unprocessed.State = "unprocessed"
+	later, earlier, ended := changed, changed, changed
+	later.StartsAt = t0.Add(time.Minute)
+	earlier.StartsAt = t0.Add(-time.Minute)
+	ended.Status, ended.EndsAt = store.StatusResolved, t0.Add(time.Hour)
+
+	for _, tc := range []struct {
+		name   string
+		stored store.Alert
+		by     store.UpsertOptions
+		sql    string // changes the stored row
+		in     []store.Alert
+		o      store.UpsertOptions
+	}{
+		{name: "poll", stored: known, by: web, in: []store.Alert{changed}, o: poll(0)},
+		{name: "webhook", stored: known, by: poll(0), in: []store.Alert{changed}, o: web},
+		{name: "no annotations", stored: known, by: web, in: []store.Alert{bare}, o: poll(0)},
+		{name: "silenced", stored: known, by: poll(0), in: []store.Alert{silenced}, o: poll(time.Second)},
+		{name: "silence removed", stored: silenced, by: poll(0), in: []store.Alert{changed}, o: poll(time.Second)},
+		{name: "silence removed, webhook", stored: silenced, by: poll(0), in: []store.Alert{silenced}, o: web},
+		{name: "still suppressed", stored: silenced, by: poll(0), in: []store.Alert{inhibited}, o: poll(time.Second)},
+		{name: "suppressed to unprocessed", stored: silenced, by: poll(0), in: []store.Alert{unprocessed}, o: poll(time.Second)},
+		{name: "received_resolved", stored: known, by: web, sql: "UPDATE alerts SET snapshot_status='received_resolved'", in: []store.Alert{changed}, o: poll(0)},
+		{name: "received_resolved, silenced", stored: known, by: web, sql: "UPDATE alerts SET snapshot_status='received_resolved'", in: []store.Alert{silenced}, o: poll(0)},
+		{name: "snapshot taken", stored: known, by: web, sql: "UPDATE alerts SET snapshot_status='ok', app='refined', node='n1'", in: []store.Alert{changed}, o: poll(0)},
+		{name: "later poll wrote", stored: silenced, by: poll(time.Second), in: []store.Alert{changed}, o: poll(0)},
+		{name: "same poll wrote", stored: silenced, by: poll(0), in: []store.Alert{changed}, o: poll(0)},
+		{name: "polled ahead of the clock", stored: silenced, by: poll(48 * time.Hour), in: []store.Alert{changed}, o: poll(0)},
+		{name: "resolved row", stored: known, by: web, sql: "UPDATE alerts SET status='resolved', ends_at=now(), resolved_by='poll'", in: []store.Alert{changed}, o: poll(0)},
+		{name: "later start", stored: known, by: web, sql: "UPDATE alerts SET last_seen_at=starts_at", in: []store.Alert{later}, o: poll(0)},
+		{name: "earlier start", stored: known, by: web, in: []store.Alert{earlier}, o: poll(0)},
+		{name: "ended", stored: known, by: web, in: []store.Alert{ended}, o: web},
+		{name: "repeated", stored: known, by: web, in: []store.Alert{silenced, changed}, o: poll(0)},
+		{name: "repeated, another start", stored: known, by: web, in: []store.Alert{later, known, earlier}, o: poll(0)},
+		{name: "repeated, ended", stored: known, by: web, in: []store.Alert{changed, ended}, o: web},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Around it are two known alerts and a new one.
+			b1, b2, fresh := changed, silenced, changed
+			b1.Fingerprint, b2.Fingerprint, fresh.Fingerprint = "0000000000000001", "cccccccccccccccc", "bbbbbbbbbbbbbbbb"
+			run := func(write func(*store.Store, []store.Alert) error) (rows, jobs []string) {
+				s := storetest.New(t)
+				upsert(t, s, tc.stored, tc.by)
+				if tc.sql != "" {
+					sqlExec(t, s, tc.sql)
+				}
+				upsert(t, s, b1, web)
+				upsert(t, s, b2, web)
+				sqlExec(t, s, "DELETE FROM snapshot_jobs")
+				sqlExec(t, s, "UPDATE alerts SET updated_at = updated_at - interval '1 hour', last_seen_at = last_seen_at - interval '1 hour'")
+				if err := write(s, append([]store.Alert{b1, fresh, b2}, tc.in...)); err != nil {
+					t.Fatalf("writing: %v", err)
+				}
+				// Of the clock's times only whether they were just set.
+				rows = queryText(t, s, `SELECT (to_jsonb(a) - '{id,received_at,updated_at,last_seen_at,ends_at}'::text[] || jsonb_build_object(
+						'updated', updated_at > now() - interval '10 minutes', 'seen', last_seen_at > now() - interval '10 minutes',
+						'ends', CASE WHEN ends_at > now() - interval '10 minutes' THEN 'now' ELSE ends_at::text END))::text
+					FROM alerts a ORDER BY fingerprint, starts_at`)
+				jobs = queryText(t, s, `SELECT a.fingerprint || ' ' || a.starts_at || ' ' || j.cluster || ' ' || j.priority
+					FROM snapshot_jobs j JOIN alerts a ON a.id = j.alert_id ORDER BY 1`)
+				return rows, jobs
+			}
+			wantRows, wantJobs := run(func(s *store.Store, in []store.Alert) error {
+				slices.SortStableFunc(in, func(a, b store.Alert) int {
+					if a.Fingerprint != b.Fingerprint {
+						return strings.Compare(a.Fingerprint, b.Fingerprint)
+					}
+					return a.StartsAt.Compare(b.StartsAt)
+				})
+				return s.UpsertOneByOne(context.Background(), in, tc.o)
+			})
+			rows, jobs := run(func(s *store.Store, in []store.Alert) error {
+				res, err := s.UpsertAlerts(context.Background(), in, tc.o)
+				for i, r := range res {
+					if got := get(t, s, r.ID).Fingerprint; got != in[i].Fingerprint {
+						t.Errorf("result %d is of %s, want %s", i, got, in[i].Fingerprint)
+					}
+				}
+				return err
+			})
+			if d := cmp.Diff(wantRows, rows); d != "" {
+				t.Errorf("alerts mismatch (-one by one +batch):\n%s", d)
+			}
+			if d := cmp.Diff(wantJobs, jobs); d != "" {
+				t.Errorf("snapshot jobs mismatch (-one by one +batch):\n%s", d)
+			}
+		})
 	}
-	if err := <-merr; err != nil {
-		t.Errorf("EnqueueMetrics() = %v, want nil", err)
+}
+
+// queryText returns the one text column q selects.
+func queryText(t *testing.T, s *store.Store, q string) []string {
+	t.Helper()
+	rows, err := dial(t, s).Query(context.Background(), q)
+	if err != nil {
+		t.Fatalf("querying: %v", err)
 	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatalf("reading: %v", err)
+	}
+	return out
 }
 
 func TestUpsertResultsInInputOrder(t *testing.T) {
@@ -1487,23 +1659,26 @@ func TestRetentionDoesNotDeadlockWithUpsert(t *testing.T) {
 	upsert(t, s, r2, web) // scan and ends_at order r2, r1; upsert order r1, r2
 	upsert(t, s, r1, web)
 
-	// hold stops the upsert after it locked r1, before r2.
+	// hold stops the upsert after it locked r1, before r2: at a new alert
+	// between them, whose key hold has inserted and not committed.
+	between := firing("aaaaaaaaaaaaaaab", t0)
 	hold := dial(t, s)
 	tx, err := hold.Begin(ctx)
 	if err != nil {
 		t.Fatalf("Begin() = %v", err)
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))`, r2.Source, r2.Fingerprint); err != nil {
-		t.Fatalf("locking r2: %v", err)
+	if _, err := tx.Exec(ctx, `INSERT INTO alerts (source, cluster, fingerprint, status, starts_at, labels, annotations, snapshot_status)
+		VALUES ($1, '', $2, 'firing', $3, '{}', '{}', 'ok')`, between.Source, between.Fingerprint, between.StartsAt); err != nil {
+		t.Fatalf("inserting the alert between: %v", err)
 	}
 	uerr := make(chan error, 1)
 	go func() {
-		_, err := s.UpsertAlerts(ctx, []store.Alert{r1, r2}, web)
+		_, err := s.UpsertAlerts(ctx, []store.Alert{r1, between, r2}, web)
 		uerr <- err
 	}()
 	mon := dial(t, s)
 	var u int64
-	eventually(t, "the upsert to wait for r2", func() bool {
+	eventually(t, "the upsert to wait between r1 and r2", func() bool {
 		var ok bool
 		u, ok = blocked(t, mon, int64(hold.PgConn().PID()))
 		return ok
@@ -1527,8 +1702,8 @@ func TestRetentionDoesNotDeadlockWithUpsert(t *testing.T) {
 	if err := <-derr; err != nil {
 		t.Errorf("DeleteResolvedBefore() = %v, want nil", err)
 	}
-	if n := count(t, s, "true"); n != 0 {
-		t.Errorf("rows left = %d, want 0", n)
+	if n := count(t, s, "status='resolved'"); n != 0 {
+		t.Errorf("resolved rows left = %d, want 0", n)
 	}
 }
 
