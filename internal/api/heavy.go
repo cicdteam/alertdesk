@@ -20,8 +20,8 @@ import (
 // what a single poll can bring at most, peak at 494 MiB with the poll beside
 // them, while three are OOM-killed; three of 6 KiB an alert peak at 483 MiB.
 // ponytail: finished answers that wait for slow clients are not counted, so
-// alerts that large fit only while the clients read quickly; a budget of
-// unsent bytes if that is ever met.
+// this holds only while the clients read quickly; a budget of unsent bytes if
+// that is ever met.
 const heavyAnswers = 2
 
 // slots bounds the answers in work that may each hold every firing alert.
