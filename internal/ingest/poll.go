@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	commoncfg "github.com/prometheus/common/config"
@@ -28,6 +29,9 @@ const (
 	pollMaxBody  = 64 << 20
 	alertsAPIv2  = "/api/v2/alerts"
 	errTextLimit = 500
+	// maxLostRounds is after how many scheduled rounds in a row that reached no
+	// source a leader term ends.
+	maxLostRounds = 3
 )
 
 // PollStore is satisfied by *store.Store.
@@ -93,17 +97,26 @@ func (p *Poller) SourceNames() []string {
 	return names
 }
 
-// Run calls PollOnce every cfg.PollInterval until ctx is done. Each call is a
-// leader term: the clean streaks start over, since this replica did not watch
-// the sources while another led.
+// Run calls PollOnce every cfg.PollInterval until ctx is done, or until
+// maxLostRounds rounds in a row reached none of the sources: another replica
+// may reach them. Each call is a leader term: the clean streaks start over,
+// since this replica did not watch the sources while another led.
 func (p *Poller) Run(ctx context.Context) {
 	p.mu.Lock()
 	clear(p.cleanSince)
 	p.mu.Unlock()
 	t := time.NewTicker(p.cfg.PollInterval)
 	defer t.Stop()
+	lost := 0
 	for {
-		p.PollOnce(ctx)
+		lost++
+		if p.PollOnce(ctx) || len(p.cfg.Sources) == 0 {
+			lost = 0
+		}
+		if lost == maxLostRounds && ctx.Err() == nil { // a round that ctx broke off tells nothing
+			slog.Warn("giving up the lead: no source could be reached, another replica may reach them", "rounds", lost)
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -113,8 +126,9 @@ func (p *Poller) Run(ctx context.Context) {
 }
 
 // PollOnce resolves long-unseen rows of removed sources, then polls all
-// sources in parallel; one failing source does not affect the others.
-func (p *Poller) PollOnce(ctx context.Context) {
+// sources in parallel; one failing source does not affect the others. It
+// reports whether any source was reached, as pollSource tells.
+func (p *Poller) PollOnce(ctx context.Context) bool {
 	// The grace period keeps a rolling deploy that adds a source from
 	// resolving the new source's rows on a leader still running the old config.
 	now, err := p.store.Now(ctx)
@@ -125,10 +139,16 @@ func (p *Poller) PollOnce(ctx context.Context) {
 		slog.Error("resolving removed sources", "err", err)
 	}
 	var wg sync.WaitGroup
+	var reached atomic.Bool
 	for _, src := range p.cfg.Sources {
-		wg.Go(func() { p.pollSource(ctx, src, true) })
+		wg.Go(func() {
+			if p.pollSource(ctx, src, true) {
+				reached.Store(true)
+			}
+		})
 	}
 	wg.Wait()
+	return reached.Load()
 }
 
 // PollSource polls the one source named source as PollOnce polls each; an
@@ -164,6 +184,9 @@ type peerResult struct {
 	err    error
 }
 
+// listed reports whether the peer listed its alerts, if only some of them.
+func (r peerResult) listed() bool { return r.err == nil || len(r.alerts) > 0 }
+
 // truncateErrText cuts text to errTextLimit bytes on a rune boundary
 // (Postgres rejects invalid UTF-8).
 func truncateErrText(text string) string {
@@ -175,16 +198,18 @@ func truncateErrText(text string) string {
 
 // pollSource polls src and records the outcome. Only a scheduled poll (the
 // leader's) records a failure and closes rows by poll_grace; any failure ends
-// the clean streak.
-func (p *Poller) pollSource(parent context.Context, src config.Source, scheduled bool) {
+// the clean streak. reached reports whether a peer listed its alerts and the
+// outcome was recorded, also when the poll failed otherwise: another replica
+// would do no better then.
+func (p *Poller) pollSource(parent context.Context, src config.Source, scheduled bool) (reached bool) {
 	// One cycle may not outlive the next tick.
 	ctx, cancel := context.WithTimeout(parent, p.cfg.PollInterval)
 	defer cancel()
 	begin := time.Now()
-	err := p.pollSourceErr(ctx, src, scheduled)
+	reached, err := p.pollSourceErr(ctx, src, scheduled)
 	p.m.pollDuration.WithLabelValues(src.Name).Observe(time.Since(begin).Seconds())
 	if err != nil && parent.Err() != nil {
-		return // leader handover or shutdown, not a source failure
+		return false // leader handover or shutdown, not a source failure
 	}
 	text := ""
 	if err != nil {
@@ -195,7 +220,7 @@ func (p *Poller) pollSource(parent context.Context, src config.Source, scheduled
 		p.m.pollErrors.WithLabelValues(src.Name).Inc()
 		slog.Error("polling source", "source", src.Name, "err", err)
 		if !scheduled {
-			return
+			return false
 		}
 	}
 	// Record with a fresh context so a cancelled poll still leaves a trace.
@@ -203,11 +228,12 @@ func (p *Poller) pollSource(parent context.Context, src config.Source, scheduled
 	defer rcancel()
 	if rerr := p.store.RecordPoll(rctx, src.Name, text); rerr != nil {
 		slog.Error("recording poll", "source", src.Name, "err", rerr)
-		return
+		return false
 	}
 	if err == nil {
 		p.m.pollLastSuccess.WithLabelValues(src.Name).SetToCurrentTime()
 	}
+	return reached
 }
 
 // pollSourceErr fetches all peers and upserts the union. If every peer
@@ -215,11 +241,11 @@ func (p *Poller) pollSource(parent context.Context, src config.Source, scheduled
 // confirms them gone. A scheduled poll then resolves rows not seen within the
 // grace period, but only once every peer has answered for a whole grace
 // period: a restarted Alertmanager lists nothing until Prometheus sends its
-// alerts again.
-func (p *Poller) pollSourceErr(ctx context.Context, src config.Source, scheduled bool) error {
+// alerts again. reached reports whether at least one peer listed its alerts.
+func (p *Poller) pollSourceErr(ctx context.Context, src config.Source, scheduled bool) (reached bool, err error) {
 	start, err := p.store.Now(ctx)
 	if err != nil {
-		return fmt.Errorf("reading database time: %w", err)
+		return false, fmt.Errorf("reading database time: %w", err)
 	}
 	results := make([]peerResult, len(src.AlertmanagerURLs))
 	var wg sync.WaitGroup
@@ -227,6 +253,7 @@ func (p *Poller) pollSourceErr(ctx context.Context, src config.Source, scheduled
 		wg.Go(func() { results[i].alerts, results[i].err = p.fetch(ctx, src, u) })
 	}
 	wg.Wait()
+	reached = slices.ContainsFunc(results, peerResult.listed)
 
 	var firstErr error
 	var union []amAlert
@@ -243,13 +270,13 @@ func (p *Poller) pollSourceErr(ctx context.Context, src config.Source, scheduled
 		}
 	}
 	if _, err := p.store.UpsertAlerts(ctx, out, store.UpsertOptions{Origin: store.OriginPoll, PollStart: start}); err != nil {
-		return fmt.Errorf("storing polled alerts: %w", err)
+		return reached, fmt.Errorf("storing polled alerts: %w", err)
 	}
 	for _, a := range out {
 		p.m.received.WithLabelValues(src.Name, string(store.OriginPoll), string(a.Status)).Inc()
 	}
 	if firstErr != nil {
-		return firstErr
+		return reached, firstErr
 	}
 	// The rule check only speeds closes up: its failure leaves the poll clean.
 	if _, err := p.store.ResolveByRules(ctx, src.Name, start); err != nil {
@@ -257,12 +284,12 @@ func (p *Poller) pollSourceErr(ctx context.Context, src config.Source, scheduled
 		slog.Error("resolving by rules", "source", src.Name, "err", err)
 	}
 	if !scheduled || start.Sub(p.streakStart(src.Name, start)) < p.cfg.PollGrace {
-		return nil
+		return reached, nil
 	}
 	if _, err := p.store.ResolveStale(ctx, src.Name, start.Add(-p.cfg.PollGrace)); err != nil {
-		return fmt.Errorf("resolving stale alerts: %w", err)
+		return reached, fmt.Errorf("resolving stale alerts: %w", err)
 	}
-	return nil
+	return reached, nil
 }
 
 // streakStart returns when the clean streak of source began, starting one at
