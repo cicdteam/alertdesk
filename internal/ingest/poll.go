@@ -358,12 +358,7 @@ func (p *Poller) fetch(ctx context.Context, src config.Source, base string) ([]a
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		return nil, fmt.Errorf("GET %s: status %d", shown, resp.StatusCode)
 	}
-	got, err := decodeAlerts[gettableAlert](json.NewDecoder(io.LimitReader(resp.Body, pollMaxBody)))
-	if err != nil {
-		err = fmt.Errorf("decoding response of %s: %w", shown, err)
-	}
-	out := make([]amAlert, len(got))
-	for i, g := range got {
+	out, err := decodeAlerts(json.NewDecoder(io.LimitReader(resp.Body, pollMaxBody)), func(g gettableAlert) amAlert {
 		state := cleanText(g.Status.State)
 		if state != "" && !slices.Contains(alertStates, state) {
 			// Keep the alert (a webhook-stored row must still be refreshed);
@@ -371,11 +366,14 @@ func (p *Poller) fetch(ctx context.Context, src config.Source, base string) ([]a
 			p.m.rejected.WithLabelValues(src.Name, "state").Inc()
 			g.Status.State = "active"
 		}
-		out[i] = amAlert{
+		return amAlert{
 			Status: string(store.StatusFiring), Labels: g.Labels, Annotations: g.Annotations,
 			StartsAt: g.StartsAt, EndsAt: g.EndsAt, GeneratorURL: g.GeneratorURL, Fingerprint: g.Fingerprint,
 			State: g.Status.State, SilencedBy: g.Status.SilencedBy, InhibitedBy: g.Status.InhibitedBy,
 		}
+	})
+	if err != nil {
+		return out, fmt.Errorf("decoding response of %s: %w", shown, err)
 	}
-	return out, err
+	return out, nil
 }

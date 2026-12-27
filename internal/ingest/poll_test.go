@@ -380,6 +380,33 @@ func TestFetchStopsAtMaxAlerts(t *testing.T) {
 	}
 }
 
+// The alerts of all peers are held at once, so each must be within its limits
+// as soon as it is read, and still be counted as trimmed.
+func TestPollTrimsAlertsAsRead(t *testing.T) {
+	big := amJSON("0123456789abcdef", "HighCPU", startA, "active")
+	labels, annotations := map[string]string{"alertname": "HighCPU"}, map[string]string{}
+	for i := range 500 {
+		labels[fmt.Sprintf("l%03d", i)] = "v"
+		annotations[fmt.Sprintf("a%03d", i)] = "v"
+	}
+	big["labels"], big["annotations"] = labels, annotations
+	am := newAMFake(t, big)
+	e := newPollEnv(t, nil, am.srv.URL)
+	got, err := e.p.fetch(context.Background(), e.cfg.Sources[0], am.srv.URL)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("fetch() = %d alerts, %v, want 1 and no error", len(got), err)
+	}
+	if n, m := len(got[0].Labels), len(got[0].Annotations); n != labelLimits.maxN || m != annotationLimits.maxN {
+		t.Errorf("fetch() kept %d labels and %d annotations, want %d and %d", n, m, labelLimits.maxN, annotationLimits.maxN)
+	}
+	e.poll()
+	for _, part := range []string{"labels", "annotations"} {
+		if v := testutil.ToFloat64(e.m.trimmed.WithLabelValues("prod-1", part)); v != 1 {
+			t.Errorf("trimmed{%s} = %v, want 1", part, v)
+		}
+	}
+}
+
 func TestPollURLPathPrefix(t *testing.T) {
 	am := newAMFake(t, amJSON("0123456789abcdef", "HighCPU", startA, "active"))
 	am.prefix = "/alertmanager"

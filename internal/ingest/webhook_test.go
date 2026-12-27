@@ -260,10 +260,13 @@ func TestWebhookWithoutAlerts(t *testing.T) {
 // exhaust the memory; the others go on.
 func TestWebhookBoundsBodiesInWork(t *testing.T) {
 	e := newEnv(t, nil)
-	started, release := make(chan struct{}), make(chan struct{})
+	started, release := make(chan struct{}, 10), make(chan struct{})
 	e.w.onUpsert = func() {
 		started <- struct{}{}
-		<-release
+		select {
+		case <-release:
+		case <-time.After(5 * time.Second): // let in by mistake: fail, do not hang
+		}
 	}
 	full := strings.TrimSuffix(alertJSON("A", "0123456789abcdef"), "}")
 	full += `,"pad":"` + strings.Repeat("a", maxBodyBytes-len(full)-len(`,"pad":""}`)) + `"}`
@@ -277,16 +280,19 @@ func TestWebhookBoundsBodiesInWork(t *testing.T) {
 		<-started
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	over := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/webhook/alertmanager/prod-1",
-		strings.NewReader(alertJSON("B", "1111111111111111")))
-	over.Header.Set("Content-Type", "application/json")
-	over.Header.Set("Authorization", "Bearer "+goodToken)
-	rec := httptest.NewRecorder()
-	e.h.ServeHTTP(rec, over)
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("status over the budget = %d, want 503, which Alertmanager retries", rec.Code)
+	small := alertJSON("B", "1111111111111111")
+	for _, length := range []int64{int64(len(small)), -1} { // -1: a chunked body
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		over := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/webhook/alertmanager/prod-1", strings.NewReader(small))
+		over.ContentLength = length
+		over.Header.Set("Content-Type", "application/json")
+		over.Header.Set("Authorization", "Bearer "+goodToken)
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, over)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("status over the budget, length %d = %d, want 503, which Alertmanager retries", length, rec.Code)
+		}
 	}
 
 	wg.Go(func() {
@@ -297,6 +303,9 @@ func TestWebhookBoundsBodiesInWork(t *testing.T) {
 	<-started
 	close(release)
 	wg.Wait()
+	if got := e.do(req{token: goodToken, body: full}); got != http.StatusOK {
+		t.Errorf("status after the others are done = %d, want 200", got)
+	}
 }
 
 func TestWebhookIgnoresAndHeartbeat(t *testing.T) {

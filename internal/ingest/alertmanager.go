@@ -57,6 +57,18 @@ type amAlert struct {
 	State       string   `json:"-"`
 	SilencedBy  []string `json:"-"`
 	InhibitedBy []string `json:"-"`
+
+	trimmedLabels, trimmedAnnotations bool // set by trim
+}
+
+// trim brings the labels and the annotations within their limits, and notes
+// what it had to trim. A second call changes nothing.
+func (a *amAlert) trim() {
+	var labels, annotations bool
+	a.Labels, labels = fitMap(a.Labels, labelLimits)
+	a.Annotations, annotations = fitMap(a.Annotations, annotationLimits)
+	a.trimmedLabels = a.trimmedLabels || labels
+	a.trimmedAnnotations = a.trimmedAnnotations || annotations
 }
 
 // cleanText replaces NUL and invalid UTF-8 with U+FFFD.
@@ -183,13 +195,12 @@ func validateAlert(a *amAlert) (reason string, trimmedLabels, trimmedAnnotations
 	}
 	// An oversized alert is trimmed, not dropped: dropping it from a poll
 	// would close a live alert as stale.
-	a.Labels, trimmedLabels = fitMap(a.Labels, labelLimits)
-	a.Annotations, trimmedAnnotations = fitMap(a.Annotations, annotationLimits)
+	a.trim()
 	a.GeneratorURL = cleanText(a.GeneratorURL)
 	a.State = cleanText(a.State)
 	a.SilencedBy = cleanTexts(a.SilencedBy)
 	a.InhibitedBy = cleanTexts(a.InhibitedBy)
-	return "", trimmedLabels, trimmedAnnotations
+	return "", a.trimmedLabels, a.trimmedAnnotations
 }
 
 // alertStates are the Alertmanager alert states a poll may report.
