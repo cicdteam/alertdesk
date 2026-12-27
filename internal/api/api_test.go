@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,7 +117,9 @@ func (r *readerFake) ClusterStatuses(context.Context) ([]store.ClusterStatus, er
 
 func (r *readerFake) Alerts(_ context.Context, f store.Filter) (store.Page, error) {
 	r.filter = f
-	return r.page, r.err
+	page := r.page
+	page.Items = slices.Clone(page.Items) // the feed drops them as it goes
+	return page, r.err
 }
 
 func (r *readerFake) Alert(_ context.Context, id int64) (store.Alert, error) {

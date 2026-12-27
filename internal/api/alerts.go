@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -80,7 +81,8 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	mux.HandleFunc("GET /api/v1/alerts", listAlerts(cfg, r))
+	heavy := make(slots, heavyAnswers)
+	mux.HandleFunc("GET /api/v1/alerts", heavy.limit(listAlerts(cfg, r)))
 	mux.HandleFunc("GET /api/v1/alerts/{id}", getAlert(r))
 	mux.HandleFunc("GET /api/v1/sources", listSources(cfg, r, d.Now))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/snapshot", getSnapshot(r))
@@ -90,10 +92,10 @@ func Register(mux *http.ServeMux, cfg *config.Config, r Reader, d Deps) {
 	mux.HandleFunc("GET /api/v1/rules", listRules(cfg, r))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/logs", newLogsHandler(cfg, r, d))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/resources", newResourcesHandler(cfg, r, d))
-	mux.HandleFunc("GET /api/v1/dashboard", getDashboard(cfg, r, d))
+	mux.HandleFunc("GET /api/v1/dashboard", heavy.limit(getDashboard(cfg, r, d)))
 	mux.HandleFunc("POST /api/v1/clusters/{cluster}/refresh", refreshCluster(cfg, d))
 	mux.HandleFunc("GET /api/v1/alerts/{id}/context", getContext(cfg, r, d))
-	mux.HandleFunc("GET /api/v1/resolve", resolveLink(cfg, r, d))
+	mux.HandleFunc("GET /api/v1/resolve", resolveLink(cfg, r, d, heavy))
 	mux.HandleFunc("GET /api/v1/settings", getSettings(cfg, d.MaxSilence, d.Version))
 	if d.Silences != nil {
 		registerSilences(mux, cfg, r, d)
@@ -133,17 +135,35 @@ func unstoredAlertnames(cfg *config.Config) []string {
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	// Encoded before the status goes out, so that a value JSON cannot hold is
-	// an error and not an empty 200.
-	b, err := json.Marshal(v)
-	if err != nil {
-		slog.Error("encoding response", "err", err)
-		code, b = http.StatusInternalServerError, []byte(`{"error":"internal error"}`)
-	}
-	w.WriteHeader(code)
-	if _, err := w.Write(append(b, '\n')); err != nil {
+	// Encode writes nothing of a value JSON cannot hold, so the status waits
+	// for the first byte: that is an error and not an empty 200. Unlike
+	// Marshal it makes no second copy of the body.
+	b := lateStatus{w: w, code: code}
+	err := json.NewEncoder(&b).Encode(v)
+	switch {
+	case err == nil:
+	case b.sent:
 		slog.Error("writing response", "err", err)
+	default:
+		slog.Error("encoding response", "err", err)
+		b.code = http.StatusInternalServerError
+		_, _ = b.Write([]byte(`{"error":"internal error"}` + "\n"))
 	}
+}
+
+// lateStatus sends the status code with the first bytes of the body.
+type lateStatus struct {
+	w    http.ResponseWriter
+	code int
+	sent bool
+}
+
+func (b *lateStatus) Write(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		b.w.WriteHeader(b.code)
+	}
+	return b.w.Write(p)
 }
 
 func writeError(w http.ResponseWriter, code int, msg string) {
@@ -180,8 +200,42 @@ func listAlerts(cfg *config.Config, rd Reader) http.HandlerFunc {
 			a := &page.Items[i]
 			a.Deployment = silence.Deployment(cfg, a.Labels, a.Hint)
 		}
-		writeJSON(w, http.StatusOK, page)
+		if err := writePage(w, page); err != nil {
+			internalError(w, r, err) // starts the built answer over
+		}
 	}
+}
+
+// writePage writes what writeJSON would, alert by alert, and drops each one
+// once written: with thousands of firing alerts the JSON takes as much memory
+// as the rows. After an error w holds a part of the page.
+func writePage(w http.ResponseWriter, page store.Page) error {
+	w.Header().Set("Content-Type", "application/json")
+	items := page.Items
+	page.Items = []store.Alert{}
+	rest, err := json.Marshal(page)
+	if err != nil {
+		return fmt.Errorf("encoding the page: %w", err)
+	}
+	const open = `{"items":[`
+	if _, err := w.Write(rest[:len(open)]); err != nil {
+		return err
+	}
+	for i := range items {
+		b, err := json.Marshal(&items[i])
+		if err != nil {
+			return fmt.Errorf("encoding alert %d: %w", items[i].ID, err)
+		}
+		items[i] = store.Alert{}
+		if i < len(items)-1 {
+			b = append(b, ',')
+		}
+		if _, err := w.Write(b); err != nil {
+			return err
+		}
+	}
+	_, err = w.Write(append(rest[len(open):], '\n'))
+	return err
 }
 
 // parseFilter builds the filter from the query; msg is non-empty on bad input.

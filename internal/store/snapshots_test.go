@@ -316,6 +316,10 @@ func TestCompleteDoesNotDeadlockWithUpsert(t *testing.T) {
 	if err := <-uerr; err != nil {
 		t.Errorf("UpsertAlerts() = %v, want nil", err)
 	}
+	// The upsert waited with the row as it was before.
+	if got := get(t, s, job.AlertID).SnapshotStatus; got != store.SnapshotOK {
+		t.Errorf("SnapshotStatus = %q, want ok kept", got)
+	}
 }
 
 func TestCompleteSnapshotSetsSummaryAndNode(t *testing.T) {

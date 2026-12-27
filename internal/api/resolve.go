@@ -26,7 +26,7 @@ type Resolution struct {
 // optional at in Unix seconds) or a group link (label.<name>=<value>, none
 // from a route without group_by). A source not in the config searches every
 // source.
-func resolveLink(cfg *config.Config, rd Reader, d Deps) http.HandlerFunc {
+func resolveLink(cfg *config.Config, rd Reader, d Deps, heavy slots) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		fp := q.Get("fingerprint")
@@ -60,7 +60,11 @@ func resolveLink(cfg *config.Config, rd Reader, d Deps) http.HandlerFunc {
 		case fp != "":
 			res, err = resolveAlert(r.Context(), rd, source, fp, at, d.Now().Add(-cfg.Retention))
 		case len(labels) > 0:
-			res, err = resolveGroup(r.Context(), cfg, rd, source, labels)
+			// Only this one may read every firing alert.
+			err = heavy.run(r.Context(), func() (err error) {
+				res, err = resolveGroup(r.Context(), cfg, rd, source, labels)
+				return err
+			})
 		case known:
 			res = Resolution{Kind: "feed", Source: source}
 		default:
