@@ -6,6 +6,7 @@ package api_test
 import (
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -50,7 +51,7 @@ func heavyMux(r api.Reader) *http.ServeMux {
 	return mux
 }
 
-func TestHeavyAnswersAreBuiltOneAtATime(t *testing.T) {
+func TestHeavyAnswersAreBuiltTwoAtATime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rd := &gatedReaderFake{gate: make(chan struct{})}
 		mux := heavyMux(rd)
@@ -63,13 +64,13 @@ func TestHeavyAnswersAreBuiltOneAtATime(t *testing.T) {
 			}()
 			synctest.Wait()
 		}
-		if rd.entered != 1 {
-			t.Errorf("requests reading at once = %d, want 1", rd.entered)
+		if rd.entered != 2 {
+			t.Errorf("requests reading at once = %d, want 2", rd.entered)
 		}
 		rd.gate <- struct{}{}
 		synctest.Wait()
-		if rd.entered != 2 || len(answered) != 1 {
-			t.Errorf("after one was built: %d entered, %d answered, want 2, 1", rd.entered, len(answered))
+		if rd.entered != 3 || len(answered) != 1 {
+			t.Errorf("after one was built: %d entered, %d answered, want 3, 1", rd.entered, len(answered))
 		}
 		for range cap(answered) - 1 {
 			rd.gate <- struct{}{}
@@ -119,8 +120,10 @@ func TestHeavyAnswerWaitEndsWithTheRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		rd := &gatedReaderFake{gate: make(chan struct{})}
 		mux := heavyMux(rd)
-		go mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/v1/dashboard", nil))
-		synctest.Wait()
+		for _, path := range heavyPaths[:2] {
+			go mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+			synctest.Wait()
+		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		rec := httptest.NewRecorder()
@@ -128,11 +131,88 @@ func TestHeavyAnswerWaitEndsWithTheRequest(t *testing.T) {
 		if got, want := rec.Body.String(), "{\"error\":\"internal error\"}\n"; rec.Code != http.StatusInternalServerError || got != want {
 			t.Errorf("answer = %d %q, want 500 %q", rec.Code, got, want)
 		}
-		if rd.entered != 1 {
-			t.Errorf("requests that read = %d, want 1", rd.entered)
+		if rd.entered != 2 {
+			t.Errorf("requests that read = %d, want 2", rd.entered)
 		}
-		rd.gate <- struct{}{}
+		for range heavyPaths[:2] {
+			rd.gate <- struct{}{}
+			synctest.Wait()
+		}
 	})
+}
+
+// The feed is encoded alert by alert, and must be the JSON of the whole page.
+func TestFeedIsTheJSONOfThePage(t *testing.T) {
+	alert := func(id int64, summary string) store.Alert {
+		return store.Alert{
+			ID: id, Alertname: "HighCPU", Labels: map[string]string{"app": "web", "a": "b"},
+			Annotations: map[string]string{"summary": summary}, StartsAt: time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC), Hint: json.RawMessage(`{"reason": "x"}`),
+		}
+	}
+	bad := alert(2, "bad")
+	bad.StartsAt = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		page    store.Page
+		wantErr bool
+	}{
+		{name: "nil items", page: store.Page{}},
+		{name: "empty", page: store.Page{Items: []store.Alert{}, SilencedHidden: 3}},
+		{name: "one", page: store.Page{Items: []store.Alert{alert(1, "cpu")}, NextCursor: "abc"}},
+		{name: "several", page: store.Page{Items: []store.Alert{alert(1, "cpu"), alert(2, ""), alert(3, "é")}, Truncated: true}},
+		{name: "HTML", page: store.Page{Items: []store.Alert{alert(1, `<b>"a" & 'b'</b> `+"\u2028")}, NextCursor: "<&>"}},
+		{name: "bad first", page: store.Page{Items: []store.Alert{bad, alert(1, "cpu")}}, wantErr: true},
+		{name: "bad last", page: store.Page{Items: []store.Alert{alert(1, strings.Repeat("long ", 50000)), bad}}, wantErr: true},
+	} {
+		for _, accept := range []string{"", "gzip"} {
+			t.Run(tc.name+" "+accept, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodGet, "/api/v1/alerts", nil)
+				req.Header.Set("Accept-Encoding", accept)
+				rec := httptest.NewRecorder()
+				heavyMux(&readerFake{page: tc.page}).ServeHTTP(rec, req)
+
+				wantCode, want := http.StatusInternalServerError, "{\"error\":\"internal error\"}\n"
+				if !tc.wantErr {
+					page := tc.page
+					if page.Items == nil {
+						page.Items = []store.Alert{}
+					}
+					b, err := json.Marshal(page)
+					if err != nil {
+						t.Fatalf("json.Marshal() = %v", err)
+					}
+					wantCode, want = http.StatusOK, string(b)+"\n"
+				}
+				if rec.Code != wantCode {
+					t.Errorf("status = %d, want %d", rec.Code, wantCode)
+				}
+				if got, want := rec.Header().Get("Content-Length"), strconv.Itoa(rec.Body.Len()); got != want {
+					t.Errorf("Content-Length = %q, want %s", got, want)
+				}
+				if got := decoded(t, rec); got != want {
+					t.Errorf("body = %.300q, want %.300q", got, want)
+				}
+			})
+		}
+	}
+}
+
+// decoded returns the body of rec, unzipped when it is gzipped.
+func decoded(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	body := io.Reader(rec.Body)
+	if rec.Header().Get("Content-Encoding") == "gzip" {
+		zr, err := gzip.NewReader(body)
+		if err != nil {
+			t.Fatalf("gzip.NewReader() = %v", err)
+		}
+		body = zr
+	}
+	got, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatalf("reading the body: %v", err)
+	}
+	return string(got)
 }
 
 func TestHeavyAnswersAreGzipped(t *testing.T) {
@@ -184,22 +264,11 @@ func TestHeavyAnswersAreGzipped(t *testing.T) {
 			if got := h.Get("Content-Encoding"); (got == "gzip") != tc.wantGzip || got != "" && got != "gzip" {
 				t.Fatalf("Content-Encoding = %q, want gzip: %t", got, tc.wantGzip)
 			}
-			body := io.Reader(rec.Body)
-			if tc.wantGzip {
-				zr, err := gzip.NewReader(body)
-				if err != nil {
-					t.Fatalf("gzip.NewReader() = %v", err)
-				}
-				body = zr
-			}
-			got, err := io.ReadAll(body)
-			if err != nil {
-				t.Fatalf("reading the body: %v", err)
-			}
-			if want := answer("").Body.String(); tc.path != "/api/v1/dashboard" && string(got) != want {
+			got := decoded(t, rec)
+			if want := answer("").Body.String(); tc.path != "/api/v1/dashboard" && got != want {
 				t.Errorf("body = %.200q, want %.200q", got, want)
 			}
-			if !strings.HasSuffix(string(got), "}\n") {
+			if !strings.HasSuffix(got, "}\n") {
 				t.Errorf("body ends in %q, want a whole JSON object", got[max(0, len(got)-20):])
 			}
 		})

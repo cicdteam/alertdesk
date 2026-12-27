@@ -13,13 +13,14 @@ import (
 	"strings"
 )
 
-// heavyAnswers is how many heavy answers one replica builds at a time. One
-// answer of 5000 alerts of 12 KiB, about what a single poll can bring at most,
-// peaks at 460 MiB, and the chart's limit is 512 MiB: a second beside it is
-// OOM-killed. At 1.5 KiB an alert even three peak at 175 MiB.
+// heavyAnswers is how many heavy answers one replica builds at a time: with 1 a
+// slow search of the feed would hold up everybody else on the replica. Under
+// the chart's limit of 512 MiB two answers of 5000 alerts of 12 KiB each, about
+// what a single poll can bring at most, peak at 494 MiB with the poll beside
+// them, while three are OOM-killed; three of 6 KiB an alert peak at 483 MiB.
 // ponytail: a fixed number for the worst case; a weight by the size of the
-// rows, or encoding them one by one, if the wait for a turn ever matters.
-const heavyAnswers = 1
+// rows if the wait for a turn ever matters.
+const heavyAnswers = 2
 
 // slots bounds the answers in work that may each hold every firing alert.
 type slots chan struct{}
@@ -70,7 +71,15 @@ func (b *builtAnswer) build(next http.HandlerFunc, r *http.Request) {
 	b.zw = nil       // its tables are larger than most bodies: not kept while sending
 }
 
-func (b *builtAnswer) WriteHeader(code int) { b.code = code }
+// WriteHeader starts the answer over: nothing is sent yet, so an error may
+// replace a body written in part.
+func (b *builtAnswer) WriteHeader(code int) {
+	b.code = code
+	b.body.Reset()
+	if b.zw != nil {
+		b.zw.Reset(&b.body)
+	}
+}
 
 func (b *builtAnswer) Write(p []byte) (int, error) {
 	if b.zw != nil {

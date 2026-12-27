@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -199,8 +200,42 @@ func listAlerts(cfg *config.Config, rd Reader) http.HandlerFunc {
 			a := &page.Items[i]
 			a.Deployment = silence.Deployment(cfg, a.Labels, a.Hint)
 		}
-		writeJSON(w, http.StatusOK, page)
+		if err := writePage(w, page); err != nil {
+			internalError(w, r, err) // starts the built answer over
+		}
 	}
+}
+
+// writePage writes what writeJSON would, alert by alert, and drops each one
+// once written: with thousands of firing alerts the JSON takes as much memory
+// as the rows. After an error w holds a part of the page.
+func writePage(w http.ResponseWriter, page store.Page) error {
+	w.Header().Set("Content-Type", "application/json")
+	items := page.Items
+	page.Items = []store.Alert{}
+	rest, err := json.Marshal(page)
+	if err != nil {
+		return fmt.Errorf("encoding the page: %w", err)
+	}
+	const open = `{"items":[`
+	if _, err := w.Write(rest[:len(open)]); err != nil {
+		return err
+	}
+	for i := range items {
+		b, err := json.Marshal(&items[i])
+		if err != nil {
+			return fmt.Errorf("encoding alert %d: %w", items[i].ID, err)
+		}
+		items[i] = store.Alert{}
+		if i < len(items)-1 {
+			b = append(b, ',')
+		}
+		if _, err := w.Write(b); err != nil {
+			return err
+		}
+	}
+	_, err = w.Write(append(rest[len(open):], '\n'))
+	return err
 }
 
 // parseFilter builds the filter from the query; msg is non-empty on bad input.
