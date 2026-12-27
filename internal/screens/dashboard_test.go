@@ -291,7 +291,7 @@ func TestDashboardRows(t *testing.T) {
 	wantApps := []screens.Row{
 		{
 			Cluster: "prod-1", App: "api", Alertnames: []screens.NameCount{{Name: "CrashLooping", Count: 2}, {Name: "HighErrorRate", Count: 1}},
-			Severity: "critical", Since: now.Add(-40 * time.Minute), AlertID: 1, Hint: hint, Count: 3,
+			Severity: "critical", Since: now.Add(-30 * time.Minute), AlertID: 1, Hint: hint, Count: 3,
 		},
 		{
 			Cluster: "prod-2", App: "shop", Alertnames: []screens.NameCount{{Name: "QueueStuck", Count: 2}, {Name: "LatencyHigh", Count: 1}},
@@ -545,6 +545,22 @@ func TestBuildBrokenSourceURL(t *testing.T) {
 				t.Errorf("BrokenRuleSources[0].URL with urls %q, origin %d = %q, want %q", tc.urls, tc.origin, got, tc.want)
 			}
 		})
+	}
+}
+
+// An old warning of an app does not age its new critical alert, nor sink the
+// row below what has been critical for longer.
+func TestDashboardRowSinceWorstAlert(t *testing.T) {
+	d := build([]store.Alert{
+		fire(1, "prod-1", "pay", "SlowRequests", "warning", now.Add(-23*time.Hour)),
+		fire(2, "prod-1", "pay", "PayDown", "critical", now.Add(-time.Minute)),
+		fire(3, "prod-1", "cart", "CartDown", "critical", now.Add(-2*time.Hour)),
+	}, healthy("prod-1", "prod-2"))
+	if len(d.Apps) != 2 {
+		t.Fatalf("Apps = %+v, want two rows", d.Apps)
+	}
+	if got, want := d.Apps[0], now.Add(-time.Minute); got.App != "pay" || !got.Since.Equal(want) {
+		t.Errorf("Apps[0] = %s since %v, want pay since %v", got.App, got.Since, want)
 	}
 }
 

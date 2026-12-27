@@ -106,7 +106,7 @@ type Row struct {
 	Nodes      int             `json:"nodes,omitempty"` // > 1: one alertname on this many nodes
 	Alertnames []NameCount     `json:"alertnames"`
 	Severity   string          `json:"severity"` // bucket of the worst alert
-	Since      time.Time       `json:"since"`
+	Since      time.Time       `json:"since"`    // of the alert AlertID
 	AlertID    int64           `json:"alert_id"` // worst, then oldest alert of the row
 	Hint       json.RawMessage `json:"hint,omitempty"`
 	Deployment string          `json:"deployment,omitempty"` // whose silence mutes that alert
@@ -386,9 +386,6 @@ func row(cfg *config.Config, k rowKey, alerts []store.Alert) Row {
 		names[a.Alertname]++
 		if a.Node != "" {
 			nodes[a.Node] = true
-		}
-		if a.StartsAt.Before(r.Since) {
-			r.Since = a.StartsAt
 		}
 	}
 	for n, c := range names {
