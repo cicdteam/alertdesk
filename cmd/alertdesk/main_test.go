@@ -4,10 +4,15 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/cicdteam/alertdesk/internal/config"
 )
@@ -31,6 +36,38 @@ func TestServers(t *testing.T) {
 			}
 			if diff := cmp.Diff(tt.want, got); diff != "" {
 				t.Errorf("newServers(metrics_listen %q) addresses mismatch (-want +got):\n%s", tt.metricsListen, diff)
+			}
+		})
+	}
+}
+
+// A leader brings the schema up first: the database may have been created anew
+// since this process started. Without a schema it does not lead.
+func TestLeadTermMigratesFirst(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		migrateErr error
+		want       []string
+	}{
+		{name: "migrated", want: []string{"migrate", "job, leader 1"}},
+		{name: "not migrated", migrateErr: errors.New("no database"), want: []string{"migrate"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			gauge := prometheus.NewGauge(prometheus.GaugeOpts{Name: "leader"})
+			var got []string
+			leadTerm(context.Background(), gauge, func(context.Context) error {
+				got = append(got, "migrate")
+				return tt.migrateErr
+			}, func(context.Context) {
+				if testutil.ToFloat64(gauge) == 1 {
+					got = append(got, "job, leader 1")
+				}
+			})
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("leadTerm() ran %q, want %q", got, tt.want)
+			}
+			if v := testutil.ToFloat64(gauge); v != 0 {
+				t.Errorf("leader gauge after the term = %v, want 0", v)
 			}
 		})
 	}

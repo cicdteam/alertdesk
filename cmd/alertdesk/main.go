@@ -128,16 +128,9 @@ func run(cfgPath string) error {
 		}()
 	}
 	lead := func(ctx context.Context) {
-		leaderGauge.Set(1)
-		defer leaderGauge.Set(0)
-		slog.Info("became leader")
-		var wg sync.WaitGroup
-		wg.Go(func() { poller.Run(ctx) })
-		wg.Go(func() { rulesPoller.Run(ctx) })
-		wg.Go(func() { capturer.Run(ctx) })
-		wg.Go(func() { retentionLoop(ctx, st, retentionM, cfg.Retention, retentionFirst) })
-		wg.Wait()
-		slog.Info("stopped leading")
+		leadTerm(ctx, leaderGauge, st.Migrate, poller.Run, rulesPoller.Run, capturer.Run, func(ctx context.Context) {
+			retentionLoop(ctx, st, retentionM, cfg.Retention, retentionFirst)
+		})
 	}
 	// Snapshot workers run on every replica; the queue and the breaker live in Postgres.
 	runnerDone := make(chan struct{})
@@ -161,6 +154,31 @@ func run(cfgPath string) error {
 	}
 	shutdown(servers, leaderDone, runnerDone)
 	return runErr
+}
+
+// leadTerm runs the jobs of the leader until ctx is done. It brings the schema
+// up first: a database lost and created anew while alertdesk runs ends every
+// term, and is empty at the next. If that fails it returns, so that the lock is
+// given up and the term tried again.
+func leadTerm(ctx context.Context, gauge prometheus.Gauge, migrate func(context.Context) error, jobs ...func(context.Context)) {
+	mctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	err := migrate(mctx)
+	cancel()
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("preparing database", "err", err)
+		}
+		return
+	}
+	gauge.Set(1)
+	defer gauge.Set(0)
+	slog.Info("became leader")
+	var wg sync.WaitGroup
+	for _, job := range jobs {
+		wg.Go(func() { job(ctx) })
+	}
+	wg.Wait()
+	slog.Info("stopped leading")
 }
 
 // newAuth builds the login handlers. Mode none passes no provider and no

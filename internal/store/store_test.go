@@ -11,9 +11,11 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -241,6 +243,120 @@ func TestOpenNamesTheSilentServer(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), addr) {
 		t.Errorf("Open() = %v, want context.DeadlineExceeded with the address %s", err, addr)
 	}
+}
+
+// A standby accepts connections, answers pings and grants advisory locks, but
+// refuses every write, so it must not pass for the database.
+func TestOpenRefusesStandby(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	s, err := store.Open(ctx, fakeDatabase(t, map[string]string{"select pg_is_in_recovery()": "t", "SHOW server_version_num": "180000"}))
+	if err == nil {
+		s.Close()
+		t.Fatal("Open() of a standby = nil, want an error")
+	}
+	if !strings.Contains(err.Error(), "standby") {
+		t.Errorf("Open() of a standby = %v, want an error that says so", err)
+	}
+}
+
+func TestOpenChecksServerVersion(t *testing.T) {
+	for _, tt := range []struct {
+		version string
+		wantErr bool
+	}{
+		{version: "130022", wantErr: true},
+		{version: "140000"},
+	} {
+		t.Run(tt.version, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			s, err := store.Open(ctx, fakeDatabase(t, map[string]string{"select pg_is_in_recovery()": "f", "SHOW server_version_num": tt.version}))
+			if err == nil {
+				s.Close()
+			}
+			if (err != nil) != tt.wantErr || err != nil && !strings.Contains(err.Error(), "Postgres 14") {
+				t.Errorf("Open() = %v, want an error that names Postgres 14: %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// A database host that dies closes no connection: without a limit on the
+// socket a query waits about 16 minutes for the kernel to give up.
+func TestConnectionsGiveUpOnDeadPeer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the socket option exists on Linux only")
+	}
+	s := storetest.New(t)
+	ctx := context.Background()
+	conn, err := pgx.ConnectConfig(ctx, s.ConnConfig())
+	if err != nil {
+		t.Fatalf("ConnectConfig() = %v", err)
+	}
+	defer conn.Close(ctx)
+	raw, err := conn.PgConn().Conn().(*net.TCPConn).SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got int
+	var optErr error
+	if err := raw.Control(func(fd uintptr) {
+		got, optErr = syscall.GetsockoptInt(int(fd), syscall.IPPROTO_TCP, store.TCPUserTimeout)
+	}); err != nil || optErr != nil {
+		t.Fatalf("reading TCP_USER_TIMEOUT: %v, %v", err, optErr)
+	}
+	if got != 30000 {
+		t.Errorf("TCP_USER_TIMEOUT = %d ms, want 30000", got)
+	}
+}
+
+// fakeDatabase starts a server that lets everyone in and answers each query of
+// answers with one row of one column, every other one with nothing. It returns
+// its URL.
+func fakeDatabase(t *testing.T, answers map[string]string) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = c.Close() }()
+				b := pgproto3.NewBackend(c, c)
+				if _, err := b.ReceiveStartupMessage(); err != nil {
+					return
+				}
+				b.Send(&pgproto3.AuthenticationOk{})
+				b.Send(&pgproto3.ParameterStatus{Name: "standard_conforming_strings", Value: "on"})
+				b.Send(&pgproto3.ParameterStatus{Name: "client_encoding", Value: "UTF8"})
+				b.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+				for b.Flush() == nil {
+					m, err := b.Receive()
+					if err != nil {
+						return
+					}
+					q, ok := m.(*pgproto3.Query)
+					if !ok {
+						return
+					}
+					if v, ok := answers[q.String]; ok {
+						b.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("v"), DataTypeOID: 25, DataTypeSize: -1, TypeModifier: -1}}})
+						b.Send(&pgproto3.DataRow{Values: [][]byte{[]byte(v)}})
+					}
+					b.Send(&pgproto3.CommandComplete{CommandTag: []byte("OK")})
+					b.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+				}
+			}()
+		}
+	}()
+	return "postgres://alertdesk@" + ln.Addr().String() + "/alertdesk?sslmode=disable"
 }
 
 // lateDatabase returns databaseURL behind a proxy that drops the first

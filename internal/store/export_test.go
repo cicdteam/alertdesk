@@ -26,3 +26,6 @@ func (s *Store) PoolSetting(ctx context.Context, name string) (string, error) {
 	err := s.pool.QueryRow(ctx, "SELECT current_setting($1)", name).Scan(&v)
 	return v, err
 }
+
+// TCPUserTimeout is the socket option dialDatabase sets.
+const TCPUserTimeout = tcpUserTimeout
