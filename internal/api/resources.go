@@ -87,7 +87,7 @@ func (h *resourcesHandler) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *resourcesHandler) respond(ctx context.Context, a store.Alert) (resourcesResponse, error) {
-	doc, docCluster, _, pending, err := snapshotDoc(ctx, h.rd, a.ID)
+	doc, docCluster, hasDoc, pending, err := snapshotDoc(ctx, h.cfg, h.rd, a)
 	if err != nil {
 		return resourcesResponse{}, err
 	}
@@ -95,11 +95,16 @@ func (h *resourcesHandler) respond(ctx context.Context, a store.Alert) (resource
 	cluster := cmp.Or(docCluster, pl.Cluster)
 	q := h.d.Queriers[cluster]
 	namespace, pods := resourcePods(pl, doc)
+	excluded := h.cfg.ExcludedNamespaces(cluster)
+	if hasDoc && docCluster == "" {
+		// What is stored may be of any cluster: hide what any of them excludes.
+		excluded = h.cfg.ExcludedNamespaces("")
+	}
 	// What will never have a section is told before pending, which shows one.
 	switch {
 	case q == nil:
 		return resourcesResponse{Status: "not_configured"}, nil
-	case pl.Skip != "" || slices.Contains(h.cfg.ExcludedNamespaces(cluster), namespace):
+	case pl.Skip != "" || slices.Contains(excluded, namespace):
 		return resourcesResponse{Status: "no_target"}, nil
 	case pending && pl.Kind != snapshot.TargetNone: // no target: no pods to wait for
 		return resourcesResponse{Status: "pending"}, nil

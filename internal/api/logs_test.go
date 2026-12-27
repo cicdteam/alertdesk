@@ -181,8 +181,10 @@ func TestLogsUseSnapshotCluster(t *testing.T) {
 	}
 	r := logsReader(t, doc, nil)
 	r.view.Snapshot.Cluster = "prod-2"
+	cfg := logsConfig()
+	cfg.Clusters = append(cfg.Clusters, config.Cluster{Name: "prod-2"})
 	src := &logSourceStub{}
-	getLogs(t, r, src, "/api/v1/alerts/5/logs")
+	getLogsCfg(t, cfg, r, src, "/api/v1/alerts/5/logs")
 	if len(src.logsQ) != 1 || src.logsQ[0].Cluster != "prod-2" {
 		t.Errorf("queries = %+v, want one in the snapshot's cluster prod-2", src.logsQ)
 	}
