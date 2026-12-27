@@ -620,6 +620,7 @@ func TestUpsertBatchEqualsOneByOne(t *testing.T) {
 	changed := known
 	changed.Annotations = map[string]string{"summary": `cpu "90%" <\> é`}
 	changed.GeneratorURL = "http://prom/other"
+	changed.Cluster = "c2"
 	changed.Labels = map[string]string{"alertname": "Other"} // a refresh keeps the stored ones
 	changed.SnapshotPriority = 1
 	bare := known
@@ -2345,5 +2346,32 @@ func TestValidFingerprint(t *testing.T) {
 		if got := store.ValidFingerprint(in); got != want {
 			t.Errorf("ValidFingerprint(%q) = %v, want %v", in, got, want)
 		}
+	}
+}
+
+// TestUpsertUpdatesCluster: a cluster mapped or renamed in the config takes its
+// firing alerts along, on both paths that refresh a known alert.
+func TestUpsertUpdatesCluster(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start time.Time
+	}{
+		{name: "same start", start: t0},
+		{name: "earlier start", start: t0.Add(-time.Minute)}, // written one by one
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := storetest.New(t)
+			old := firing("f1", t0)
+			old.Cluster = "old"
+			id := upsert(t, s, old, web).ID
+			now := firing("f1", tc.start)
+			now.Cluster = "new"
+			if got := upsert(t, s, now, web).ID; got != id {
+				t.Fatalf("upsert() = row %d, want %d", got, id)
+			}
+			if got := get(t, s, id).Cluster; got != "new" {
+				t.Errorf("Cluster = %q, want new", got)
+			}
+		})
 	}
 }
