@@ -338,3 +338,26 @@ func TestTakeLoginAttemptRetriesVanishedKey(t *testing.T) {
 		t.Errorf("attempts = %d, want 2", calls)
 	}
 }
+
+// A refused attempt waits for no lock: a transaction that holds the row of its
+// key does not delay it.
+func TestLoginRefusedWithoutLock(t *testing.T) {
+	s := storetest.New(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	limits := []store.LoginLimit{{Key: "a", Max: 5}, {Key: "k", Max: 1}}
+	if d, err := s.TakeLoginAttempt(ctx, limits, time.Minute); err != nil || d != 0 {
+		t.Fatalf("TakeLoginAttempt() = (%v, %v), want (0, nil)", d, err)
+	}
+	tx, err := dial(t, s).Begin(ctx)
+	if err != nil {
+		t.Fatalf("Begin() = %v", err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(ctx, "SELECT 1 FROM login_failures FOR UPDATE"); err != nil {
+		t.Fatalf("locking: %v", err)
+	}
+	if d, err := s.TakeLoginAttempt(ctx, limits, time.Minute); err != nil || d <= 0 || d > time.Minute {
+		t.Errorf("TakeLoginAttempt() over the limit beside a lock = (%v, %v), want what is left of the minute", d, err)
+	}
+}
