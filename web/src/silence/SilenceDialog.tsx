@@ -223,7 +223,7 @@ export function SilenceDialog({ alert, preset, extend: extended, onClose, onDone
         ? t('silence.blocked.sending')
         : !matchers?.length
           ? t('silence.blocked.preset')
-          : !valid || preview?.error?.status === 400
+          : !valid || preview?.error?.ownStatus === 400
             ? // Only Alertmanager takes every silence, and what is extended has no editor.
               t(`silence.blocked.${!extend ? 'matchers' : hasExact(matchers) ? 'notTaken' : 'noExact'}`)
             : base - now >= max

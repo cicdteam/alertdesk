@@ -7,6 +7,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import type {
   Alert,
   Brief,
+  ClusterRow,
   Context,
   Dashboard,
   LogView,
@@ -80,9 +81,9 @@ const noEarlier = {
   last: [],
 };
 
-const dashboard = (state: 'firing' | 'no_data'): Dashboard => ({
+const dashboard = (state: ClusterRow['state'], since?: string): Dashboard => ({
   now,
-  clusters: [{ name: 'prod-1', state, counts: {}, silenced: 0, inhibited: 0 }],
+  clusters: [{ name: 'prod-1', state, since, counts: {}, silenced: 0, inhibited: 0 }],
   apps: [],
   infra: [],
   chronic: [],
@@ -679,6 +680,25 @@ test('Card marks the alert of a no_data cluster', async () => {
   expect(screen.getAllByText('state unknown').length).toBeGreaterThan(0);
 });
 
+// The alert and its neighbour ended with the heartbeat, another before it.
+test('Card doubts the alerts that ended with the heartbeat of their cluster', async () => {
+  const ended = (time: string) => ({ status: 'resolved' as const, ends_at: `2026-12-18T${time}:00Z` });
+  await open('/a/7', {
+    alert: () => json(200, alert({ starts_at: '2026-12-18T10:00:00Z', ...ended('14:01') })),
+    context: {
+      ...context(),
+      nearby: [
+        brief(8, '09:58', 'EndedWith', ended('13:59')),
+        brief(9, '09:59', 'EndedBefore', ended('12:00')),
+      ],
+    },
+    routes: { 'GET /api/v1/dashboard': () => json(200, dashboard('no_heartbeat', '2026-12-18T14:00:00Z')) },
+  });
+  const doubted = (el: Element | null) => el?.textContent.includes('state unknown');
+  expect(doubted(document.querySelector('.card .line'))).toBe(true);
+  expect([8, 9].map((id) => doubted(document.querySelector(`a[href="/a/${id}"]`)))).toEqual([true, false]);
+});
+
 test('Card says when the alert is gone', async () => {
   await open('/a/7', { alert: () => json(404, { error: 'not found' }) });
   expect(screen.getByText('Deleted by the retention period or never existed')).toBeTruthy();
@@ -689,6 +709,18 @@ test('Card says an id that is not a number does not exist', async () => {
   await open('/a/abc', { routes: { 'GET /api/v1/alerts/abc': () => json(400, { error: 'invalid id' }) } });
   expect(screen.getByText('Deleted by the retention period or never existed')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Try again' })).toBe(null);
+});
+
+test.each([404, 400])('Card takes a %i of a proxy for a failed load, not for a missing alert', async (status) => {
+  let up = false;
+  await open('/a/7', {
+    alert: () => (up ? json(200, alert()) : new Response('<h1>nginx</h1>', { status })),
+  });
+  expect(screen.queryByText('Deleted by the retention period or never existed')).toBe(null);
+  up = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  await tick(0);
+  expect(screen.getByRole('heading', { level: 1 })).toBeTruthy();
 });
 
 test('Card offers a retry when the first load fails', async () => {

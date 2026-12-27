@@ -20,9 +20,10 @@ type Path = string | (() => string) | null;
 type State<T> = { path: Path; data?: T; error?: ApiError; updatedAt?: Date };
 
 // clientError tells an answer that will not change by asking again, as a
-// 400 or 404 does; 401 (signed out), 408 and 429 may.
+// 400 or 404 of alertdesk does; 401 (signed out), 408 and 429 may, and so may
+// one that alertdesk did not send.
 function clientError(e: ApiError): boolean {
-  return e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status);
+  return e.ownStatus >= 400 && e.ownStatus < 500 && ![401, 408, 429].includes(e.ownStatus);
 }
 
 // usePoll fetches path at once and then every intervalMs, one request at a

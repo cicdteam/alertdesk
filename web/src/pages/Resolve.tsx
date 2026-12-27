@@ -61,7 +61,7 @@ export function Resolve() {
     case 'expired':
       return <p>{t('resolve.expired')}</p>;
   }
-  if (error?.status === 400) {
+  if (error?.ownStatus === 400) {
     return <p role="alert">{t('resolve.bad')}</p>;
   }
   return error ? <LoadFailed onRetry={reload} /> : null;

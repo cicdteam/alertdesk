@@ -107,6 +107,7 @@ export type SourceStatus = {
   source: string;
   clusters?: string[]; // of its alerts
   stale?: boolean; // not heard from: its clusters have no data
+  silent?: string[]; // its clusters whose heartbeat stopped
   last_webhook_at?: string;
   last_poll_ok_at?: string;
   last_poll_error_at?: string;
@@ -544,6 +545,7 @@ export type LogsResult = {
   total: number;
   total_exact: boolean;
   level_filtered: boolean;
+  partial?: boolean; // Elasticsearch did not search everything
   truncated?: boolean;
   request: unknown; // the query sent, for "show query"
   link?: string;
@@ -562,6 +564,7 @@ export type AccessResult = {
   lines: AccessLine[];
   total: number;
   total_exact: boolean;
+  partial?: boolean; // Elasticsearch did not search everything
   upstream_statuses?: Record<string, number>;
   request: unknown;
   link?: string;

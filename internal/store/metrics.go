@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // MetricsStatus is the state of the metrics capture of one alert.
@@ -25,6 +27,10 @@ const (
 	MetricsFailed    MetricsStatus = "failed"
 	tailAfterResolve               = 15 * time.Minute
 )
+
+// ErrBadData is returned for a value that Postgres will never take, as a NUL in
+// JSON, and not for a database that fails.
+var ErrBadData = errors.New("data refused by the database")
 
 // AlertMetrics is the stored metrics capture of one alert.
 type AlertMetrics struct {
@@ -136,7 +142,8 @@ func (r *metricsRow) Scan(dst ...any) error {
 	return r.rows.Scan(all...)
 }
 
-// SaveMetrics applies u to the row of alertID, or returns ErrNotFound.
+// SaveMetrics applies u to the row of alertID, or returns ErrNotFound. Data
+// that Postgres refuses is ErrBadData and changes nothing.
 func (s *Store) SaveMetrics(ctx context.Context, alertID int64, u MetricsUpdate) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE alert_metrics SET status=$2,
 			rule=COALESCE($3::jsonb, rule), fire=COALESCE($4::jsonb, fire), tail=COALESCE($5::jsonb, tail),
@@ -147,6 +154,11 @@ func (s *Store) SaveMetrics(ctx context.Context, alertID int64, u MetricsUpdate)
 		WHERE alert_id=$1`,
 		alertID, u.Status, rawOrNil(u.Rule), rawOrNil(u.Fire), rawOrNil(u.Tail), truncate(u.Reason), u.TailDone,
 		u.RetryAfter.Seconds(), u.Wait)
+	var pg *pgconn.PgError
+	// Class 22 is a data exception, 54 a program limit exceeded.
+	if errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "54")) {
+		return fmt.Errorf("saving metrics of alert %d: %w: %w", alertID, ErrBadData, err)
+	}
 	if err != nil {
 		return fmt.Errorf("saving metrics of alert %d: %w", alertID, err)
 	}

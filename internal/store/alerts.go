@@ -204,6 +204,7 @@ type knownAlert struct {
 	N            int               `json:"n"` // index in the batch
 	Source       string            `json:"source"`
 	Fingerprint  string            `json:"fingerprint"`
+	Cluster      string            `json:"cluster"`
 	StartsAt     time.Time         `json:"starts_at"`
 	Annotations  map[string]string `json:"annotations"`
 	GeneratorURL string            `json:"generator_url"`
@@ -230,7 +231,7 @@ func refreshKnown(ctx context.Context, tx pgx.Tx, alerts []Alert, idx []int, res
 		a := &alerts[i]
 		state, silenced, inhibited := stateFields(a, o)
 		known = append(known, knownAlert{
-			N: i, Source: a.Source, Fingerprint: a.Fingerprint, Annotations: nonNilMap(a.Annotations),
+			N: i, Source: a.Source, Fingerprint: a.Fingerprint, Cluster: a.Cluster, Annotations: nonNilMap(a.Annotations),
 			StartsAt:     a.StartsAt.Truncate(time.Microsecond), // as pgx does; Postgres rounds what it reads from JSON
 			GeneratorURL: a.GeneratorURL, State: state, SilencedBy: silenced, InhibitedBy: inhibited,
 		})
@@ -242,11 +243,11 @@ func refreshKnown(ctx context.Context, tx pgx.Tx, alerts []Alert, idx []int, res
 	if err != nil {
 		return fmt.Errorf("encoding known alerts: %w", err)
 	}
-	rows, err := tx.Query(ctx, `UPDATE alerts a SET last_seen_at=clock_timestamp(), annotations=u.annotations, generator_url=u.generator_url,
+	rows, err := tx.Query(ctx, `UPDATE alerts a SET cluster=u.cluster, last_seen_at=clock_timestamp(), annotations=u.annotations, generator_url=u.generator_url,
 		state=u.state, silenced_by=u.silenced_by, inhibited_by=u.inhibited_by,
 		snapshot_status=CASE WHEN a.snapshot_status=$2 OR (a.snapshot_status=$4 AND u.state='active') THEN $3 ELSE a.snapshot_status END,
 		polled_at=COALESCE($5, a.polled_at), updated_at=clock_timestamp()
-		FROM json_to_recordset($1::json) u(n int, source text, fingerprint text, starts_at timestamptz, annotations jsonb,
+		FROM json_to_recordset($1::json) u(n int, source text, fingerprint text, cluster text, starts_at timestamptz, annotations jsonb,
 			generator_url text, state text, silenced_by text[], inhibited_by text[])
 		WHERE a.source=u.source AND a.fingerprint=u.fingerprint AND a.status='firing'
 			AND (a.starts_at=u.starts_at OR a.starts_at<u.starts_at AND u.starts_at<=a.last_seen_at AND NOT EXISTS (
@@ -396,6 +397,7 @@ func resolveIncoming(ctx context.Context, tx pgx.Tx, a *Alert, e, open *existing
 
 // refresh updates a firing row, reopening it or attaching an earlier
 // starts_at as needed (a firing row already has NULL ends_at/resolved_by).
+// The cluster is that of the config now: it may have been mapped or renamed.
 // It leaves a row that a poll begun later has written: a re-poll after a
 // silence change may overtake a slow poll, which still has the old silences.
 // A polled_at ahead of the clock is no later poll: the clock stepped back (a
@@ -411,10 +413,10 @@ func refresh(ctx context.Context, tx pgx.Tx, a *Alert, o UpsertOptions, id int64
 		starts_at=LEAST(starts_at, $2), last_seen_at=clock_timestamp(), annotations=$3, generator_url=$4,
 		state=$5, silenced_by=$6, inhibited_by=$7,
 		snapshot_status=CASE WHEN snapshot_status=$8 OR (snapshot_status=$10 AND $5='active') THEN $9 ELSE snapshot_status END,
-		polled_at=COALESCE($11, polled_at), updated_at=clock_timestamp()
+		polled_at=COALESCE($11, polled_at), cluster=$12, updated_at=clock_timestamp()
 		WHERE id=$1 AND (polled_at > $11 AND polled_at <= clock_timestamp()) IS NOT TRUE`,
 		id, a.StartsAt, annotations, a.GeneratorURL, state, silenced, inhibited,
-		SnapshotReceivedResolved, SnapshotPending, SnapshotSuppressed, nullTime(o.PollStart))
+		SnapshotReceivedResolved, SnapshotPending, SnapshotSuppressed, nullTime(o.PollStart), a.Cluster)
 	if err != nil {
 		return UpsertResult{}, fmt.Errorf("refreshing: %w", err)
 	}

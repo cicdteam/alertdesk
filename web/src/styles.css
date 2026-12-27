@@ -223,6 +223,16 @@ header .narrow-only {
   header .narrow-only {
     display: inline;
   }
+
+  /* Both kinds of lost clusters at once do not fit in one line. */
+  header .lost {
+    line-height: 1.25;
+    white-space: normal;
+  }
+
+  header .lost .narrow-only {
+    display: inline-block;
+  }
 }
 
 /* The narrowest phones: tighter still, so the header keeps to two lines

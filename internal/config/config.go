@@ -250,6 +250,26 @@ func (c *Config) Cluster(name string) (Cluster, bool) {
 	return Cluster{}, false
 }
 
+// ExcludedNamespaces are the namespaces of the named cluster that alertdesk must
+// not read. What was stored under a name the config no longer has, as before a
+// rename, may be of any cluster: for such a name they are those of all. A
+// cluster that only a source names is not such a name and has none.
+func (c *Config) ExcludedNamespaces(cluster string) []string {
+	if cl, ok := c.Cluster(cluster); ok {
+		return cl.ExcludeNamespaces
+	}
+	for i := range c.Sources {
+		if slices.Contains(c.Sources[i].ClusterNames(), cluster) {
+			return nil
+		}
+	}
+	var all []string
+	for _, cl := range c.Clusters {
+		all = append(all, cl.ExcludeNamespaces...)
+	}
+	return all
+}
+
 // HeartbeatOn reports whether the heartbeat is checked: heartbeat_alertname
 // is neither empty nor "-".
 func (c *Config) HeartbeatOn() bool {

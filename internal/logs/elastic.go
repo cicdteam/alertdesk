@@ -62,12 +62,13 @@ type Line struct {
 type Result struct {
 	Lines         []Line          `json:"lines"`
 	Total         int             `json:"total"`
-	TotalExact    bool            `json:"total_exact"`         // false when ES says "gte"
+	TotalExact    bool            `json:"total_exact"`         // false when ES says "gte" or Partial
 	LevelFiltered bool            `json:"level_filtered"`      // false when no level field or AllLevels
+	Partial       bool            `json:"partial,omitempty"`   // Elasticsearch did not search everything: Total is a lower bound
 	Truncated     bool            `json:"truncated,omitempty"` // a tenth of limit: the full answer was over the size cap
 	Request       json.RawMessage `json:"request"`             // the body sent, for "show query"
 	Link          string          `json:"link,omitempty"`
-	LastSeen      time.Time       `json:"last_seen,omitzero"` // only when Lines is empty: newest line of these pods in 24 h
+	LastSeen      time.Time       `json:"last_seen,omitzero"` // only when Lines is empty and not Partial: newest line of these pods in 24 h
 }
 
 // AccessQuery selects failed (5xx) access log lines.
@@ -93,6 +94,7 @@ type AccessResult struct {
 	Lines            []AccessLine    `json:"lines"`
 	Total            int             `json:"total"`
 	TotalExact       bool            `json:"total_exact"`
+	Partial          bool            `json:"partial,omitempty"`           // as in Result, for UpstreamStatuses too
 	UpstreamStatuses map[string]int  `json:"upstream_statuses,omitempty"` // top 10
 	Request          json.RawMessage `json:"request"`
 	Link             string          `json:"link,omitempty"`
@@ -117,6 +119,14 @@ func NewElastic(cfg *config.Logs, _ []string) (*Elastic, error) {
 type m = map[string]any
 
 type searchResp struct {
+	TimedOut bool `json:"timed_out"`
+	Shards   *struct {
+		Total      int `json:"total"`
+		Successful int `json:"successful"` // the skipped ones included
+	} `json:"_shards"`
+	Clusters struct {
+		Skipped int `json:"skipped"`
+	} `json:"_clusters"`
 	Hits struct {
 		Total struct {
 			Value    int    `json:"value"`
@@ -134,6 +144,18 @@ type searchResp struct {
 			} `json:"buckets"`
 		} `json:"upstream"`
 	} `json:"aggregations"`
+}
+
+// partial reports whether Elasticsearch answered without some of the data. A
+// shard that no node serves counts as neither successful nor failed.
+func (r *searchResp) partial() bool {
+	return r.TimedOut || r.Clusters.Skipped > 0 || (r.Shards != nil && r.Shards.Successful < r.Shards.Total)
+}
+
+// exact reports whether the total is the number of matching lines, not a
+// lower bound.
+func (r *searchResp) exact() bool {
+	return r.Hits.Total.Relation != "gte" && !r.partial()
 }
 
 func (e *Elastic) clusterValue(cluster string) string {
@@ -191,6 +213,11 @@ func (e *Elastic) search(ctx context.Context, index string, body m) (searchResp,
 	dec.UseNumber()
 	if err := dec.Decode(&out); err != nil {
 		return out, nil, errors.New("elasticsearch: malformed response")
+	}
+	// allow_no_indices makes it an empty answer, also when the role may read
+	// no index of the pattern.
+	if out.Shards != nil && out.Shards.Total == 0 && out.Clusters.Skipped == 0 {
+		return out, nil, fmt.Errorf("elasticsearch: index not found: %s", index)
 	}
 	return out, raw, nil
 }
@@ -266,7 +293,7 @@ func (e *Elastic) Logs(ctx context.Context, q Query) (Result, error) {
 		return Result{Lines: []Line{}, Link: link}, err
 	}
 	res := Result{
-		Lines: []Line{}, Total: resp.Hits.Total.Value, TotalExact: resp.Hits.Total.Relation != "gte",
+		Lines: []Line{}, Total: resp.Hits.Total.Value, TotalExact: resp.exact(), Partial: resp.partial(),
 		LevelFiltered: filtered, Truncated: truncated, Request: raw, Link: link,
 	}
 	for _, h := range resp.Hits.Hits {
@@ -276,8 +303,8 @@ func (e *Elastic) Logs(ctx context.Context, q Query) (Result, error) {
 			Message: cut(snapshot.CleanLog(first(h.Fields, f.Message)), maxMessage),
 		})
 	}
-	if len(res.Lines) > 0 {
-		return res, nil
+	if len(res.Lines) > 0 || res.Partial {
+		return res, nil // with a partial answer nobody knows that the window is empty
 	}
 	seen := append([]any{m{"range": m{f.Time: m{"gte": lastSeenAge, "lte": "now"}}}}, e.scope(q)...)
 	// track_total_hits false lets Elasticsearch skip segments for the sorted top hit.
@@ -398,7 +425,7 @@ func (e *Elastic) Access(ctx context.Context, q AccessQuery) (AccessResult, erro
 		return AccessResult{Lines: []AccessLine{}, Link: link}, err
 	}
 	res := AccessResult{
-		Lines: []AccessLine{}, Total: resp.Hits.Total.Value, TotalExact: resp.Hits.Total.Relation != "gte",
+		Lines: []AccessLine{}, Total: resp.Hits.Total.Value, TotalExact: resp.exact(), Partial: resp.partial(),
 		Request: raw, Link: link,
 	}
 	for _, h := range resp.Hits.Hits {

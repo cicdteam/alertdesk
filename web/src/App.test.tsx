@@ -100,6 +100,7 @@ test('App tells its version beside the GitHub mark', async () => {
 });
 
 const lost = (...names: string[]) => names.map((c) => ({ source: `am-${c}`, clusters: [c], stale: true }));
+const silent = (...names: string[]) => names.map((c) => ({ source: `am-${c}`, clusters: [c], silent: [c] }));
 const heard = (...names: string[]) => names.map((c) => ({ source: `am-${c}`, clusters: [c] }));
 
 // One short notice, however many clusters are lost.
@@ -114,6 +115,18 @@ test('App tells the clusters it has lost on every page but the dashboard', async
     ['the only one', lost('a'), 'Нет связи: a', 'Нет связи: 1', 'a'],
     // As on the dashboard, one lost source of a cluster is enough.
     ['one source of two', [...lost('a'), ...heard('a', 'b')], 'Нет связи: a', 'Нет связи: 1', 'a'],
+    ['one silent', [...heard('a'), ...silent('b')], 'Нет heartbeat: b', 'Нет heartbeat: 1', 'b'],
+    ['two silent', [...heard('a'), ...silent('c', 'b')], 'Нет heartbeat: 2 из 3 кластеров', 'Нет heartbeat: 2', 'b, c'],
+    ['all silent', silent('a', 'b'), 'Нет heartbeat ни от одного кластера', 'Нет heartbeat: 2', 'a, b'],
+    [
+      'lost and silent',
+      [...heard('a'), ...lost('b'), ...silent('d', 'c')],
+      'Нет связи: 1, нет heartbeat: 2',
+      'Нет связи: 1, нет heartbeat: 2',
+      'Нет связи: b\nНет heartbeat: c, d',
+    ],
+    // A cluster is told once, as the tile does: no data comes first.
+    ['lost through one source, silent in another', [...lost('a'), ...silent('a'), ...heard('b')], 'Нет связи: a', 'Нет связи: 1', 'a'],
   ];
   for (const [name, sources, wide, narrow, title] of cases) {
     fetchStub({ ...signedIn, 'GET /api/v1/silences': pending, 'GET /api/v1/sources': () => json(200, sources) });

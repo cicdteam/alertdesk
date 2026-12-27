@@ -524,3 +524,47 @@ func TestGetSettings(t *testing.T) {
 		})
 	}
 }
+
+// A source tells the clusters whose heartbeat stopped, by the rule of NO
+// HEARTBEAT on the dashboard, but only those that had one.
+func TestListSourcesSilent(t *testing.T) {
+	now := mustTime(t, "2026-01-01T00:00:00Z")
+	fresh, old := now.Add(-time.Minute), now.Add(-10*time.Minute)
+	// fallback is the cluster of alerts without a known label: no heartbeat is due from it.
+	src := config.Source{Name: "central", Cluster: "fallback", Clusters: map[string]string{
+		"a": "beats", "b": "stopped", "b2": "stopped", "c": "also", "d": "never",
+	}}
+	beats := map[string]time.Time{"beats": fresh, "stopped": old, "also": old, "fallback": old, "removed": old}
+	tests := []struct {
+		name      string
+		heartbeat string
+		pollOK    time.Time
+		want      []string
+	}{
+		{name: "polled", heartbeat: "Watchdog", pollOK: fresh, want: []string{"also", "stopped"}},
+		{name: "not polled", heartbeat: "Watchdog", pollOK: old},
+		{name: "heartbeat off", heartbeat: "-", pollOK: fresh},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			api.Register(mux, &config.Config{PollInterval: time.Minute, HeartbeatAlertname: tc.heartbeat, Sources: []config.Source{src}},
+				&readerFake{statuses: []store.SourceStatus{{Source: "central", LastPollOKAt: tc.pollOK, Heartbeats: beats}}},
+				api.Deps{Now: func() time.Time { return now }})
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/sources", nil))
+			var got []struct {
+				Silent []string `json:"silent"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("body = %s, want one source", w.Body)
+			}
+			if diff := cmp.Diff(tc.want, got[0].Silent); diff != "" {
+				t.Errorf("silent mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

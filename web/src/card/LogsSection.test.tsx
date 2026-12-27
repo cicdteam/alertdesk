@@ -143,3 +143,25 @@ test('LogsSection shows no app logs without a pod to read them of', async () => 
   expect(screen.getByText('Could not read the access logs: elasticsearch: 503 Service Unavailable')).toBeTruthy();
   expect(screen.queryByText('No lines in this window')).toBe(null);
 });
+
+const partial = 'Elasticsearch answered only in part, there may be more lines';
+
+test('LogsSection says that the logs are not whole', async () => {
+  answers(ok({ logs: result({ total_exact: false, partial: true }) }));
+  await show();
+  expect(screen.getByText(partial)).toBeTruthy();
+  expect(screen.getByText('connection reset')).toBeTruthy();
+});
+
+test('LogsSection does not say that there are no lines when it cannot know', async () => {
+  answers(ok({ logs: result({ lines: [], total: 0, total_exact: false, partial: true }) }));
+  await show();
+  expect(screen.getByText(partial)).toBeTruthy();
+  expect(screen.queryByText(/No lines in this window/)).toBe(null);
+});
+
+test('LogsSection says that the access logs are not whole, also without a line', async () => {
+  answers(ok({ access: { lines: [], total: 0, total_exact: false, partial: true, request: null } }));
+  await show();
+  expect(screen.getByText(partial)).toBeTruthy();
+});

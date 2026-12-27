@@ -17,8 +17,8 @@ const retryable: SnapshotStatus[] = ['partial', 'failed', 'no_target'];
 // These looked at the cluster: the time they did is worth telling.
 const looked: SnapshotStatus[] = ['ok', 'partial', 'no_target'];
 
-// PartView shows one part of the document under its heading, or why it is
-// missing. A skipped part does not apply to the target (every part starts
+// PartView shows one part of the document under its heading. One that failed
+// says why, and then shows what was read before that, if anything. A skipped part does not apply to the target (every part starts
 // skipped), so it is left out.
 function PartView<T>({
   name,
@@ -39,7 +39,7 @@ function PartView<T>({
     <>
       {/* The findings link the logs by this id, the tables are named by it. */}
       <h3 id={`snapshot-${name}`}>{t(`snapshot.parts.${name}`)}</h3>
-      {part.status !== 'ok' ? (
+      {part.status !== 'ok' && (
         <p className="text" title={error?.raw}>
           {[
             t(`snapshot.missing.${name}`),
@@ -49,11 +49,10 @@ function PartView<T>({
             .filter(Boolean)
             .join(': ')}
         </p>
-      ) : part.data === undefined ? (
-        <p className="muted">{t('snapshot.none')}</p>
-      ) : (
-        children(part.data)
       )}
+      {part.data !== undefined
+        ? children(part.data)
+        : part.status === 'ok' && <p className="muted">{t('snapshot.none')}</p>}
     </>
   );
 }
@@ -136,7 +135,12 @@ export function SnapshotSection({
   const path = `/api/v1/alerts/${id}/snapshot`;
   const p = usePoll<SnapshotResponse>(path, { intervalMs: 5000, until: (s) => s.status !== 'pending' });
   const [retry, setRetry] = useState<'sending' | 'failed'>();
+  // What was shown when the snapshot was last asked for again.
+  const [before, setBefore] = useState<SnapshotResponse>();
   const s = p.data;
+  // The server keeps a good snapshot when the new one failed: another answer
+  // with the same one, and nothing queued.
+  const kept = !!before?.snapshot && s !== before && s?.status !== 'pending' && s?.snapshot?.id === before.snapshot.id;
   // A snapshot taken again shows the stored one until the new one lands.
   const logs = s?.snapshot?.data.logs.data;
   // A pods part read in part could miss the pod of the alert.
@@ -153,6 +157,7 @@ export function SnapshotSection({
     sendJSON('POST', path).then(
       () => {
         setRetry(undefined);
+        setBefore(s);
         reload();
       },
       (e: unknown) => {
@@ -161,6 +166,7 @@ export function SnapshotSection({
         }
         // 409: it is queued already, which asking again shows.
         setRetry(e.status === 409 ? undefined : 'failed');
+        setBefore(e.status === 409 ? s : undefined);
         reload();
       },
     );
@@ -199,7 +205,11 @@ export function SnapshotSection({
           <button type="button" disabled={retry === 'sending'} onClick={again}>
             {t('snapshot.retry')}
           </button>
-          {retry === 'failed' && <span>{t('snapshot.retryFailed')}</span>}
+          {retry === 'failed' ? (
+            <span>{t('snapshot.retryFailed')}</span>
+          ) : (
+            kept && <span>{t('snapshot.kept')}</span>
+          )}
         </p>
       )}
       {s && d && !notTaken.includes(s.status) && <DocumentView d={d} labels={labels} pod={pod} />}

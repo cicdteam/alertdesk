@@ -38,6 +38,7 @@ type storeFake struct {
 	mu         sync.Mutex
 	now        time.Time // what Now returns
 	nowErr     error
+	replaceErr error
 	replaced   map[store.RuleOrigin][]store.Rule
 	readStarts map[store.RuleOrigin]time.Time
 	errs       map[store.RuleOrigin]string
@@ -77,6 +78,9 @@ func (s *storeFake) ReplaceRules(_ context.Context, o store.RuleOrigin, readStar
 	if s.replaced == nil {
 		s.replaced = map[store.RuleOrigin][]store.Rule{}
 		s.readStarts = map[store.RuleOrigin]time.Time{}
+	}
+	if s.replaceErr != nil {
+		return s.replaceErr
 	}
 	s.replaced[o] = r
 	s.readStarts[o] = readStart
@@ -210,7 +214,7 @@ func TestPollerSkipsReadWithoutDatabaseTime(t *testing.T) {
 	if fetched || len(st.replaced) != 0 {
 		t.Errorf("fetched = %v, replaced = %v, want no read without the database time", fetched, st.replaced)
 	}
-	if want := "reading database time: db down"; st.errs[o] != want {
+	if want := "rules not stored: database error"; st.errs[o] != want {
 		t.Errorf("recorded error = %q, want %q", st.errs[o], want)
 	}
 }
@@ -231,5 +235,21 @@ func TestPollerAddsOriginsBeforeReading(t *testing.T) {
 	newTestPoller(st, map[store.RuleOrigin]Fetcher{o0: f, o1: f}).PollOnce(context.Background())
 	if len(st.replaced) != 2 {
 		t.Errorf("ReplaceRules called for %d origins, want 2", len(st.replaced))
+	}
+}
+
+// TestPollerRecordsFailedStore: rules that could not be stored leave the old
+// ones in place, so the source must say that they are not current.
+func TestPollerRecordsFailedStore(t *testing.T) {
+	o := store.RuleOrigin{Cluster: "prod-1"}
+	st := &storeFake{replaceErr: errors.New("inserting rules: SQLSTATE 22P05")}
+	var log strings.Builder
+	NewPoller(&config.Config{RulesInterval: time.Minute}, st, map[store.RuleOrigin]Fetcher{o: fetcherStub{}}, nil,
+		slog.New(slog.NewTextHandler(&log, nil))).PollOnce(context.Background())
+	if want := "rules not stored: database error"; st.errs[o] != want {
+		t.Errorf("recorded error = %q, want %q", st.errs[o], want)
+	}
+	if !strings.Contains(log.String(), "SQLSTATE 22P05") {
+		t.Errorf("log = %q, want the error of the database in it", log.String())
 	}
 }

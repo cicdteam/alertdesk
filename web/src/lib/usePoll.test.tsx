@@ -178,6 +178,18 @@ test('usePoll stops after a client error until reloaded', async () => {
   expect([calls(), data()]).toEqual([2, '2']);
 });
 
+test('usePoll keeps polling after a 4xx that alertdesk did not send', async () => {
+  const calls = answers(
+    () => new Response('<h1>404 Not Found</h1>', { status: 404 }),
+    () => json(403, { message: 'no route' }),
+    ok(3),
+  );
+  render(<Probe path="/api/v1/x" />);
+  await tick(0);
+  await tick(30_000);
+  expect([calls(), data()]).toEqual([3, '3']);
+});
+
 test('usePoll keeps polling after a 401, 408, 429 or 500', async () => {
   const calls = answers(
     () => json(401, { error: 'unauthorized' }),

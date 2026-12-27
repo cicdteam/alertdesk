@@ -102,7 +102,19 @@ func (c *Capturer) capture(ctx context.Context, t store.MetricsTask) error {
 	if ctx.Err() != nil {
 		return nil // shutting down: leave the row due
 	}
-	if err := c.st.SaveMetrics(ctx, t.Alert.ID, u); err != nil {
+	err := c.st.SaveMetrics(ctx, t.Alert.ID, u)
+	if errors.Is(err, store.ErrBadData) {
+		// Every run would fail the same way, with the row first in the queue
+		// again: end it. A tail leaves the graph of the fire time as it is.
+		c.log.Warn("storing metrics", "alert", t.Alert.ID, "phase", phase, "err", err)
+		u = store.MetricsUpdate{Status: store.MetricsFailed, Reason: "graph not stored: refused by the database", TailDone: true}
+		if phase == "tail" {
+			u.Status, u.Reason = t.Metrics.Status, "tail not captured: "+u.Reason
+		}
+		result = "failed"
+		err = c.st.SaveMetrics(ctx, t.Alert.ID, u)
+	}
+	if err != nil {
 		return err
 	}
 	c.m.count(t.Alert.Cluster, phase, result)
@@ -114,7 +126,7 @@ func (c *Capturer) fire(ctx context.Context, t store.MetricsTask) (store.Metrics
 	a := t.Alert
 	cl, _ := c.cfg.Cluster(a.Cluster)
 	if ns := snapshot.Namespace(a.Labels, c.cfg.Snapshot.LabelAliases); ns != "" && slices.Contains(cl.ExcludeNamespaces, ns) {
-		return store.MetricsUpdate{Status: store.MetricsNoRule, Reason: "excluded namespace", TailDone: true}, "no_rule", nil
+		return store.MetricsUpdate{Status: store.MetricsNoRule, Reason: snapshot.ExcludedNamespace, TailDone: true}, "no_rule", nil
 	}
 	if cl.Rules == nil {
 		return store.MetricsUpdate{Status: store.MetricsNoRule, Reason: "no rules source", TailDone: true}, "no_rule", nil

@@ -6,6 +6,7 @@ package screens_test
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -290,7 +291,7 @@ func TestDashboardRows(t *testing.T) {
 	wantApps := []screens.Row{
 		{
 			Cluster: "prod-1", App: "api", Alertnames: []screens.NameCount{{Name: "CrashLooping", Count: 2}, {Name: "HighErrorRate", Count: 1}},
-			Severity: "critical", Since: now.Add(-40 * time.Minute), AlertID: 1, Hint: hint, Count: 3,
+			Severity: "critical", Since: now.Add(-30 * time.Minute), AlertID: 1, Hint: hint, Count: 3,
 		},
 		{
 			Cluster: "prod-2", App: "shop", Alertnames: []screens.NameCount{{Name: "QueueStuck", Count: 2}, {Name: "LatencyHigh", Count: 1}},
@@ -544,5 +545,66 @@ func TestBuildBrokenSourceURL(t *testing.T) {
 				t.Errorf("BrokenRuleSources[0].URL with urls %q, origin %d = %q, want %q", tc.urls, tc.origin, got, tc.want)
 			}
 		})
+	}
+}
+
+// An old warning of an app does not age its new critical alert, nor sink the
+// row below what has been critical for longer.
+func TestDashboardRowSinceWorstAlert(t *testing.T) {
+	d := build([]store.Alert{
+		fire(1, "prod-1", "pay", "SlowRequests", "warning", now.Add(-23*time.Hour)),
+		fire(2, "prod-1", "pay", "PayDown", "critical", now.Add(-time.Minute)),
+		fire(3, "prod-1", "cart", "CartDown", "critical", now.Add(-2*time.Hour)),
+	}, healthy("prod-1", "prod-2"))
+	if len(d.Apps) != 2 {
+		t.Fatalf("Apps = %+v, want two rows", d.Apps)
+	}
+	if got, want := d.Apps[0], now.Add(-time.Minute); got.App != "pay" || !got.Since.Equal(want) {
+		t.Errorf("Apps[0] = %s since %v, want pay since %v", got.App, got.Since, want)
+	}
+}
+
+// A cluster with several sources is without a heartbeat since the first of
+// them lost it, in whatever order the config has them; one that never had it
+// has no time to tell.
+func TestClusterStateNoHeartbeatOfSources(t *testing.T) {
+	heard := func(source string, ago time.Duration) store.SourceStatus {
+		st := store.SourceStatus{Source: source, LastPollOKAt: now.Add(-30 * time.Second)}
+		if ago > 0 {
+			st.Heartbeats = map[string]time.Time{"prod-1": now.Add(-ago)}
+		}
+		return st
+	}
+	for _, tc := range []struct {
+		name       string
+		a, b       time.Duration // since the last heartbeat; 0 for never
+		wantSince  time.Time
+		wantSilent int // sources that tell it
+	}{
+		{name: "one never had it", a: 10 * time.Minute, wantSince: now.Add(-10 * time.Minute), wantSilent: 1},
+		{name: "stopped at different times", a: 10 * time.Minute, b: time.Hour, wantSince: now.Add(-time.Hour), wantSilent: 2},
+		{name: "one still has it", a: 10 * time.Minute, b: time.Second, wantSince: now.Add(-10 * time.Minute), wantSilent: 1},
+		{name: "none ever had it"},
+	} {
+		for _, order := range [][]string{{"a", "b"}, {"b", "a"}} {
+			cfg := testConfig()
+			cfg.Sources = nil
+			for _, name := range order {
+				cfg.Sources = append(cfg.Sources, config.Source{Name: name, Cluster: "prod-1", Clusters: map[string]string{"prod-1": "prod-1"}})
+			}
+			sources := []store.SourceStatus{heard("a", tc.a), heard("b", tc.b)}
+			got := cluster(t, screens.Build(screens.Input{Now: now, Config: cfg, Sources: sources}), "prod-1")
+			if got.State != "no_heartbeat" || !got.Since.Equal(tc.wantSince) {
+				t.Errorf("%s, sources %v: state = %s since %v, want no_heartbeat since %v", tc.name, order, got.State, got.Since, tc.wantSince)
+			}
+			silent := 0
+			for i, name := range order {
+				st := sources[slices.Index([]string{"a", "b"}, name)]
+				silent += len(screens.Silent(cfg, now, cfg.Sources[i], st))
+			}
+			if silent != tc.wantSilent {
+				t.Errorf("%s, sources %v: %d tell it silent, want %d", tc.name, order, silent, tc.wantSilent)
+			}
+		}
 	}
 }

@@ -485,6 +485,30 @@ test('SnapshotSection says which parts it could not get, in words', async () => 
   expect(screen.queryByRole('heading', { name: 'Owner' })).toBe(null);
 });
 
+test('SnapshotSection shows what was read of a part that failed later, after the reason', async () => {
+  const d = doc();
+  answers(
+    withDoc(
+      'partial',
+      doc({
+        services: { status: 'forbidden', data: d.services.data },
+        events: { status: 'error', error: 'kubernetes API unavailable', data: d.events.data },
+        logs: { status: 'not_found', data: d.logs.data },
+      }),
+    ),
+  );
+  const { container } = await show();
+  const text = container.textContent;
+  for (const [reason, read] of [
+    ['could not get services: no permission', 'checkout: '],
+    ['could not get events', 'Back-off restarting failed container'],
+    ['could not get logs: not found', 'out of memory'],
+  ] as const) {
+    expect(text).toContain(reason);
+    expect(text.slice(text.indexOf(reason))).toContain(read);
+  }
+});
+
 test('SnapshotSection tells when the snapshot was taken before offering to take it again', async () => {
   answers(withDoc('partial'));
   await show();
@@ -519,6 +543,30 @@ test('SnapshotSection takes a partial snapshot again', async () => {
   await tick(5000);
   expect(calls.get).toBe(3);
   expect(screen.queryByRole('button', { name: 'Retry snapshot' })).toBe(null);
+});
+
+test('SnapshotSection says that the new snapshot failed and the one before is shown', async () => {
+  const kept = 'The new snapshot failed, the previous one is shown';
+  const again: SnapshotResponse = {
+    status: 'partial',
+    queue_position: 0,
+    snapshot: { id: 4, status: 'partial', taken_at: '2026-12-18T15:00:00Z', data: doc() },
+  };
+  const pending: SnapshotResponse = { ...withDoc('partial'), status: 'pending' };
+  answers(withDoc('partial'), pending, withDoc('partial'), pending, again);
+  await show();
+  expect(screen.queryByText(kept)).toBe(null);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry snapshot' }));
+  await tick(0);
+  expect(screen.queryByText(kept)).toBe(null); // queued
+  await tick(5000);
+  expect(screen.getByText(kept)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry snapshot' }));
+  await tick(0);
+  expect(screen.queryByText(kept)).toBe(null);
+  await tick(5000);
+  expect([calls.get, screen.queryByText(kept)]).toEqual([5, null]); // another one, as partial
 });
 
 test('SnapshotSection says why no snapshot was taken', async () => {

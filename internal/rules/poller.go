@@ -115,30 +115,28 @@ func (p *Poller) pollOrigin(ctx context.Context, o store.RuleOrigin, f Fetcher) 
 	// The rules are stored as of the database time before the fetch: an alert
 	// seen while the fetch runs is newer than they are.
 	start, err := p.st.Now(ctx)
-	var groups []prom.RuleGroup
+	shown := "rules not stored: database error" // to users; the log has the rest
 	if err != nil {
 		err = fmt.Errorf("reading database time: %w", err)
 	} else {
-		groups, err = f.Rules(ctx)
+		var groups []prom.RuleGroup
+		if groups, err = f.Rules(ctx); err != nil {
+			shown = cutError(err.Error())
+		} else {
+			err = p.st.ReplaceRules(ctx, o, start, convert(o, groups))
+		}
 	}
 	if ctx.Err() != nil {
 		return // shutting down: neither record nor count
 	}
-	msg := ""
-	if err == nil {
-		err = p.st.ReplaceRules(ctx, o, start, convert(o, groups))
-		if err != nil {
-			msg = cutError(err.Error())
-		}
-	} else {
-		msg = cutError(err.Error())
-		if rerr := p.st.RecordRulesError(ctx, o, msg); rerr != nil {
+	if err != nil {
+		// Also when the rules could not be stored: the old ones stay, and the
+		// source must say that they are not current.
+		if rerr := p.st.RecordRulesError(ctx, o, shown); rerr != nil {
 			p.log.Error("recording rules error", "cluster", o.Cluster, "origin", o.Origin, "err", rerr)
 		}
-	}
-	if err != nil {
 		p.m.count(o.Cluster, "error")
-		p.log.Warn("polling rules", "cluster", o.Cluster, "origin", o.Origin, "err", msg)
+		p.log.Warn("polling rules", "cluster", o.Cluster, "origin", o.Origin, "err", cutError(err.Error()))
 		return
 	}
 	p.m.count(o.Cluster, "ok")

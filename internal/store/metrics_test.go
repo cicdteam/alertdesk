@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/cicdteam/alertdesk/internal/store"
 	"github.com/cicdteam/alertdesk/internal/store/storetest"
@@ -217,5 +220,28 @@ func TestDueMetricsTailAfterFailedFire(t *testing.T) {
 	sqlExec(t, s, "UPDATE alerts SET status='resolved', ends_at=now() - interval '16 minutes' WHERE id=$1", id)
 	if got := dueMetrics(t, s); len(got) != 1 {
 		t.Errorf("DueMetrics() = %d rows, want the failed row's tail", len(got))
+	}
+}
+
+// TestSaveMetricsBadData: a value that Postgres never takes is told from a
+// database that fails.
+func TestSaveMetricsBadData(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	id := upsert(t, s, firing("f1", t0), web).ID
+	enqueueMetrics(t, s)
+	bad := store.MetricsUpdate{Status: store.MetricsOK, Fire: json.RawMessage(`{"a":"\u0000"}`)}
+	deep := store.MetricsUpdate{Status: store.MetricsOK, Fire: json.RawMessage(strings.Repeat("[", 200_000) + strings.Repeat("]", 200_000))}
+	for class, u := range map[string]store.MetricsUpdate{"22": bad, "54": deep} {
+		err := s.SaveMetrics(ctx, id, u)
+		var pg *pgconn.PgError
+		if !errors.Is(err, store.ErrBadData) || !errors.As(err, &pg) || !strings.HasPrefix(pg.Code, class) {
+			t.Errorf("SaveMetrics() = %.200v, want ErrBadData of SQLSTATE class %s", err, class)
+		}
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.SaveMetrics(cancelled, id, bad); err == nil || errors.Is(err, store.ErrBadData) {
+		t.Errorf("SaveMetrics(cancelled) = %v, want an error other than ErrBadData", err)
 	}
 }

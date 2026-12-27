@@ -241,6 +241,22 @@ func TestLogsLastSeenWhenEmpty(t *testing.T) {
 	}
 }
 
+// The window was searched whole: that it is empty stays true when the search
+// for the last line before was not, and the line found is shown.
+func TestLogsLastSeenPartial(t *testing.T) {
+	const part = `{"_shards":{"total":6,"successful":5,"failed":1},"hits":{"hits":[`
+	for name, hit := range map[string]string{"found": `{"fields":{"@timestamp":["2026-12-17T10:00:00Z"]}}`, "none": ""} {
+		f := &esFake{resp: []string{`{"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`, part + hit + `]}}`}}
+		res, err := newTest(t, f, nil).Logs(context.Background(), Query{Namespace: "shop", Pods: []string{"api-1"}, From: t0, To: t1})
+		if err != nil {
+			t.Fatalf("%s: Logs() = %v", name, err)
+		}
+		if res.Partial || !res.TotalExact || res.LastSeen.IsZero() != (hit == "") {
+			t.Errorf("%s: partial = %v, total exact = %v, last seen = %v, want a whole result with what was found", name, res.Partial, res.TotalExact, res.LastSeen)
+		}
+	}
+}
+
 func TestLogsLastSeenErrorKeepsResult(t *testing.T) {
 	empty := `{"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`
 	f := &esFake{resp: []string{empty}}
@@ -471,5 +487,66 @@ func TestErrorKeepsKibanaLink(t *testing.T) {
 	}
 	if !strings.HasPrefix(ares.Link, "https://k") || ares.Lines == nil || len(ares.Lines) != 0 {
 		t.Errorf("Access() = link %q lines %v, want a Kibana link and no lines", ares.Link, ares.Lines)
+	}
+}
+
+// Elasticsearch answers 200 with what it could read and tells the rest only
+// beside the hits. A shard without a node to serve it counts neither as
+// successful nor as failed.
+func TestSearchPartial(t *testing.T) {
+	const hits = `"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}`
+	tests := []struct {
+		name string
+		resp string
+		want bool
+	}{
+		{name: "whole", resp: `{"timed_out":false,"_shards":{"total":6,"successful":6,"skipped":4,"failed":0},` + hits + `}`},
+		{name: "not told", resp: `{` + hits + `}`},
+		{name: "failed shard", resp: `{"_shards":{"total":6,"successful":5,"failed":1},` + hits + `}`, want: true},
+		{name: "unassigned shard", resp: `{"_shards":{"total":6,"successful":5,"failed":0},` + hits + `}`, want: true},
+		{name: "timed out", resp: `{"timed_out":true,"_shards":{"total":6,"successful":6},` + hits + `}`, want: true},
+		{name: "skipped cluster", resp: `{"_shards":{"total":6,"successful":6},"_clusters":{"total":2,"successful":1,"skipped":1},` + hits + `}`, want: true},
+		{name: "every cluster skipped", resp: `{"_shards":{"total":0,"successful":0},"_clusters":{"total":1,"skipped":1},` + hits + `}`, want: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &esFake{resp: []string{tc.resp}}
+			e := newTest(t, f, nil)
+			l, err := e.Logs(context.Background(), Query{Namespace: "shop", Pods: []string{"a"}, From: t0, To: t1})
+			if err != nil {
+				t.Fatalf("Logs() = %v", err)
+			}
+			if l.Partial != tc.want || l.TotalExact == tc.want {
+				t.Errorf("Logs() partial = %v, total exact = %v, want %v, %v", l.Partial, l.TotalExact, tc.want, !tc.want)
+			}
+			// Where the window may hold lines, the last one before is not asked for.
+			if want := map[bool]int{true: 1, false: 2}[tc.want]; len(f.bodies) != want {
+				t.Errorf("Logs() sent %d requests, want %d", len(f.bodies), want)
+			}
+			a, err := e.Access(context.Background(), AccessQuery{Reporter: "gw/envoy", Namespace: "shop", Services: []string{"api"}, From: t0, To: t1})
+			if err != nil {
+				t.Fatalf("Access() = %v", err)
+			}
+			if a.Partial != tc.want || a.TotalExact == tc.want {
+				t.Errorf("Access() partial = %v, total exact = %v, want %v, %v", a.Partial, a.TotalExact, tc.want, !tc.want)
+			}
+		})
+	}
+}
+
+// With allow_no_indices a pattern that matches nothing, or nothing that the
+// role may read, is an empty 200.
+func TestSearchNoIndex(t *testing.T) {
+	e := newTest(t, &esFake{resp: []string{`{"_shards":{"total":0,"successful":0,"failed":0},"hits":{"total":{"value":0,"relation":"eq"},"hits":[]}}`}}, nil)
+	l, err := e.Logs(context.Background(), Query{Namespace: "shop", Pods: []string{"a"}, From: t0, To: t1})
+	if want := "elasticsearch: index not found: logs-*"; err == nil || err.Error() != want {
+		t.Errorf("Logs() error = %v, want %q", err, want)
+	}
+	if l.Link == "" {
+		t.Error("Logs() without a Kibana link")
+	}
+	_, err = e.Access(context.Background(), AccessQuery{Reporter: "gw/envoy", Namespace: "shop", Services: []string{"api"}, From: t0, To: t1})
+	if want := "elasticsearch: index not found: access-*"; err == nil || err.Error() != want {
+		t.Errorf("Access() error = %v, want %q", err, want)
 	}
 }

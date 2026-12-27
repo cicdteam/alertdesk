@@ -727,3 +727,21 @@ func TestLoadMetricsListenEmpty(t *testing.T) {
 		t.Errorf("Load() metrics_listen = %q, %v, want \"\"", got.MetricsListen, err)
 	}
 }
+
+func TestExcludedNamespaces(t *testing.T) {
+	c := &Config{
+		Clusters: []Cluster{{Name: "a", ExcludeNamespaces: []string{"vault"}}, {Name: "b", ExcludeNamespaces: []string{"billing"}}, {Name: "c"}},
+		Sources:  []Source{{Name: "am", Cluster: "a", Clusters: map[string]string{"x": "mapped"}}, {Name: "am-2", Cluster: "own"}},
+	}
+	for cluster, want := range map[string][]string{
+		"a":      {"vault"},
+		"c":      nil,
+		"own":    nil, // only a source names it
+		"mapped": nil,
+		"gone":   {"vault", "billing"},
+	} {
+		if diff := cmp.Diff(want, c.ExcludedNamespaces(cluster)); diff != "" {
+			t.Errorf("ExcludedNamespaces(%s) mismatch (-want +got):\n%s", cluster, diff)
+		}
+	}
+}

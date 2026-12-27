@@ -15,7 +15,8 @@ import (
 type sourceItem struct {
 	store.SourceStatus
 	Clusters []string `json:"clusters"`
-	Stale    bool     `json:"stale,omitempty"` // not heard from: its clusters have no data
+	Stale    bool     `json:"stale,omitempty"`  // not heard from: its clusters have no data
+	Silent   []string `json:"silent,omitempty"` // its clusters whose heartbeat stopped
 }
 
 // listSources answers with every configured source in config order, merged
@@ -31,11 +32,15 @@ func listSources(cfg *config.Config, rd Reader, now func() time.Time) http.Handl
 		for _, st := range stored {
 			byName[st.Source] = st
 		}
+		at := now()
 		out := make([]sourceItem, 0, len(cfg.Sources))
 		for _, s := range cfg.Sources {
 			st := byName[s.Name]
 			st.Source = s.Name
-			out = append(out, sourceItem{SourceStatus: st, Clusters: s.ClusterNames(), Stale: screens.Stale(cfg, now(), st.LastPollOKAt)})
+			out = append(out, sourceItem{
+				SourceStatus: st, Clusters: s.ClusterNames(),
+				Stale: screens.Stale(cfg, at, st.LastPollOKAt), Silent: screens.Silent(cfg, at, s, st),
+			})
 		}
 		writeJSON(w, http.StatusOK, out)
 	}

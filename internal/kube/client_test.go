@@ -4,6 +4,7 @@
 package kube
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -741,5 +743,64 @@ func TestLogStartingWithRemovedPhraseIsLog(t *testing.T) {
 	got, err := c.Log(context.Background(), "shop", "api-7d9f-x1", "api", LogOptions{})
 	if err != nil || got != want {
 		t.Errorf("Log() = %q, %v, want %q, nil", got, err, want)
+	}
+}
+
+// guardServer answers every GET of the API with h and returns a client of it,
+// without metrics.
+func guardServer(t *testing.T, h http.HandlerFunc) *Client {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return newClient(t, &apiServerFake{Server: srv}, Options{Cluster: "c1"})
+}
+
+// guardCalls are one call through the typed client, one stream and one
+// through the dynamic client.
+func guardCalls(c *Client) map[string]func() error {
+	ctx := context.Background()
+	return map[string]func() error{
+		"Pod":   func() error { _, err := c.Pod(ctx, "shop", "api"); return err },
+		"Log":   func() error { _, err := c.Log(ctx, "shop", "api", "app", LogOptions{}); return err },
+		"Route": func() error { _, err := c.Route(ctx, "HTTPRoute", "shop", "api"); return err },
+	}
+}
+
+func TestAnswerOverLimitRefused(t *testing.T) {
+	c := guardServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"Pod","apiVersion":"v1","metadata":{"name":"api"}`))
+		pad := bytes.Repeat([]byte(" "), 1<<20)
+		for range 33 {
+			if _, err := w.Write(pad); err != nil {
+				return // the client gave up
+			}
+		}
+		_, _ = w.Write([]byte("}"))
+	})
+	for name, call := range guardCalls(c) {
+		if err := call(); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "answer over 32 MiB") {
+			t.Errorf("%s of 33 MiB = %v, want ErrUnavailable with the limit", name, err)
+		}
+	}
+}
+
+func TestRedirectRefused(t *testing.T) {
+	var followed atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		followed.Add(1)
+		_, _ = w.Write([]byte("elsewhere"))
+	}))
+	defer other.Close()
+	for _, code := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect} {
+		c := guardServer(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, code) })
+		for name, call := range guardCalls(c) {
+			if err := call(); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "redirect refused") {
+				t.Errorf("%s with a %d = %v, want ErrUnavailable for the redirect", name, code, err)
+			}
+		}
+	}
+	if n := followed.Load(); n != 0 {
+		t.Errorf("redirects followed = %d, want 0", n)
 	}
 }

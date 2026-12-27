@@ -68,6 +68,9 @@ type skipError string
 
 func (e skipError) Error() string { return string(e) }
 
+// ExcludedNamespace is the reason of a target in a namespace the config excludes.
+const ExcludedNamespace = "excluded namespace"
+
 func invalid(label string) error { return skipError("invalid label " + label) }
 
 var routeValue = regexp.MustCompile(`^(httproute|grpcroute)/([^/]+)/([^/]+)/rule/([0-9]+)`)
@@ -114,7 +117,7 @@ func (p *Planner) Plan(lbls map[string]string, cluster string) Plan {
 	if !ok || cl.Kubernetes == nil {
 		return Plan{Cluster: cluster, Skip: "no Kubernetes access configured"}
 	}
-	return p.planIn(lbls, cluster, cl)
+	return p.planIn(lbls, cluster)
 }
 
 // Labels plans a target from the labels alone, without the skip policies and
@@ -122,8 +125,7 @@ func (p *Planner) Plan(lbls map[string]string, cluster string) Plan {
 // need neither.
 func (p *Planner) Labels(lbls map[string]string, cluster string) Plan {
 	cluster = p.targetCluster(lbls, cluster)
-	cl, _ := p.cfg.Cluster(cluster)
-	return p.planIn(lbls, cluster, cl)
+	return p.planIn(lbls, cluster)
 }
 
 // targetCluster applies the alertdesk_cluster override when overrides are on.
@@ -138,9 +140,9 @@ func (p *Planner) targetCluster(lbls map[string]string, cluster string) string {
 	return cluster
 }
 
-func (p *Planner) planIn(lbls map[string]string, cluster string, cl config.Cluster) Plan {
-	pl := Plan{Cluster: cluster, Kind: TargetNone, Excluded: cl.ExcludeNamespaces}
-	if err := p.plan(&pl, lbls, cl); err != nil {
+func (p *Planner) planIn(lbls map[string]string, cluster string) Plan {
+	pl := Plan{Cluster: cluster, Kind: TargetNone, Excluded: p.cfg.ExcludedNamespaces(cluster)}
+	if err := p.plan(&pl, lbls); err != nil {
 		return Plan{Cluster: cluster, Skip: err.Error()}
 	}
 	pl.Key = pl.key()
@@ -190,7 +192,6 @@ type run struct {
 	p            *Planner
 	pl           *Plan
 	l            lookup
-	cl           config.Cluster
 	reporter     bool
 	ns           string // effective namespace
 	nsVia        string
@@ -198,9 +199,9 @@ type run struct {
 	nsUsable     bool // may be the namespace of a pod, selector, service or namespace target
 }
 
-func (p *Planner) plan(pl *Plan, lbls map[string]string, cl config.Cluster) error {
+func (p *Planner) plan(pl *Plan, lbls map[string]string) error {
 	s := &p.cfg.Snapshot
-	r := &run{p: p, pl: pl, cl: cl, l: lookup{labels: lbls, aliases: s.LabelAliases}}
+	r := &run{p: p, pl: pl, l: lookup{labels: lbls, aliases: s.LabelAliases}}
 	if err := planNodeLabels(pl, r.l); err != nil {
 		return err
 	}
@@ -244,8 +245,8 @@ func (r *run) checkNS(ns, via string) error {
 	if len(validation.IsDNS1123Label(ns)) > 0 {
 		return invalid(via)
 	}
-	if slices.Contains(r.cl.ExcludeNamespaces, ns) {
-		return skipError("excluded namespace")
+	if slices.Contains(r.pl.Excluded, ns) {
+		return skipError(ExcludedNamespace)
 	}
 	return nil
 }

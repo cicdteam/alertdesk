@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -762,6 +763,84 @@ func TestLoginStoreErrorReleasesAttempt(t *testing.T) {
 	for k, n := range st.counts {
 		if n != 0 {
 			t.Errorf("count %s = %d, want released", k, n)
+		}
+	}
+}
+
+// hangUpFake ends the client's request during the sign-in, then answers user or
+// err unless its own context has ended by that.
+type hangUpFake struct {
+	hangUp context.CancelFunc
+	user   User
+	err    error
+}
+
+func (f hangUpFake) Authenticate(ctx context.Context, _, _ string) (User, error) {
+	f.hangUp()
+	if ctx.Err() != nil {
+		return User{}, ErrUnavailable
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		return User{}, errors.New("no deadline")
+	}
+	return f.user, f.err
+}
+
+// sessionCtxSpy keeps the context that CreateSession got, as it was then.
+type sessionCtxSpy struct {
+	*sessionStoreFake
+	err  error
+	left time.Duration
+}
+
+func (s *sessionCtxSpy) CreateSession(ctx context.Context, idHash []byte, login, name string, canSilence bool, ttl, maxAge time.Duration) (store.Session, error) {
+	s.err = ctx.Err()
+	if d, ok := ctx.Deadline(); ok {
+		s.left = time.Until(d)
+	}
+	return s.sessionStoreFake.CreateSession(ctx, idHash, login, name, canSilence, ttl, maxAge)
+}
+
+// The session of a good password is written also when the client has gone, with
+// time of its own, whatever the bind has used up.
+func TestLoginSessionOutlivesClient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		st := &sessionCtxSpy{sessionStoreFake: newStoreFake()}
+		slow := func() {
+			cancel()
+			time.Sleep(authTimeout - time.Millisecond)
+		}
+		mux := newMux(t, ldapCfg(), hangUpFake{hangUp: slow, user: User{Login: "alice"}}, st)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "POST", "/api/v1/auth/login", strings.NewReader(`{"login":"alice","password":"pw"}`)))
+		if w.Code != http.StatusOK || st.sessionCount() != 1 {
+			t.Errorf("code = %d with %d sessions, want 200 with one", w.Code, st.sessionCount())
+		}
+		if st.err != nil || st.left != writeTimeout {
+			t.Errorf("CreateSession() context: error %v, %v left, want none and %v", st.err, st.left, writeTimeout)
+		}
+	})
+}
+
+// A sign-in runs to its end, and counts, also when the client has gone.
+func TestLoginOutlivesClient(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st := newStoreFake()
+	mux := newMux(t, ldapCfg(), hangUpFake{hangUp: cancel, err: ErrInvalidCredentials}, st)
+	r := httptest.NewRequestWithContext(ctx, "POST", "/api/v1/auth/login", strings.NewReader(`{"login":"alice","password":"pw"}`))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("code = %d, want 401", w.Code)
+	}
+	if len(st.counts) != 2 {
+		t.Errorf("counts = %v, want the login and the address", st.counts)
+	}
+	for k, n := range st.counts {
+		if n != 1 {
+			t.Errorf("count %s = %d, want 1", k, n)
 		}
 	}
 }

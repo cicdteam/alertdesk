@@ -36,7 +36,7 @@ const (
 	maxBody          = 4 << 10
 	maxLogin         = 256
 	authTimeout      = 15 * time.Second
-	releaseTimeout   = 5 * time.Second
+	writeTimeout     = 5 * time.Second
 	loginWindow      = 15 * time.Minute
 	maxPerLoginIP    = 5
 	maxPerIP         = 20
@@ -293,7 +293,9 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), authTimeout)
+	// A sign-in runs to its end and its result counts, whether or not the
+	// client waits for the answer.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), authTimeout)
 	defer cancel()
 	u, err := h.p.Authenticate(ctx, req.Login, req.Password)
 	switch {
@@ -318,7 +320,10 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 
 	h.release(r, loginKey, ipKey)
 	id := rand.Text()
-	sess, err := h.st.CreateSession(r.Context(), hashID(id), u.Login, u.Name, u.CanSilence, h.cfg.SessionTTL, h.cfg.SessionMaxAge)
+	// Time of its own: a slow bind may have used up that of ctx.
+	wctx, wcancel := context.WithTimeout(context.WithoutCancel(r.Context()), writeTimeout)
+	defer wcancel()
+	sess, err := h.st.CreateSession(wctx, hashID(id), u.Login, u.Name, u.CanSilence, h.cfg.SessionTTL, h.cfg.SessionMaxAge)
 	if err != nil {
 		slog.Error("creating session", "user", u.Login, "err", err)
 		writeError(w, http.StatusInternalServerError, errInternalError)
@@ -333,7 +338,7 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 // release gives back the reserved attempt. It must outlive a client that
 // went away, so it does not use the request's cancellation.
 func (h *Handlers) release(r *http.Request, keys ...string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), releaseTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), writeTimeout)
 	defer cancel()
 	if err := h.st.ReleaseLoginAttempt(ctx, keys); err != nil {
 		slog.Error("releasing login attempt", "err", err)

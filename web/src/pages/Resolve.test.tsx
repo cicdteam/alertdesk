@@ -114,3 +114,9 @@ test('Resolve says when the link is bad', async () => {
   await tick(15_000);
   expect(requests).toHaveLength(1); // the same link stays bad
 });
+
+test('Resolve takes a 400 of a proxy for a failed load, not for a bad link', async () => {
+  await open('/f/am-prod-1/0123456789abcdef', () => new Response('<h1>nginx</h1>', { status: 400 }));
+  expect(screen.queryByText('Bad link')).toBe(null);
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+});

@@ -46,7 +46,9 @@ How alertdesk keeps the load on the TSDB low:
 - At most 2 concurrent queries per backend per replica (`concurrency`), 15 s timeout, 16 MiB response cap (64 MiB for rules), 5 series kept per window.
 - "Before" and "repeats daily" come from Postgres, never from the TSDB.
 
-Points are captured when the alert fires and again after it resolves, and stored with the alert. Once the TSDB retention has passed, the card shows the stored points (marked as a snapshot) instead of a live graph.
+NUL in the answers of the TSDB and the rules endpoints becomes U+FFFD, as in alerts. Rules that were read but could not be stored count as a failed read: the ones before stay, and the Rules page and the dashboard name the endpoint with the reason.
+
+Points are captured when the alert fires and again after it resolves, and stored with the alert. Once the TSDB retention has passed, the card shows the stored points (marked as a snapshot) instead of a live graph. Points that the database refuses are not tried again: the card says so, the log of alertdesk has the reason.
 
 ## Pod resources
 

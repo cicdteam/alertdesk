@@ -107,6 +107,16 @@ func (s *Store) TakeLoginAttempt(ctx context.Context, limits []LoginLimit, windo
 		keys[i] = l.Key
 	}
 	keys = slices.Compact(keys)
+	// A key over its limit is refused by a plain read: no transaction, no lock.
+	states, err := readLoginStates(ctx, s.pool, keys)
+	if err != nil {
+		return 0, err
+	}
+	for _, l := range limits {
+		if st := states[l.Key]; st.count >= l.Max && st.left > 0 {
+			return st.left, nil
+		}
+	}
 	// A concurrent DeleteExpiredAuth can remove an expired row between the insert and the
 	// lock; the reservation would then be lost, so retry the whole transaction.
 	for range 3 {
@@ -180,8 +190,12 @@ type loginState struct {
 	left  time.Duration
 }
 
-func readLoginStates(ctx context.Context, tx pgx.Tx, keys []string) (map[string]loginState, error) {
-	rows, err := tx.Query(ctx, `SELECT key, count, (extract(epoch FROM window_end - now()) * 1000000)::bigint
+// readLoginStates reads the counts of keys through db, the pool or a pgx.Tx.
+func readLoginStates(ctx context.Context, db interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}, keys []string,
+) (map[string]loginState, error) {
+	rows, err := db.Query(ctx, `SELECT key, count, (extract(epoch FROM window_end - now()) * 1000000)::bigint
 FROM login_failures WHERE key = ANY($1)`, keys)
 	if err != nil {
 		return nil, fmt.Errorf("reading login counts: %w", err)
