@@ -4,7 +4,6 @@
 package silence
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +31,10 @@ var matcherName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 type Preset struct {
 	Kind     string    `json:"kind"` // "alert" | "app" | "deployment" | "node"
 	Matchers []Matcher `json:"matchers"`
+	// LeftOut, of "alert" only, names the labels that Matchers lack: alerts
+	// that differ in nothing else are muted too. store.TrimmedLabel among them
+	// stands for those that ingest dropped.
+	LeftOut []string `json:"left_out,omitempty"`
 	// PodMatchers, of "deployment" only, are a second silence for the alerts
 	// of its pods: they name the pod and not the deployment, and matchers of
 	// one silence all have to match.
@@ -162,32 +165,26 @@ func ValidateRequest(ms []Matcher, comment string, d, maxDuration time.Duration)
 func Presets(labels map[string]string, src config.Source, appLabels []string, deployment string) []Preset {
 	var out []Preset
 
-	// A subset of the labels still matches the alert, a little more broadly.
-	names := make([]string, 0, len(labels))
-	for n, v := range labels {
-		if presetLabel(n, v) {
-			names = append(names, n)
-		}
-	}
-	// Past the matcher limit, alertname and the cluster labels are kept first.
-	rank := func(n string) int {
-		if n == "alertname" || slices.Contains(src.ClusterLabels, n) {
-			return 0
-		}
-		return 1
-	}
-	slices.SortFunc(names, func(a, b string) int { return cmp.Or(cmp.Compare(rank(a), rank(b)), strings.Compare(a, b)) })
-	names = names[:min(len(names), maxMatchers)]
-	slices.Sort(names)
-	if len(names) > 0 {
-		out = append(out, Preset{Kind: "alert", Matchers: equalities(labels, names)})
+	if names, leftOut := alertNames(labels, src); len(names) > 0 {
+		out = append(out, Preset{Kind: "alert", Matchers: equalities(labels, names), LeftOut: leftOut})
 	}
 
 	cluster := clusterNames(labels, src)
-	build := func(kind string, before, after []string) {
-		all := slices.Concat(before, cluster, after)
-		if labels["alertname"] == "" || slices.ContainsFunc(after, func(n string) bool { return n == "" || labels[n] == "" }) {
+	build := func(kind string, of ...string) {
+		all := append([]string{"alertname"}, cluster...)
+		if labels["alertname"] == "" {
 			return
+		}
+		for _, n := range of {
+			if n == "" || labels[n] == "" {
+				return
+			}
+			all = append(all, n)
+			// n is then of the exporter that made the alert, the same for all
+			// the objects it tells of.
+			if exported := "exported_" + n; labels[exported] != "" {
+				all = append(all, exported)
+			}
 		}
 		out = append(out, Preset{Kind: kind, Matchers: equalities(labels, all)})
 	}
@@ -199,14 +196,33 @@ func Presets(labels map[string]string, src config.Source, appLabels []string, de
 			break
 		}
 	}
-	// An empty appLabel makes build skip the preset.
-	build("app", []string{"alertname"}, []string{"namespace", appLabel})
+	build("app", "namespace", appLabel) // an empty appLabel makes build skip the preset
 	if deployment != "" {
 		own, pods := deploymentMatchers(labels, src, deployment)
 		out = append(out, Preset{Kind: "deployment", Matchers: own, PodMatchers: pods})
 	}
-	build("node", []string{"alertname"}, []string{"node"})
+	build("node", "node")
 	return out
+}
+
+// alertNames are the labels of the "alert" preset and those it leaves out, both
+// sorted. A subset of the labels still matches the alert, but others too. Past
+// the matcher limit, alertname and the cluster labels are kept first, then those
+// that name the object.
+func alertNames(labels map[string]string, src config.Source) (names, leftOut []string) {
+	order := slices.Concat([]string{"alertname"}, src.ClusterLabels, ingest.LabelOrder(labels))
+	for _, n := range order {
+		switch v := labels[n]; {
+		case v == "" || slices.Contains(names, n) || slices.Contains(leftOut, n):
+		case len(names) < maxMatchers && presetLabel(n, v):
+			names = append(names, n)
+		default:
+			leftOut = append(leftOut, n)
+		}
+	}
+	slices.Sort(names)
+	slices.Sort(leftOut)
+	return names, leftOut
 }
 
 // clusterNames are the cluster labels of src that labels have.
@@ -294,12 +310,13 @@ func matchersKey(ms []Matcher) string {
 	return strings.Join(keys, ",")
 }
 
-// presetLabel reports whether the label n=v goes into the "alert" preset:
-// one a matcher may hold, so that the preset passes Validate, and not the
-// trimmed marker, which is alertdesk's own and absent from Alertmanager's
-// copy of the alert.
+// presetLabel reports whether the label n=v may go into the "alert" preset:
+// one a matcher may hold, so that the preset passes Validate, and one that
+// Alertmanager's copy of the alert has: not the trimmed marker, which is
+// alertdesk's own, nor a value with U+FFFD, which ingest puts for bytes that
+// Postgres does not take.
 func presetLabel(n, v string) bool {
-	return v != "" && n != store.TrimmedLabel && matcherName.MatchString(n) && len(v) <= maxValueBytes
+	return n != store.TrimmedLabel && matcherName.MatchString(n) && len(v) <= maxValueBytes && !strings.ContainsRune(v, '\uFFFD')
 }
 
 func equalities(labels map[string]string, names []string) []Matcher {

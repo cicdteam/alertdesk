@@ -63,6 +63,7 @@ test.each([
   ['Alert of a workload', ms('alertname=Down', 'namespace=shop', 'statefulset=db'), 'Down у StatefulSet shop/db'],
   ['Alert of a node', ms('alertname=KubeNodeNotReady', 'node=worker-7', 'namespace=monitoring'), 'KubeNodeNotReady на ноде worker-7'],
   ['Alert in a namespace', ms('alertname=CdnMetricMissing', 'namespace=cdn', 'severity=warning'), 'CdnMetricMissing в cdn'],
+  ['Alert of the node of an exporter', ms('alertname=A', 'node=infra-1', 'exported_node=worker-5'), 'A на ноде worker-5'],
   ['Alert everywhere', ms('alertname=TargetDown', 'job=node-exporter'), 'TargetDown'],
   ['22 labels', all, 'KubePodCrashLooping у пода shop/checkout-7d9f8b6c5-abcde'],
   // Without the alert the object is all that is silenced.

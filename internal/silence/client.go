@@ -28,6 +28,7 @@ import (
 
 const (
 	requestTimeout = 10 * time.Second
+	readTimeout    = 4 * time.Second // of a GET: the browser waits 20 s for all peers of a source
 	matchTimeout   = 3 * time.Second
 	maxBody        = 16 << 20
 	errMsgLimit    = 512
@@ -49,7 +50,7 @@ var (
 	ErrUnavailable = errors.New("alertmanager unavailable")
 )
 
-// AMError is a 4xx answer from Alertmanager.
+// AMError is a 4xx answer from Alertmanager, or a redirect that was not followed.
 type AMError struct {
 	Status int
 	Msg    string // cut to 512 bytes
@@ -98,10 +99,43 @@ func NewClient(cfg *config.Config, m *Metrics) (*Client, error) {
 		if err != nil {
 			return nil, fmt.Errorf("building HTTP client for source %q: %w", src.Name, err)
 		}
+		hc.CheckRedirect = keepMethod(hc.CheckRedirect)
 		c.sources[src.Name] = src
 		c.clients[src.Name] = hc
 	}
 	return c, nil
+}
+
+// keepMethod stops at a redirect that would make a GET of a write, whose
+// answer would then say nothing about the silence. Else next decides, or
+// without one the limit that net/http has.
+func keepMethod(next func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		switch {
+		case req.Method != via[0].Method:
+			return http.ErrUseLastResponse
+		case next != nil:
+			return next(req, via)
+		case len(via) >= 10:
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+}
+
+// amTime is a time in an answer of Alertmanager, which takes and writes years
+// past 9999. Neither time.Time nor the JSON of alertdesk holds them: such a
+// time is read as the end of 9999.
+type amTime struct{ time.Time }
+
+var farYear = regexp.MustCompile(`^"\d{5,}-`)
+
+func (t *amTime) UnmarshalJSON(b []byte) error {
+	if farYear.Match(b) {
+		t.Time = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+		return nil
+	}
+	return t.Time.UnmarshalJSON(b)
 }
 
 // Wire format of Alertmanager v2.
@@ -115,8 +149,8 @@ type amMatcher struct {
 type amSilence struct {
 	ID        string      `json:"id,omitempty"`
 	Matchers  []amMatcher `json:"matchers"`
-	StartsAt  time.Time   `json:"startsAt"`
-	EndsAt    time.Time   `json:"endsAt"`
+	StartsAt  amTime      `json:"startsAt"`
+	EndsAt    amTime      `json:"endsAt"`
 	CreatedBy string      `json:"createdBy"`
 	Comment   string      `json:"comment"`
 	Status    *struct {
@@ -130,7 +164,7 @@ func (c *Client) Create(ctx context.Context, source string, s Silence) (string, 
 	if s.ID != "" && c.replaced(ctx, source, s) {
 		return "", ErrNotFound
 	}
-	body := amSilence{ID: s.ID, StartsAt: s.StartsAt, EndsAt: s.EndsAt, CreatedBy: s.CreatedBy, Comment: s.Comment}
+	body := amSilence{ID: s.ID, StartsAt: amTime{s.StartsAt}, EndsAt: amTime{s.EndsAt}, CreatedBy: s.CreatedBy, Comment: s.Comment}
 	body.Matchers = make([]amMatcher, len(s.Matchers))
 	for i, m := range s.Matchers {
 		body.Matchers[i] = amMatcher(m)
@@ -183,7 +217,7 @@ func (c *Client) List(ctx context.Context, source string) ([]Silence, error) {
 			continue
 		}
 		s := Silence{
-			Source: source, ID: g.ID, StartsAt: g.StartsAt, EndsAt: g.EndsAt,
+			Source: source, ID: g.ID, StartsAt: g.StartsAt.Time, EndsAt: g.EndsAt.Time,
 			CreatedBy: g.CreatedBy, Comment: g.Comment, State: g.Status.State,
 		}
 		for _, m := range g.Matchers {
@@ -286,7 +320,10 @@ func escapeValue(v string) string { return valueEscaper.Replace(v) }
 // do sends the request to the peers in order; the first peer that answers
 // with anything but a transport error or 5xx decides. A POST moves on only
 // when no connection to the peer was made: one that may have reached a peer
-// is never sent again, which could store a second silence.
+// is never sent again, which could store a second silence. Behind a redirect
+// that is not followed nothing was read or written, so the next peer is asked;
+// the redirect is the error when no peer answers, but for an expire that also
+// failed at another peer in another way: that peer may have carried it out.
 // Errors name the peer host only.
 func (c *Client) do(ctx context.Context, action, source, method, path string, query url.Values, body []byte, out any) (err error) {
 	defer func() { c.m.requests.WithLabelValues(action, resultOf(err)).Inc() }()
@@ -294,7 +331,7 @@ func (c *Client) do(ctx context.Context, action, source, method, path string, qu
 	if !ok {
 		return ErrUnknownSource
 	}
-	var last error
+	var last, redirect error
 	for _, base := range src.AlertmanagerURLs {
 		target, host, perr := peerURL(base, path, query)
 		if perr != nil {
@@ -302,6 +339,10 @@ func (c *Client) do(ctx context.Context, action, source, method, path string, qu
 			continue
 		}
 		retry, rerr := c.once(ctx, src.Name, host, method, target, body, out)
+		if ae, ok := errors.AsType[*AMError](rerr); ok && ae.Status < 400 {
+			redirect = rerr
+			continue
+		}
 		if !retry {
 			return rerr
 		}
@@ -309,6 +350,9 @@ func (c *Client) do(ctx context.Context, action, source, method, path string, qu
 		if ctx.Err() != nil {
 			break
 		}
+	}
+	if redirect != nil && (last == nil || method != http.MethodDelete) {
+		return redirect
 	}
 	return fmt.Errorf("%w: %w", ErrUnavailable, last)
 }
@@ -328,7 +372,11 @@ func peerURL(base, path string, query url.Values) (target, host string, err erro
 
 // once reports whether the next peer should be tried.
 func (c *Client) once(ctx context.Context, source, host, method, target string, body []byte, out any) (retry bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	timeout := requestTimeout
+	if method == http.MethodGet {
+		timeout = readTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var connected atomic.Bool
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
@@ -409,6 +457,8 @@ func statusError(resp *http.Response, method, host string) (retry bool, err erro
 		return false, nil
 	case code == http.StatusNotFound && method == http.MethodDelete:
 		return false, ErrNotFound
+	case code >= 300 && code < 400:
+		return false, &AMError{Status: code, Msg: fmt.Sprintf("a redirect from %s: put the address it leads to in alertmanager_urls", host)}
 	case code >= 400 && code < 500:
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, errMsgLimit))
 		return false, &AMError{Status: code, Msg: strings.TrimSpace(strings.ToValidUTF8(string(msg), ""))}

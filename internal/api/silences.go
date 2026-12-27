@@ -114,7 +114,7 @@ type silenceRequest struct {
 	Duration  string            `json:"duration"`
 	EndsAt    time.Time         `json:"ends_at"`
 	Comment   string            `json:"comment"`
-	Confirmed bool              `json:"confirmed"`
+	Confirmed []string          `json:"confirmed"` // the confirm_reasons the user has agreed to
 }
 
 // decode reads the capped body into v; it answers 400 and returns false on failure.
@@ -199,7 +199,8 @@ func (a *silenceAPI) create(w http.ResponseWriter, r *http.Request) {
 		silenceError(w, r, err)
 		return
 	}
-	if reasons := silence.ConfirmReasons(req.Matchers, len(got), src); len(reasons) > 0 && !req.Confirmed {
+	reasons := silence.ConfirmReasons(req.Matchers, len(got), src)
+	if slices.ContainsFunc(reasons, func(r string) bool { return !slices.Contains(req.Confirmed, r) }) {
 		writeJSON(w, http.StatusConflict, map[string]any{
 			"error": "confirm_required", "confirm_reasons": reasons, "unanswered_peers": unanswered,
 		})
@@ -207,8 +208,10 @@ func (a *silenceAPI) create(w http.ResponseWriter, r *http.Request) {
 	}
 	// A browser that goes away must not cancel a write on its way to
 	// Alertmanager; each peer still has its own timeout.
+	// Alertmanager makes a start in the past its own now: with that of a clock
+	// ahead of it the silence would be pending.
 	id, err := a.d.Silences.Create(context.WithoutCancel(r.Context()), src.Name, silence.Silence{
-		ID: req.ID, Matchers: req.Matchers, StartsAt: now, EndsAt: end,
+		ID: req.ID, Matchers: req.Matchers, StartsAt: now.Add(-time.Hour), EndsAt: end,
 		CreatedBy: user.Login, Comment: strings.TrimSpace(req.Comment),
 	})
 	attrs = append(attrs, "id", id, "ends_at", end.UTC().Format(time.RFC3339))

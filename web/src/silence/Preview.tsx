@@ -17,12 +17,14 @@ const reasonKeys: Record<string, string> = {
 
 // Preview tells what the matchers mute (data), and whether that is more than
 // the alert to silence (ofAlert), or why it is unknown (error), and asks to
-// confirm what confirm gives reasons for.
+// confirm what confirm gives reasons for. leftOut is the text of left_out, the
+// reason that the dialog adds.
 export function Preview({
   ofAlert,
   data,
   error,
   confirm,
+  leftOut,
   understood,
   onUnderstood,
 }: {
@@ -30,6 +32,7 @@ export function Preview({
   data?: PreviewResponse;
   error?: { text: string; title?: string };
   confirm?: Confirm;
+  leftOut?: string;
   understood: boolean;
   onUnderstood: (v: boolean) => void;
 }) {
@@ -65,7 +68,9 @@ export function Preview({
         <>
           <ul>
             {reasons.map((r) => (
-              <li key={r}>{reasonKeys[r] ? t(reasonKeys[r]) : r}</li>
+              <li key={r} className="text">
+                {r === 'left_out' ? leftOut : reasonKeys[r] ? t(reasonKeys[r]) : r}
+              </li>
             ))}
           </ul>
           <label>
