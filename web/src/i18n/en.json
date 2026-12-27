@@ -364,6 +364,7 @@
     "countAtLeast": "{{n}} of at least {{total}}",
     "levelFiltered": "errors only",
     "truncated": "answer cut to the size limit",
+    "partial": "Elasticsearch answered only in part, there may be more lines",
     "empty": "No lines in this window",
     "lastSeen": "No lines in this window; last line at {{time}}",
     "failed": "Could not read the logs: {{error}}",

@@ -50,6 +50,7 @@ function AppLogs({ l }: { l: LogsResult }) {
   const clock = useClock();
   return (
     <>
+      {l.partial && <p>{t('logs.partial')}</p>}
       {l.lines.length > 0 ? (
         <ol className="loglines">
           {l.lines.map((x, i) => (
@@ -60,7 +61,11 @@ function AppLogs({ l }: { l: LogsResult }) {
           ))}
         </ol>
       ) : (
-        <p className="muted">{l.last_seen ? t('logs.lastSeen', { time: formatTime(l.last_seen) }) : t('logs.empty')}</p>
+        !l.partial && (
+          <p className="muted">
+            {l.last_seen ? t('logs.lastSeen', { time: formatTime(l.last_seen) }) : t('logs.empty')}
+          </p>
+        )
       )}
       <Count
         shown={l.lines.length}
@@ -83,6 +88,7 @@ function AccessLogs({ a, error }: { a?: AccessResult; error?: string }) {
     <>
       <h3>{t('logs.access')}</h3>
       {error && <p className="text">{t('logs.accessFailed', { error })}</p>}
+      {a?.partial && <p>{t('logs.partial')}</p>}
       {statuses.length > 0 && (
         <p>{t('logs.upstream', { statuses: statuses.map(([s, n]) => `${s} x${n}`).join(', ') })}</p>
       )}
