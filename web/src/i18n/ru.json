@@ -21,7 +21,17 @@
     "some_many": "Нет связи: {{lost}} из {{count}} кластеров",
     "some_other": "Нет связи: {{lost}} из {{count}} кластеров",
     "all": "Нет связи со всеми кластерами",
-    "short": "Нет связи: {{lost}}"
+    "short": "Нет связи: {{lost}}",
+    "both": "Нет связи: {{lost}}, нет heartbeat: {{silent}}"
+  },
+  "silent": {
+    "one": "Нет heartbeat: {{name}}",
+    "some_one": "Нет heartbeat: {{lost}} из {{count}} кластера",
+    "some_few": "Нет heartbeat: {{lost}} из {{count}} кластеров",
+    "some_many": "Нет heartbeat: {{lost}} из {{count}} кластеров",
+    "some_other": "Нет heartbeat: {{lost}} из {{count}} кластеров",
+    "all": "Нет heartbeat ни от одного кластера",
+    "short": "Нет heartbeat: {{lost}}"
   },
   "theme": {
     "toDark": "Тёмная тема",

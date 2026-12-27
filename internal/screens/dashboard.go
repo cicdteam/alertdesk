@@ -266,10 +266,21 @@ func state(in Input, cluster string, statuses map[string]store.SourceStatus) (st
 		}
 	}
 	if in.Config.HeartbeatOn() {
+		// Since the first of the sources lost it; one that never had it has no time.
+		var since time.Time
+		silent := false
 		for _, st := range beating {
-			if hb := st.Heartbeats[cluster]; stale(hb) {
-				return stateNoHeartbeat, hb, ""
+			hb := st.Heartbeats[cluster]
+			if !stale(hb) {
+				continue
 			}
+			silent = true
+			if since.IsZero() || (!hb.IsZero() && hb.Before(since)) {
+				since = hb
+			}
+		}
+		if silent {
+			return stateNoHeartbeat, since, ""
 		}
 	}
 	return stateOK, time.Time{}, ""
@@ -279,6 +290,23 @@ func state(in Input, cluster string, statuses map[string]store.SourceStatus) (st
 // zero for none, is not heard from any more at now.
 func Stale(cfg *config.Config, now, t time.Time) bool {
 	return t.IsZero() || now.Sub(t) > stalePolls*cfg.PollInterval
+}
+
+// Silent lists the clusters of source s, with status st, whose heartbeat came
+// before and stopped, while the source itself is heard from: the evaluator of
+// their alerts is gone, not their Alertmanager. A cluster that never had a
+// heartbeat is left out, unlike in state.
+func Silent(cfg *config.Config, now time.Time, s config.Source, st store.SourceStatus) []string {
+	if !cfg.HeartbeatOn() || Stale(cfg, now, st.LastPollOKAt) {
+		return nil
+	}
+	var out []string
+	for _, c := range slices.Compact(slices.Sorted(maps.Values(s.Clusters))) {
+		if hb := st.Heartbeats[c]; !hb.IsZero() && Stale(cfg, now, hb) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // burst chains the starts of fresh firing alerts no more than burstGap apart

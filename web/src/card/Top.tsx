@@ -4,7 +4,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import type { Alert, ClusterRow, Silence } from '../api/types';
+import type { Alert, Silence } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { CopyLink, ShareButton } from '../components/ShareButton';
 import { LabelPair, Linkified } from '../components/Text';
@@ -13,6 +13,7 @@ import { feedUrl } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
 import { plain } from '../lib/marks';
 import { endText, shareAlertText } from '../lib/share';
+import type { ClusterState } from '../lib/useClusterStates';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { ExtendButton } from '../silence/ExtendButton';
@@ -23,7 +24,7 @@ import { SilenceDialog } from '../silence/SilenceDialog';
 export type TopProps = {
   alert: Alert;
   now: Date; // when the alert was fetched
-  clusterState?: ClusterRow['state'];
+  clusterState?: ClusterState;
   order: string[];
   silences: Silence[]; // the silences of silenced_by
   listed: Silence[]; // every one of the source: the other half of one may not mute the alert
@@ -106,7 +107,7 @@ export function Top({ alert: a, now, clusterState, order, silences, listed, load
         )}
       </nav>
       <div className="line">
-        <StatusBadge alert={a} clusterState={clusterState} />
+        <StatusBadge alert={a} cluster={clusterState} />
         <SeverityBadge severity={a.severity} order={order} />
         <span className="mono">
           {a.status === 'firing' ? since(a.starts_at, now) : endText(a, t, (iso) => formatTime(iso, now))}

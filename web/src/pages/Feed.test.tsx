@@ -111,6 +111,27 @@ test('Feed marks alerts of a no_data cluster', async () => {
   expect(row(2)?.textContent).not.toContain('state unknown');
 });
 
+test('Feed doubts the alerts that ended with the heartbeat of their cluster', async () => {
+  const silent: Dashboard = {
+    ...dashboard,
+    clusters: dashboard.clusters.map((c) => ({ ...c, state: 'no_heartbeat', since: '2026-12-18T14:00:00Z' })),
+  };
+  await load(
+    '/alerts',
+    () =>
+      json(
+        200,
+        page([
+          makeAlert({ id: 1, alertname: 'Fires' }),
+          resolved(2, '13:00', '13:58', { alertname: 'EndedWith' }),
+          resolved(3, '12:00', '13:00', { alertname: 'EndedBefore' }),
+        ]),
+      ),
+    { 'GET /api/v1/dashboard': () => json(200, silent) },
+  );
+  expect([1, 2, 3].map((id) => row(id)?.textContent.includes('state unknown'))).toEqual([false, true, false]);
+});
+
 test('Feed puts a filter change into the URL and refetches', async () => {
   await load('/alerts?cluster=prod-1', () => json(200, page([])));
   expect(requests.map(String)).toEqual(['cluster=prod-1']);

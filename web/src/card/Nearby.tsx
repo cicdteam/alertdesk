@@ -4,7 +4,7 @@
 import { Fragment, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import type { Brief, ClusterRow, Context } from '../api/types';
+import type { Brief, Context } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { allKey } from '../i18n';
 import { appName } from '../lib/feed';
@@ -12,6 +12,7 @@ import { feedUrl } from '../lib/feedUrl';
 import { formatTime } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
 import { plain } from '../lib/marks';
+import type { ClusterState } from '../lib/useClusterStates';
 
 // BriefRow is one alert of a list on the card, a link to its card: six
 // cells, an empty one where it has no object or hint, so that the cells
@@ -23,7 +24,7 @@ export function BriefRow({
 }: {
   b: Brief;
   order: string[];
-  clusterState?: ClusterRow['state'];
+  clusterState?: ClusterState;
 }) {
   const { t } = useTranslation();
   const hint = hintParts(b.hint, b.starts_at, t).join(' | ');
@@ -33,7 +34,7 @@ export function BriefRow({
         <span>{formatTime(b.starts_at)}</span>
         <SeverityBadge severity={b.severity} order={order} />
         <span className="status">
-          <StatusBadge alert={b} clusterState={clusterState} />
+          <StatusBadge alert={b} cluster={clusterState} />
         </span>
         <b>{plain(b.title)}</b>
         <span>{appName(b.app, b.namespace) || b.node}</span>
@@ -61,7 +62,7 @@ export function Nearby({
   cluster: string;
   c: Context;
   order: string[];
-  clusterState?: ClusterRow['state'];
+  clusterState?: ClusterState;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);

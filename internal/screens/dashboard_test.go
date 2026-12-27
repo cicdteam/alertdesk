@@ -6,6 +6,7 @@ package screens_test
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -544,5 +545,50 @@ func TestBuildBrokenSourceURL(t *testing.T) {
 				t.Errorf("BrokenRuleSources[0].URL with urls %q, origin %d = %q, want %q", tc.urls, tc.origin, got, tc.want)
 			}
 		})
+	}
+}
+
+// A cluster with several sources is without a heartbeat since the first of
+// them lost it, in whatever order the config has them; one that never had it
+// has no time to tell.
+func TestClusterStateNoHeartbeatOfSources(t *testing.T) {
+	heard := func(source string, ago time.Duration) store.SourceStatus {
+		st := store.SourceStatus{Source: source, LastPollOKAt: now.Add(-30 * time.Second)}
+		if ago > 0 {
+			st.Heartbeats = map[string]time.Time{"prod-1": now.Add(-ago)}
+		}
+		return st
+	}
+	for _, tc := range []struct {
+		name       string
+		a, b       time.Duration // since the last heartbeat; 0 for never
+		wantSince  time.Time
+		wantSilent int // sources that tell it
+	}{
+		{name: "one never had it", a: 10 * time.Minute, wantSince: now.Add(-10 * time.Minute), wantSilent: 1},
+		{name: "stopped at different times", a: 10 * time.Minute, b: time.Hour, wantSince: now.Add(-time.Hour), wantSilent: 2},
+		{name: "one still has it", a: 10 * time.Minute, b: time.Second, wantSince: now.Add(-10 * time.Minute), wantSilent: 1},
+		{name: "none ever had it"},
+	} {
+		for _, order := range [][]string{{"a", "b"}, {"b", "a"}} {
+			cfg := testConfig()
+			cfg.Sources = nil
+			for _, name := range order {
+				cfg.Sources = append(cfg.Sources, config.Source{Name: name, Cluster: "prod-1", Clusters: map[string]string{"prod-1": "prod-1"}})
+			}
+			sources := []store.SourceStatus{heard("a", tc.a), heard("b", tc.b)}
+			got := cluster(t, screens.Build(screens.Input{Now: now, Config: cfg, Sources: sources}), "prod-1")
+			if got.State != "no_heartbeat" || !got.Since.Equal(tc.wantSince) {
+				t.Errorf("%s, sources %v: state = %s since %v, want no_heartbeat since %v", tc.name, order, got.State, got.Since, tc.wantSince)
+			}
+			silent := 0
+			for i, name := range order {
+				st := sources[slices.Index([]string{"a", "b"}, name)]
+				silent += len(screens.Silent(cfg, now, cfg.Sources[i], st))
+			}
+			if silent != tc.wantSilent {
+				t.Errorf("%s, sources %v: %d tell it silent, want %d", tc.name, order, silent, tc.wantSilent)
+			}
+		}
 	}
 }

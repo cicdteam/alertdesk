@@ -19,7 +19,15 @@
     "some_one": "No contact: {{lost}} of {{count}} cluster",
     "some_other": "No contact: {{lost}} of {{count}} clusters",
     "all": "No contact with any cluster",
-    "short": "Lost: {{lost}}"
+    "short": "Lost: {{lost}}",
+    "both": "No contact: {{lost}}, no heartbeat: {{silent}}"
+  },
+  "silent": {
+    "one": "No heartbeat: {{name}}",
+    "some_one": "No heartbeat: {{lost}} of {{count}} cluster",
+    "some_other": "No heartbeat: {{lost}} of {{count}} clusters",
+    "all": "No heartbeat from any cluster",
+    "short": "No heartbeat: {{lost}}"
   },
   "theme": {
     "toDark": "Dark theme",

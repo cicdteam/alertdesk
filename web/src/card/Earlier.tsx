@@ -3,10 +3,11 @@
 
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import type { Alert, ClusterRow, Earlier as EarlierData } from '../api/types';
+import type { Alert, Earlier as EarlierData } from '../api/types';
 import { allKey } from '../i18n';
 import { type FeedFilters, feedUrl } from '../lib/feedUrl';
 import { usually } from '../lib/findings';
+import type { ClusterState } from '../lib/useClusterStates';
 import { BriefRow } from './Nearby';
 
 // Earlier is the history of alert a: its earlier firings summed up, linked
@@ -20,7 +21,7 @@ export function Earlier({
   a: Alert;
   e: EarlierData;
   order: string[];
-  clusterState?: ClusterRow['state'];
+  clusterState?: ClusterState;
 }) {
   const { t } = useTranslation();
   const sum = [

@@ -5,7 +5,7 @@ import { Fragment, memo, useEffect, useMemo, useState, useSyncExternalStore } fr
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { getJSON } from '../api/client';
-import type { Alert, ClusterRow, Page } from '../api/types';
+import type { Alert, Page } from '../api/types';
 import { SeverityBadge, StatusBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { SilenceButton } from '../components/SilenceButton';
@@ -25,14 +25,14 @@ import { apiQuery, feedUrl, parseFeed, type FeedFilters } from '../lib/feedUrl';
 import { formatDuration, formatTime } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
 import { endText } from '../lib/share';
-import { useClusterStates } from '../lib/useClusterStates';
+import { type ClusterState, useClusterStates } from '../lib/useClusterStates';
 import { useKept, useKeptScroll } from '../lib/useKept';
 import { usePoll } from '../lib/usePoll';
 import { useTitle } from '../lib/useTitle';
 import { useSession } from '../session';
 import { SilenceDialog } from '../silence/SilenceDialog';
 
-type States = Record<string, ClusterRow['state']>;
+type States = Record<string, ClusterState>;
 
 // Silencing is the alert a silence dialog starts from and its preset.
 type Silencing = { alert: Alert; preset: 'alert' | 'app' | 'deployment' | 'node' };
@@ -57,7 +57,7 @@ const AlertRow = memo(function AlertRow({
   onSilence,
 }: {
   a: Alert;
-  state?: ClusterRow['state'];
+  state?: ClusterState;
   mode: GroupMode;
   order: string[];
   allFiring: boolean;
@@ -96,7 +96,7 @@ const AlertRow = memo(function AlertRow({
         {reason}
       </td>
       <td className="status">
-        <StatusBadge alert={a} clusterState={state} allFiring={allFiring} />
+        <StatusBadge alert={a} cluster={state} allFiring={allFiring} />
         {a.status === 'resolved' && <span>{endText(a, t)}</span>}
         {flap && flapping(a) > 0 && <span className="badge notice">{t('feed.flap', { n: flapping(a) })}</span>}
       </td>
