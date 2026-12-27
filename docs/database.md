@@ -39,7 +39,14 @@ With the Postgres of the chart, for the release and namespace `alertdesk`, the b
 
 ### Restore a backup
 
-Scale alertdesk to 0 before the new, empty database exists, restore into it with `pg_restore`, then scale alertdesk up again. A running alertdesk creates its tables in an empty database within seconds and fills them from the Alertmanagers; `pg_restore` then fails on them with `duplicate key value` and goes on, and the history is missing. The dump stays good: empty the database and restore again.
+1. Scale alertdesk to 0 before the new, empty database exists. With the chart set `replicaCount: 0` in the values: a `helm upgrade`, as for a new `postgres.image.tag`, undoes a `kubectl scale`.
+2. Restore. With the Postgres of the chart:
+
+       kubectl -n alertdesk exec -i alertdesk-postgres-0 -- pg_restore -U alertdesk -d alertdesk --clean --if-exists < alertdesk.dump
+
+3. Scale alertdesk back up.
+
+A running alertdesk creates its tables in an empty database within seconds and fills them from the Alertmanagers; `pg_restore` then fails on them with `duplicate key value` and goes on, and the history is missing. The dump stays good: scale alertdesk to 0 and restore again; `--clean` drops what is there.
 
 ### Give disk space back
 

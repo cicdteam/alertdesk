@@ -5,8 +5,11 @@ package leader
 
 import (
 	"context"
+	"io"
 	"maps"
+	"net"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -230,5 +233,79 @@ func TestRunReleasesOnReturn(t *testing.T) {
 	}
 	if !ok {
 		t.Error("pg_try_advisory_lock = false after Run returned, want true")
+	}
+}
+
+// A proxy between the replica and a database host that died acknowledges the
+// query itself, so the socket never gives up: the candidate has to.
+func TestCandidateGivesUpOnSilentQuery(t *testing.T) {
+	s := storetest.New(t)
+	holder := start(t, s, "silent", nil, nil)
+	defer holder.cancel()
+	<-holder.ctxs
+
+	cc := s.ConnConfig()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listening: %v", err)
+	}
+	defer ln.Close()
+	db := net.JoinHostPort(cc.Host, strconv.Itoa(int(cc.Port)))
+	conns := make(chan struct{}, 100)
+	silent := make(chan struct{})
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			d, err := net.Dial("tcp", db)
+			if err != nil {
+				_ = c.Close()
+				continue
+			}
+			conns <- struct{}{}
+			go func() {
+				_, _ = io.Copy(d, c)
+				_ = d.Close()
+			}()
+			go func() {
+				b := make([]byte, 4096)
+				for {
+					n, err := d.Read(b)
+					select {
+					case <-silent:
+						return // a dead host answers nothing and closes nothing
+					default:
+					}
+					if err != nil {
+						_ = c.Close()
+						return
+					}
+					_, _ = c.Write(b[:n])
+				}
+			}()
+		}
+	}()
+	addr := ln.Addr().(*net.TCPAddr)
+	cc.Host, cc.Port, cc.Fallbacks = addr.IP.String(), uint16(addr.Port), nil //nolint:gosec // a port
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = Run(ctx, cc, "silent", check, func(context.Context) {})
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	<-conns
+	time.Sleep(2 * check) // competing by now
+	close(silent)
+	select {
+	case <-conns:
+	case <-time.After(5 * time.Second):
+		t.Error("the candidate still waits for the answer to its lock query after 5 s")
 	}
 }
