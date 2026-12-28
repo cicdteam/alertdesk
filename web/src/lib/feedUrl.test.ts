@@ -10,8 +10,12 @@ test('feedUrl writes the filters set', () => {
 
 test('feedUrl leaves out the defaults', () => {
   expect(
-    feedUrl({ severity: ['critical', '?'], labels: { namespace: 'shop' }, range: '24h', group: 'app' }),
+    feedUrl({ severity: ['critical', '?'], labels: { namespace: 'shop' }, group: 'app' }),
   ).toBe('/alerts?severity=critical&severity=%3F&label.namespace=shop');
+});
+
+test('feedUrl writes a range of 24 h like any other', () => {
+  expect(feedUrl({ range: '24h' })).toBe('/alerts?range=24h');
 });
 
 test('feedUrl writes silenced=include', () => {
@@ -59,7 +63,6 @@ test('parseFeed reads back what feedUrl writes', () => {
     severity: ['critical', '?'],
     q: 'oom kill',
     labels: { pod: 'api-1', namespace: 'shop' },
-    range: '6h',
     from: '2026-12-18T01:05:00Z',
     to: '2026-12-18T15:00:00Z',
     group: 'none',
@@ -68,6 +71,7 @@ test('parseFeed reads back what feedUrl writes', () => {
   };
   const url = feedUrl(f);
   expect(parseFeed(new URLSearchParams(url.slice(url.indexOf('?') + 1)))).toStrictEqual(f);
+  expect(parseFeed(new URLSearchParams('range=24h'))).toStrictEqual({ range: '24h' });
 });
 
 test('parseFeed leaves out defaults, unknown keys and bad values', () => {
@@ -86,9 +90,9 @@ test('parseFeed opens old links of the renamed groupings', () => {
 
 const now = new Date('2026-12-18T15:00:00Z');
 
-test('apiQuery turns range into from and does not send group', () => {
+test('apiQuery turns range into started_from and does not send group', () => {
   const q = apiQuery({ cluster: 'prod-1', range: '6h', group: 'alert' }, now);
-  expect(q.toString()).toBe('cluster=prod-1&from=2026-12-18T09%3A00%3A00.000Z');
+  expect(q.toString()).toBe('cluster=prod-1&started_from=2026-12-18T09%3A00%3A00.000Z');
 });
 
 test('apiQuery sends silenced', () => {
@@ -112,7 +116,6 @@ test('apiQuery uses the API names and passes from and to as they are', () => {
         severity: ['critical', '?'],
         q: 'oom kill',
         labels: { pod: 'api-1' },
-        range: '6h',
         from: '2026-12-18T01:05:00Z',
         to: '2026-12-18T15:00:00Z',
         group: 'none',
@@ -128,7 +131,7 @@ test('apiQuery uses the API names and passes from and to as they are', () => {
   );
 });
 
-test('apiQuery leaves the default 24 h to the API', () => {
+test('apiQuery sends no time without a range', () => {
   expect(apiQuery({}, now).toString()).toBe('');
 });
 
@@ -189,19 +192,12 @@ test('parseFeed drops a bad fingerprint, a bad silence, a bad start time and a s
   });
 });
 
-// A link may carry a range or from and to beside a start window (an old link,
-// an edit by hand): both reach the API.
-test('parseFeed and apiQuery keep a range beside a start window', () => {
-  const f = parseFeed(
-    new URLSearchParams('range=7d&started_from=2026-12-18T14:28:00.123456Z&started_to=2026-12-18T14:58:00.123456Z'),
-  );
-  expect(f).toStrictEqual({
-    range: '7d',
-    started_from: '2026-12-18T14:28:00.123456Z',
-    started_to: '2026-12-18T14:58:00.123456Z',
-  });
-  expect(apiQuery(f, now).toString()).toBe(
-    'from=2026-12-11T15%3A00%3A00.000Z' +
-      '&started_from=2026-12-18T14%3A28%3A00.123456Z&started_to=2026-12-18T14%3A58%3A00.123456Z',
-  );
+// A link edited by hand may carry both: the explicit window wins.
+test('parseFeed drops a range beside a window', () => {
+  for (const k of ['from', 'to', 'started_from', 'started_to']) {
+    const window = { [k]: '2026-12-18T14:28:00Z' };
+    expect(parseFeed(new URLSearchParams({ range: '7d', ...window }))).toStrictEqual(window);
+  }
+  // A window that cannot be read is none.
+  expect(parseFeed(new URLSearchParams('range=7d&from=x'))).toStrictEqual({ range: '7d' });
 });

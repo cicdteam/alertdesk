@@ -235,7 +235,7 @@ func TestFeedIsTheJSONOfThePage(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "nil items", page: store.Page{}},
-		{name: "empty", page: store.Page{Items: []store.Alert{}, SilencedHidden: 3}},
+		{name: "empty", page: store.Page{Items: []store.Alert{}, SilencedHidden: 3, Firing: 4, Resolved: 5}},
 		{name: "one", page: store.Page{Items: []store.Alert{alert(1, "cpu")}, NextCursor: "abc"}},
 		{name: "several", page: store.Page{Items: []store.Alert{alert(1, "cpu"), alert(2, ""), alert(3, "é")}, Truncated: true}},
 		{name: "HTML", page: store.Page{Items: []store.Alert{alert(1, `<b>"a" & 'b'</b> `+"\u2028")}, NextCursor: "<&>"}},

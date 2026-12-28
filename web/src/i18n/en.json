@@ -150,6 +150,8 @@
     "resolved": "resolved, {{end}}",
     "feed": "Alerts {{filters}} from {{from}} to {{to}}: {{url}}",
     "feedAll": "Alerts from {{from}} to {{to}}: {{url}}",
+    "feedUntil": "Alerts {{filters}} until {{to}}: {{url}}",
+    "feedAllUntil": "Alerts until {{to}}: {{url}}",
     "feedNoWindow": "Alerts {{filters}}: {{url}}",
     "silenced": "including silenced",
     "inhibited": "including inhibited"
@@ -191,6 +193,10 @@
     "rows": "Alerts of the group: {{title}}",
     "noApp": "no app",
     "counts": "firing {{firing}}, resolved {{resolved}}",
+    "total": {
+      "firing": "firing {{n}}",
+      "resolved": "resolved {{n}}"
+    },
     "flap": "flapping: {{n}} in 24\u00a0h",
     "flapUsual": "flapping: {{n}} in 24\u00a0h, usually {{usual}}",
     "silence": "Silence",

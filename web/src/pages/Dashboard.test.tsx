@@ -268,10 +268,10 @@ test('Dashboard links the tiles, the burst and the noisy rows to the feed', asyn
     '/alerts?cluster=prod-1&status=firing&started_from=2026-12-18T01%3A05%3A00Z&started_to=2026-12-18T01%3A40%3A00Z',
   );
 
-  // 24 h is the feed's default range.
-  expect(href(screen.getByRole('link', { name: 'checkout 14' }))).toBe('/alerts?cluster=prod-1&app=checkout');
+  // Counted by their start, as the range selects, silenced and inhibited too.
+  expect(href(screen.getByRole('link', { name: 'checkout 14' }))).toBe('/alerts?cluster=prod-1&app=checkout&range=24h&inhibited=include&silenced=include');
   expect(href(screen.getByRole('link', { name: 'NodeClockSkew 9' }))).toBe(
-    '/alerts?cluster=prod-1&alertname=NodeClockSkew',
+    '/alerts?cluster=prod-1&alertname=NodeClockSkew&range=24h&inhibited=include&silenced=include',
   );
 });
 
@@ -292,6 +292,7 @@ test('Dashboard links the burst to the firing alerts that started in it, with th
   );
 });
 
+// Counted by their end, so from and not a range.
 test('Dashboard links each resolved severity to its feed with its count', async () => {
   await load(() => json(200, { ...fixture, resolved_12h: { warning: 17, '?': 2, critical: 4 } }));
   const line = screen.getByRole('link', { name: '4 critical' }).closest('p');
@@ -299,9 +300,9 @@ test('Dashboard links each resolved severity to its feed with its count', async 
   expect(
     [...(line?.querySelectorAll('a') ?? [])].map((a) => [a.textContent, a.getAttribute('href'), a.dataset.count]),
   ).toEqual([
-    ['4 critical', '/alerts?status=resolved&severity=critical&range=12h', '4'],
-    ['17 warning', '/alerts?status=resolved&severity=warning&range=12h', '17'],
-    ['2 ?', '/alerts?status=resolved&severity=%3F&range=12h', '2'],
+    ['4 critical', '/alerts?status=resolved&severity=critical&from=2026-12-18T03%3A00%3A00.000Z', '4'],
+    ['17 warning', '/alerts?status=resolved&severity=warning&from=2026-12-18T03%3A00%3A00.000Z', '17'],
+    ['2 ?', '/alerts?status=resolved&severity=%3F&from=2026-12-18T03%3A00%3A00.000Z', '2'],
   ]);
 });
 
@@ -407,8 +408,8 @@ test('Dashboard names the cluster of noisy rows when they come from several', as
       ],
     }),
   );
-  expect(href(screen.getByRole('link', { name: 'checkout (prod-1) 14' }))).toBe('/alerts?cluster=prod-1&app=checkout');
-  expect(href(screen.getByRole('link', { name: 'checkout (prod-2) 4' }))).toBe('/alerts?cluster=prod-2&app=checkout');
+  expect(href(screen.getByRole('link', { name: 'checkout (prod-1) 14' }))).toBe('/alerts?cluster=prod-1&app=checkout&range=24h&inhibited=include&silenced=include');
+  expect(href(screen.getByRole('link', { name: 'checkout (prod-2) 4' }))).toBe('/alerts?cluster=prod-2&app=checkout&range=24h&inhibited=include&silenced=include');
 });
 
 test('Dashboard names a noisy app by its namespace and keeps it in the link', async () => {
@@ -422,10 +423,10 @@ test('Dashboard names a noisy app by its namespace and keeps it in the link', as
     }),
   );
   expect(href(screen.getByRole('link', { name: 'shop/checkout 14' }))).toBe(
-    '/alerts?cluster=prod-1&app=checkout&label.namespace=shop',
+    '/alerts?cluster=prod-1&app=checkout&label.namespace=shop&range=24h&inhibited=include&silenced=include',
   );
   expect(href(screen.getByRole('link', { name: 'shop2/checkout 4' }))).toBe(
-    '/alerts?cluster=prod-1&app=checkout&label.namespace=shop2',
+    '/alerts?cluster=prod-1&app=checkout&label.namespace=shop2&range=24h&inhibited=include&silenced=include',
   );
 });
 

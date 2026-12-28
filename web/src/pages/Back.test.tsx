@@ -53,7 +53,14 @@ function Navigator() {
   return null;
 }
 
-const page = (items: Alert[], next_cursor = ''): Page => ({ items, next_cursor, truncated: false, silenced_hidden: 0 });
+const page = (items: Alert[], next_cursor = ''): Page => ({
+  items,
+  next_cursor,
+  truncated: false,
+  silenced_hidden: 0,
+  firing: items.filter((a) => a.status === 'firing').length,
+  resolved: items.filter((a) => a.status === 'resolved').length,
+});
 
 const shows = (id: number) => screen.queryAllByRole('link').some((a) => a.getAttribute('href') === `/a/${id}`);
 
@@ -159,6 +166,7 @@ test('Back brings the rows up to date and leaves the new ones to the button', as
   await load('/alerts?silenced=include&group=none');
   fireEvent.click(screen.getByRole('button', { name: 'Load more resolved' }));
   await tick(0);
+  expect(screen.getByText('firing 3, resolved 0')).toBeTruthy();
   scrollTo(4517);
   go('/a/1');
   // Meanwhile 1 is silenced, 2 left the list and 4 began.
@@ -172,8 +180,42 @@ test('Back brings the rows up to date and leaves the new ones to the button', as
   // The page loaded after the first is not in the answer, and stays.
   expect(shows(90)).toBe(true);
   expect(shows(4)).toBe(false);
+  // The totals are of the rows shown: without 2, and without 4 until asked.
+  expect(screen.getByText('firing 2, resolved 0')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '1 new' }));
   expect(shows(4)).toBe(true);
+  expect(screen.getByText('firing 3, resolved 0')).toBeTruthy();
+});
+
+// An answer without a next page holds every resolved alert: one that is
+// missing left the period, also when a later page brought it.
+test('Back drops the resolved rows that left a list the answer holds whole', async () => {
+  const ended = (id: number) => makeAlert({ id, status: 'resolved', fingerprint: `r${id}` });
+  list = page([makeAlert({ id: 1 }), ended(2), ended(3)]);
+  await load('/alerts?range=1h&group=none');
+  scrollTo(4517);
+  go('/a/1');
+  list = page([makeAlert({ id: 1 }), ended(2)]);
+  go(-1);
+  await tick(0);
+  expect(screen.getByText('firing 1, resolved 1')).toBeTruthy();
+  expect([1, 2, 3].map(shows)).toEqual([true, true, false]);
+});
+
+test('Back drops the rows of a later page once the answer holds the whole list', async () => {
+  const ended = (id: number) => makeAlert({ id, status: 'resolved', fingerprint: `r${id}` });
+  list = { ...page([makeAlert({ id: 1 }), ended(2)], 'c2'), resolved: 2 };
+  await load('/alerts?range=1h&group=none');
+  fireEvent.click(screen.getByRole('button', { name: 'Load more resolved' }));
+  await tick(0);
+  expect(shows(90)).toBe(true);
+  scrollTo(4517);
+  go('/a/1');
+  list = page([makeAlert({ id: 1 }), ended(2)]);
+  go(-1);
+  await tick(0);
+  expect(screen.getByText('firing 1, resolved 1')).toBeTruthy();
+  expect([1, 2, 90].map(shows)).toEqual([true, true, false]);
 });
 
 test('After the way back the list holds still again', async () => {

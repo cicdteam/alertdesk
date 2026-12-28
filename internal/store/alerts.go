@@ -571,6 +571,10 @@ type Page struct {
 	Items      []Alert `json:"items"`       // first page: every matching firing row (cap 5000), then resolved rows
 	NextCursor string  `json:"next_cursor"` // "" when no more resolved rows
 	Truncated  bool    `json:"truncated"`   // the firing rows hit the cap
+	// Firing and Resolved are how many rows match, those past the cap and on
+	// later pages too; on the first page only, 0 on later ones.
+	Firing   int `json:"firing"`
+	Resolved int `json:"resolved"`
 	// SilencedHidden is how many firing silenced rows HideSilenced dropped
 	// from the first page; 0 on later pages, for StatusResolved and without
 	// HideSilenced.
@@ -591,6 +595,18 @@ var firingCap = maxLimit
 // before the resolved rows, so firing alerts are never cut off by paging;
 // later pages hold only resolved rows, keyset-paged by (starts_at, id).
 func (s *Store) Alerts(ctx context.Context, f Filter) (Page, error) {
+	page, err := s.rows(ctx, f)
+	if err == nil && f.Cursor == "" {
+		err = s.total(ctx, f, &page)
+	}
+	if err != nil {
+		return Page{}, err
+	}
+	return page, nil
+}
+
+// rows returns the page of Alerts without its counts.
+func (s *Store) rows(ctx context.Context, f Filter) (Page, error) {
 	var curStart time.Time
 	var curID int64
 	if f.Cursor != "" {
@@ -621,15 +637,6 @@ func (s *Store) Alerts(ctx context.Context, f Filter) (Page, error) {
 			items, page.Truncated = items[:firingCap], true
 		}
 		page.Items = items
-		if f.HideSilenced {
-			shown := f
-			shown.HideSilenced = false
-			shownBase, shownArgs := shown.where()
-			if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM alerts a WHERE `+shownBase+
-				`a.status='firing' AND cardinality(a.silenced_by)>0`, shownArgs...).Scan(&page.SilencedHidden); err != nil {
-				return Page{}, fmt.Errorf("counting silenced alerts: %w", err)
-			}
-		}
 	}
 	if f.Status == StatusFiring {
 		return page, nil
@@ -650,6 +657,48 @@ func (s *Store) Alerts(ctx context.Context, f Filter) (Page, error) {
 	}
 	page.Items = append(page.Items, items...)
 	return page, nil
+}
+
+// total fills in the counts of the first page of f. A list that is whole is
+// its own count.
+func (s *Store) total(ctx context.Context, f Filter, page *Page) (err error) {
+	for i := range page.Items {
+		if page.Items[i].Status == StatusFiring {
+			page.Firing++
+		}
+	}
+	page.Resolved = len(page.Items) - page.Firing
+	if page.Truncated {
+		if page.Firing, err = s.count(ctx, f, "a.status='firing'"); err != nil {
+			return err
+		}
+	}
+	hide := f.HideSilenced && f.Status != StatusResolved
+	f.HideSilenced = false
+	if hide {
+		if page.SilencedHidden, err = s.count(ctx, f, "a.status='firing' AND cardinality(a.silenced_by)>0"); err != nil {
+			return err
+		}
+	}
+	if page.NextCursor != "" {
+		// Inhibited rows are firing: their condition would only keep the
+		// count from being read off an index.
+		f.IncludeInhibited = true
+		if page.Resolved, err = s.count(ctx, f, "a.status='resolved'"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// count returns how many alerts a match f and cond.
+func (s *Store) count(ctx context.Context, f Filter, cond string) (int, error) {
+	base, args := f.where()
+	var n int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM alerts a WHERE `+base+cond, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("counting alerts: %w", err)
+	}
+	return n, nil
 }
 
 // FiringCount is how many firing alerts share a cluster, a raw severity and

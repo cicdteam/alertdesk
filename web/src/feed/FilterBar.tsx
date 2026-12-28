@@ -4,9 +4,9 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CopyLink, ShareButton } from '../components/ShareButton';
-import { feedUrl, ranges, type FeedFilters, type Range } from '../lib/feedUrl';
-import { formatDuration, formatTime } from '../lib/format';
-import { filterParts, partText, shareFeedText, shareFeedUrl, startedText } from '../lib/share';
+import { feedUrl, ranges, type FeedFilters } from '../lib/feedUrl';
+import { formatDuration } from '../lib/format';
+import { filterParts, partText, shareFeedText, shareFeedUrl, startedText, windowText } from '../lib/share';
 
 // TextFilter is a text input that applies its value on Enter or 500 ms
 // after typing stops; an empty value applies as undefined.
@@ -80,8 +80,7 @@ export function FilterBar({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false); // the drawer on phones
   const severity = f.severity ?? [];
-  const started = startedText(f, t);
-  const fixed = f.from || f.to || started; // a window instead of a range
+  const fixed = [windowText(f, t), startedText(f, t)].filter(Boolean).join(', '); // a window instead of a range
   const parts = filterParts(f, t);
   return (
     <div className={open ? 'panel filterbar open' : 'panel filterbar'}>
@@ -127,10 +126,10 @@ export function FilterBar({
         <label>
           {t('feed.range')}{' '}
           <select
-            value={fixed ? '' : (f.range ?? '24h')}
+            value={fixed ? 'window' : (f.range ?? '')}
             onChange={(e) =>
               set({
-                range: e.target.value as Range,
+                range: (e.target.value || undefined) as FeedFilters['range'],
                 from: undefined,
                 to: undefined,
                 started_from: undefined,
@@ -139,17 +138,11 @@ export function FilterBar({
             }
           >
             {fixed && (
-              <option value="">
-                {[
-                  f.from || f.to
-                    ? t('feed.window', { from: f.from ? formatTime(f.from) : '', to: f.to ? formatTime(f.to) : '' })
-                    : f.range && formatDuration(ranges[f.range]), // a range kept beside a start window
-                  started,
-                ]
-                  .filter(Boolean)
-                  .join(', ')}
+              <option value="window">
+                {fixed}
               </option>
             )}
+            <option value="">{t('feed.all')}</option>
             {Object.entries(ranges).map(([r, ms]) => (
               <option key={r} value={r}>
                 {formatDuration(ms)}

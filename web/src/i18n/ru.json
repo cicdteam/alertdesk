@@ -168,6 +168,8 @@
     "resolved": "resolved, {{end}}",
     "feed": "Алерты {{filters}} с {{from}} по {{to}}: {{url}}",
     "feedAll": "Алерты с {{from}} по {{to}}: {{url}}",
+    "feedUntil": "Алерты {{filters}} по {{to}}: {{url}}",
+    "feedAllUntil": "Алерты по {{to}}: {{url}}",
     "feedNoWindow": "Алерты {{filters}}: {{url}}",
     "silenced": "включая заглушённые",
     "inhibited": "включая подавленные"
@@ -211,6 +213,10 @@
     "rows": "Алерты группы: {{title}}",
     "noApp": "без приложения",
     "counts": "горят {{firing}}, закрылись {{resolved}}",
+    "total": {
+      "firing": "горят {{n}}",
+      "resolved": "закрылись {{n}}"
+    },
     "flap": "флапает: {{n}} за 24\u00a0ч",
     "flapUsual": "флапает: {{n}} за 24\u00a0ч, обычно {{usual}}",
     "silence": "Заглушить",

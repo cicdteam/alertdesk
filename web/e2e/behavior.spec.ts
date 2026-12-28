@@ -58,7 +58,7 @@ test('feed: a filter change keeps an opened group open', async ({ page }) => {
   const old = groupOf(page, app(1));
   await expect(old).toHaveCount(1);
   await page.getByLabel('Период').selectOption('1h');
-  // The new list is in once the alert that ended 2 h ago is gone.
+  // The new list is in once the alert that started 3 h ago is gone.
   await expect(old).toHaveCount(0);
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 });
@@ -162,15 +162,24 @@ test('feed: an old group=rule_app link opens grouped by app', async ({ page }) =
   await expect(groupOf(page, app(0))).toHaveCount(1);
 });
 
-test('feed: the period of 1 h leaves out an alert that ended 2 h ago, 24 h shows it', async ({ page }) => {
+test('feed: the period of 1 h leaves out what started 3 h ago, firing or resolved, 24 h shows it', async ({ page }) => {
   await page.goto(`/alerts?${runFilter()}&group=none`);
   await shown(page);
-  const old = rowOf(page, 'E2EOldResolved');
-  await expect(old).toHaveCount(1);
+  const firing = rowOf(page, 'E2EOld');
+  const resolved = rowOf(page, 'E2EOldResolved');
+  await expect(firing).toHaveCount(1);
+  await expect(resolved).toHaveCount(1);
+  // Only the new list asks for a start: the old one is off the page by then.
+  const asked = page.waitForRequest((r) => r.url().includes('started_from='));
   await page.getByLabel('Период').selectOption('1h');
-  await expect(old).toHaveCount(0);
+  await asked;
+  // The new list is in, not a page without one.
+  await expect(rowOf(page, 'E2ESingle')).toHaveCount(1);
+  await expect(firing).toHaveCount(0);
+  await expect(resolved).toHaveCount(0);
   await page.getByLabel('Период').selectOption('24h');
-  await expect(old).toHaveCount(1);
+  await expect(firing).toHaveCount(1);
+  await expect(resolved).toHaveCount(1);
 });
 
 test('feed: "Ссылка" copies only a URL, and it opens the same list', async ({ page, context }) => {
@@ -269,7 +278,7 @@ test('dashboard: the critical bucket of the resolved opens that many resolved cr
     const bucket = page.locator('main a[data-count]').filter({ hasText: /^\d+ critical$/ });
     const count = Number(await bucket.getAttribute('data-count'));
     await bucket.click();
-    await expect(page).toHaveURL(/\/alerts\?status=resolved&severity=critical&range=12h$/);
+    await expect(page).toHaveURL(/\/alerts\?status=resolved&severity=critical&from=[^&]+$/);
     await shown(page);
     const more = page.getByRole('button', { name: 'Загрузить ещё закрытые' });
     while (await more.isVisible()) {

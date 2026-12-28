@@ -1444,10 +1444,10 @@ func TestAlertsFilter(t *testing.T) {
 	})
 }
 
-// With no time parameter the feed lists every firing alert, also one that
-// starts ahead of alertdesk's clock, and the alerts resolved in the last 24
-// hours; an explicit to still bounds the firing ones.
-func TestFeedDefaultShowsFutureStartedFiring(t *testing.T) {
+// With no time parameter the feed lists every alert, also a firing one that
+// starts ahead of alertdesk's clock and one that ended long ago; an explicit
+// to still bounds the firing ones.
+func TestFeedDefaultShowsEveryAlert(t *testing.T) {
 	s := storetest.New(t)
 	now := time.Now()
 	for _, a := range []store.Alert{
@@ -1464,7 +1464,7 @@ func TestFeedDefaultShowsFutureStartedFiring(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{query: "", want: []string{"ahead", "behind", "recent"}},
+		{query: "", want: []string{"ahead", "behind", "old", "recent"}},
 		// No from: every row that started by to, so neither firing alert.
 		{query: "?to=" + now.Add(-10*time.Minute).UTC().Format(time.RFC3339), want: []string{"old", "recent"}},
 	} {
@@ -1664,7 +1664,7 @@ func TestMutedAlerts(t *testing.T) {
 	s := storetest.New(t)
 	poll := store.UpsertOptions{Origin: store.OriginPoll, PollStart: t0}
 	silenced := func(fp string, by ...string) store.Alert {
-		a := firing(fp, t0) // long before the 24 h of the feed
+		a := firing(fp, t0) // long ago
 		a.State, a.SilencedBy = "suppressed", by
 		return a
 	}
@@ -1713,6 +1713,60 @@ func TestMutedAlerts(t *testing.T) {
 		if diff := cmp.Diff(want, got); diff != "" {
 			t.Errorf("GET ?%s fingerprints mismatch (-want +got):\n%s", query, diff)
 		}
+	}
+}
+
+// The totals are of every alert the filter matches, not of the page: past the
+// cap on firing rows and past the page of resolved ones.
+func TestAlertsTotals(t *testing.T) {
+	s := storetest.New(t)
+	t.Cleanup(store.SetFiringCap(2))
+	poll := store.UpsertOptions{Origin: store.OriginPoll, PollStart: t0}
+	suppressed := func(fp string, by ...string) store.Alert {
+		a := firing(fp, t0)
+		a.State, a.SilencedBy, a.InhibitedBy = "suppressed", by, []string{"x"}
+		return a
+	}
+	for _, a := range []store.Alert{firing("f1", t0), firing("f2", t0), firing("f3", t0), suppressed("sil", "s1"), suppressed("inh")} {
+		upsert(t, s, a, poll)
+	}
+	db := firing("db", t0)
+	db.App = "db"
+	for _, a := range []store.Alert{firing("r1", t0), firing("r2", t0), suppressed("rsil", "s1"), suppressed("rinh"), db} {
+		pollResolve(t, s, upsert(t, s, a, poll).ID)
+	}
+	for _, tc := range []struct {
+		name                     string
+		f                        store.Filter
+		wantFiring, wantResolved int
+	}{
+		{"feed", store.Filter{HideSilenced: true}, 3, 5},
+		{"a page of 2", store.Filter{HideSilenced: true, Limit: 2}, 3, 5},
+		{"silenced and inhibited too", store.Filter{IncludeInhibited: true, Limit: 2}, 5, 5},
+		{"app", store.Filter{HideSilenced: true, App: "web", Limit: 2}, 3, 4},
+		{"firing", store.Filter{HideSilenced: true, Status: store.StatusFiring}, 3, 0},
+		{"resolved", store.Filter{HideSilenced: true, Status: store.StatusResolved, Limit: 2}, 0, 5},
+		{"none", store.Filter{App: "no"}, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, err := s.Alerts(context.Background(), tc.f)
+			if err != nil {
+				t.Fatalf("Alerts() = %v", err)
+			}
+			if p.Firing != tc.wantFiring || p.Resolved != tc.wantResolved {
+				t.Errorf("Alerts() firing, resolved = %d, %d, want %d, %d", p.Firing, p.Resolved, tc.wantFiring, tc.wantResolved)
+			}
+			if p.NextCursor == "" {
+				return
+			}
+			tc.f.Cursor = p.NextCursor
+			if p, err = s.Alerts(context.Background(), tc.f); err != nil {
+				t.Fatalf("Alerts() of the next page = %v", err)
+			}
+			if p.Firing != 0 || p.Resolved != 0 {
+				t.Errorf("Alerts() of the next page: firing, resolved = %d, %d, want 0, 0", p.Firing, p.Resolved)
+			}
+		})
 	}
 }
 

@@ -278,18 +278,31 @@ function shown(v: View | undefined, page: Page, at: Date): View {
 }
 
 // caughtUp is v brought up to date with the answer page without a new row:
-// its rows as they are now, less the firing ones that left the list. Of a
-// resolved one that is missing the answer does not tell: it holds only the
-// newest of them.
+// its rows as they are now, less those that left the list. Of a missing row
+// the answer tells only when it holds all of its kind: the firing ones unless
+// truncated, the resolved ones, those of later pages too, when it has no next
+// page. The totals leave out the new rows too.
 function caughtUp(v: View, page: Page, at: Date): View {
   const now = new Map(page.items.map((a) => [a.id, a]));
-  const left = (a: Alert) => a.status === 'firing' && !page.truncated && !now.has(a.id);
+  const left = (a: Alert) => !now.has(a.id) && !(a.status === 'firing' ? page.truncated : page.next_cursor);
   const items = keepUnchanged(
     v.items,
     v.items.filter((a) => !left(a)).map((a) => now.get(a.id) ?? a),
   );
   const ids = new Set(items.map((a) => a.id));
-  return { ...v, at, items, page: { ...page, items: page.items.filter((a) => ids.has(a.id)) } };
+  const fresh = page.items.filter((a) => !ids.has(a.id));
+  const firing = fresh.filter((a) => a.status === 'firing').length;
+  return {
+    ...v,
+    at,
+    items,
+    page: {
+      ...page,
+      items: page.items.filter((a) => ids.has(a.id)),
+      firing: page.firing - firing,
+      resolved: page.resolved - (fresh.length - firing),
+    },
+  };
 }
 
 function subscribeScroll(fn: () => void): () => void {
@@ -301,6 +314,7 @@ function subscribeScroll(fn: () => void): () => void {
 const scrolledDown = () => window.scrollY > 200;
 
 // changed reports whether the poll answer next differs from the shown prev.
+// Totals that moved alone are no change: the list would show the same rows.
 function changed(prev: Page, next: Page): boolean {
   const old = prev.items;
   return (
@@ -340,7 +354,7 @@ function FeedList({
 }) {
   const { t } = useTranslation();
   // The list is keyed by its filters, so here f changes only in its grouping.
-  // The path is built at each request: from of a range moves with time.
+  // The path is built at each request: the start of a range moves with time.
   const [path] = useState(() => () => `/api/v1/alerts?${apiQuery(f, new Date())}`);
   const { data, error, updatedAt, offline, reload } = usePoll<Page>(path);
   const [view, setView] = useKept<View | undefined>('view', undefined);
@@ -413,7 +427,14 @@ function FeedList({
         </button>
       )}
       {view.page.truncated && <p className="notice banner">{t('feed.truncated')}</p>}
-      {groups.length === 0 && <p className="muted">{t('feed.empty')}</p>}
+      {/* The totals of the answer shown: the resolved rows come by pages. */}
+      <p className="muted">
+        {groups.length === 0
+          ? t('feed.empty')
+          : f.status
+            ? t(`feed.total.${f.status}`, { n: view.page[f.status] })
+            : t('feed.counts', { firing: view.page.firing, resolved: view.page.resolved })}
+      </p>
       <ul className="groups">
         {groups.map((g) => {
           const open = mode === 'none' || (overrides.get(g.key) ?? g.firing > 0);
