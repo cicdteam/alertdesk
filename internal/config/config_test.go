@@ -728,6 +728,16 @@ func TestLoadMetricsListenEmpty(t *testing.T) {
 	}
 }
 
+func TestClusterNames(t *testing.T) {
+	c := &Config{
+		Clusters: []Cluster{{Name: "a"}, {Name: "b"}},
+		Sources:  []Source{{Cluster: "b", Clusters: map[string]string{"x": "c", "y": "a"}}, {Cluster: "c"}, {Cluster: "d"}},
+	}
+	if diff := cmp.Diff([]string{"a", "b", "c", "d"}, c.ClusterNames()); diff != "" {
+		t.Errorf("ClusterNames() mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestExcludedNamespaces(t *testing.T) {
 	c := &Config{
 		Clusters: []Cluster{{Name: "a", ExcludeNamespaces: []string{"vault"}}, {Name: "b", ExcludeNamespaces: []string{"billing"}}, {Name: "c"}},

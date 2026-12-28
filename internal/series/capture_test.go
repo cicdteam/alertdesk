@@ -63,7 +63,7 @@ func cfgOf(withRules, withMetrics bool) *config.Config {
 		cl.Rules = &config.Rules{URLs: []string{"https://vmalert.example.com"}}
 	}
 	if withMetrics {
-		cl.Metrics = &config.Metrics{}
+		cl.Metrics = &config.Metrics{Concurrency: 2}
 	}
 	return &config.Config{RulesInterval: time.Minute, Clusters: []config.Cluster{cl}}
 }
