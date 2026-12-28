@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Status is the lifecycle status of an alert row.
@@ -837,30 +838,75 @@ func (s *Store) ResolveStale(ctx context.Context, source string, cutoff time.Tim
 	return n, nil
 }
 
+// goneByRules selects the fingerprints that ResolveByRules closes. It is one
+// statement for all of them, not one per batch, and works name by name on
+// arrays: a storm that ends at once compares each of its alerts with up to 200
+// label sets, and no query plan may multiply that.
+//
+// names have the listed and the unlisted (gone) alerts of each name that has
+// unlisted ones, proven those of them whose rules are all usable and have each
+// firing alert among the listed. bool_and() over no rows and a comparison with
+// the array of no rows are NULL. A restarted evaluator lists every rule idle,
+// with no last_evaluation until its group first runs, then with health err
+// while it cannot query. firing_count is NULL until the rules are read again.
+const goneByRules = `WITH names AS (
+		SELECT cluster, labels->>'alertname' AS name,
+			array_agg(labels) FILTER (WHERE last_seen_at >= $2) AS listed,
+			array_agg(labels) FILTER (WHERE last_seen_at < $2) AS gone,
+			array_agg(fingerprint) FILTER (WHERE last_seen_at < $2) AS fingerprints,
+			array_agg(last_seen_at) FILTER (WHERE last_seen_at < $2) AS seen
+		FROM alerts WHERE source=$1 AND status='firing' GROUP BY 1, 2 HAVING min(last_seen_at) < $2
+	), proven AS MATERIALIZED (
+		SELECT n.cluster, n.gone, n.fingerprints, n.seen, s.active FROM names n,
+			LATERAL (SELECT bool_and(r.last_evaluation IS NOT NULL AND r.health <> 'err'
+					AND r.active_count = jsonb_array_length(r.active)
+					AND (r.active_count = 0 OR COALESCE(r.firing_count, 0) > 0)) AS usable
+				FROM rules r WHERE r.cluster=n.cluster AND r.name=n.name) r,
+			LATERAL (SELECT array_agg(e.labels) AS active, array_agg(e.labels) FILTER (WHERE e.i <= r.firing_count) AS firing
+				FROM rules r, jsonb_array_elements(r.active) WITH ORDINALITY e(labels, i)
+				WHERE r.cluster=n.cluster AND r.name=n.name) s
+		WHERE r.usable AND NOT EXISTS (SELECT FROM unnest(s.firing) f WHERE (f <@ ANY (n.listed)) IS NOT TRUE)
+	)
+	SELECT a.fingerprint FROM proven p, unnest(p.gone, p.fingerprints, p.seen) a(labels, fingerprint, last_seen_at)
+	WHERE (a.labels @> ANY (p.active)) IS NOT TRUE
+	AND (SELECT bool_and(COALESCE(o.last_ok_at > GREATEST(a.last_seen_at, o.last_error_at), false))
+		FROM rule_sources o WHERE o.cluster=p.cluster)
+	ORDER BY a.fingerprint COLLATE "C"`
+
 // ResolveByRules resolves firing rows of source that the poll started at
 // pollStart did not list, when the stored rule state of their cluster says
-// they are gone: rules named like the alert exist, each has been evaluated
-// since its evaluator started and none is active, and every rules origin of
-// the cluster was last read OK after the row was last seen.
+// they are gone. Every rules origin of the cluster was last read OK after the
+// row was last seen, and rules named like the alert exist, each of which
+//   - has been evaluated since its evaluator started, the last time without an
+//     error,
+//   - has all its active label sets stored, none of them within the labels of
+//     the alert (within: external labels are added on the way to Alertmanager),
+//   - if it has any, has a firing one, and each firing one within the labels of
+//     an alert that the poll did list (else labels may be rewritten on the way,
+//     or Alertmanager has restarted and does not know its alerts yet).
+//
 // ends_at = GREATEST(starts_at, last_seen_at), resolved_by = 'rules'.
 func (s *Store) ResolveByRules(ctx context.Context, source string, pollStart time.Time) (int64, error) {
-	// max() and bool_and() are NULL over no rows, which leaves the row alone;
-	// GREATEST skips a NULL last_error_at. A restarted evaluator lists every
-	// rule idle with no last_evaluation until its group first runs.
-	n, err := s.resolveLocked(ctx,
-		`SELECT source, fingerprint FROM alerts a WHERE source=$1 AND status='firing' AND last_seen_at < $2
-		AND (SELECT max(active_count) = 0 AND bool_and(last_evaluation IS NOT NULL)
-			FROM rules r WHERE r.cluster=a.cluster AND r.name=a.labels->>'alertname')
-		AND (SELECT bool_and(COALESCE(o.last_ok_at > GREATEST(a.last_seen_at, o.last_error_at), false))
-			FROM rule_sources o WHERE o.cluster=a.cluster)
-		AND `+lockOrder, []any{source, pollStart},
-		`UPDATE alerts SET status='resolved', ends_at=GREATEST(starts_at, last_seen_at), resolved_by='rules',
-		updated_at=clock_timestamp() WHERE source=$1 AND fingerprint=$2 AND status='firing' AND last_seen_at < $3`,
-		func(src, fp string) []any { return []any{src, fp, pollStart} })
+	rows, err := s.pool.Query(ctx, goneByRules, source, pollStart)
 	if err != nil {
-		return 0, fmt.Errorf("resolving alerts of %q by rules: %w", source, err)
+		return 0, fmt.Errorf("selecting alerts of %q gone by rules: %w", source, err)
 	}
-	return n, nil
+	gone, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("reading alerts of %q gone by rules: %w", source, err)
+	}
+	var total int64
+	for fps := range slices.Chunk(gone, batchLimit) {
+		n, _, _, err := s.resolveBatch(ctx, `SELECT $1::text, unnest($2::text[])`, []any{source, fps},
+			`UPDATE alerts SET status='resolved', ends_at=GREATEST(starts_at, last_seen_at), resolved_by='rules',
+			updated_at=clock_timestamp() WHERE source=$1 AND fingerprint=$2 AND status='firing' AND last_seen_at < $3`,
+			func(src, fp string) []any { return []any{src, fp, pollStart} })
+		if err != nil {
+			return total, fmt.Errorf("resolving alerts of %q by rules: %w", source, err)
+		}
+		total += n
+	}
+	return total, nil
 }
 
 // ResolveRemovedSources resolves firing rows of sources not in keep
@@ -933,15 +979,18 @@ func (s *Store) resolveBatch(ctx context.Context, sel string, selArgs []any, upd
 	if err != nil {
 		return 0, pair{}, 0, fmt.Errorf("reading candidates: %w", err)
 	}
+	// Sent together: with a round trip for each, 10,000 alerts that end at once
+	// would take longer than a poll may.
+	var b pgx.Batch
 	for _, p := range pairs {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))`, p.source, p.fp); err != nil {
-			return 0, pair{}, 0, fmt.Errorf("locking: %w", err)
-		}
-		tag, err := tx.Exec(ctx, upd, updArgs(p.source, p.fp)...)
-		if err != nil {
-			return 0, pair{}, 0, fmt.Errorf("updating: %w", err)
-		}
-		resolved += tag.RowsAffected()
+		b.Queue(`SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))`, p.source, p.fp)
+		b.Queue(upd, updArgs(p.source, p.fp)...).Exec(func(tag pgconn.CommandTag) error {
+			resolved += tag.RowsAffected()
+			return nil
+		})
+	}
+	if err := tx.SendBatch(ctx, &b).Close(); err != nil {
+		return 0, pair{}, 0, fmt.Errorf("locking and updating: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, pair{}, 0, fmt.Errorf("committing: %w", err)

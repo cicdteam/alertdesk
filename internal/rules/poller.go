@@ -154,15 +154,19 @@ func convert(o store.RuleOrigin, groups []prom.RuleGroup) []store.Rule {
 				For: r.Duration, Labels: r.Labels, Annotations: r.Annotations, State: r.State, Health: r.Health,
 				LastError: cutError(r.LastError), LastEvaluation: r.LastEvaluation,
 			}
+			var firing, pending []map[string]string
 			for _, a := range r.Alerts {
-				if a.State != "firing" && a.State != "pending" {
-					continue
-				}
-				sr.ActiveCount++
-				if len(sr.Active) < maxActive {
-					sr.Active = append(sr.Active, a.Labels)
+				switch a.State {
+				case "firing":
+					firing = append(firing, a.Labels)
+				case "pending":
+					pending = append(pending, a.Labels)
 				}
 			}
+			sr.FiringCount = len(firing)
+			sr.ActiveCount = len(firing) + len(pending)
+			sr.Active = slices.Concat(firing, pending)
+			sr.Active = sr.Active[:min(len(sr.Active), maxActive)]
 			out = append(out, sr)
 		}
 	}
