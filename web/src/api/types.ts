@@ -91,6 +91,9 @@ export type Page = {
   next_cursor: string; // "" when no more resolved rows
   truncated: boolean; // the firing rows hit the cap
   silenced_hidden: number; // firing silenced rows left out without silenced=include
+  // How many alerts match, on the first page only: 0 on later ones.
+  firing: number;
+  resolved: number;
 };
 
 // internal/store

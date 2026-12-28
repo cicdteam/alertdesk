@@ -280,7 +280,7 @@ function shown(v: View | undefined, page: Page, at: Date): View {
 // caughtUp is v brought up to date with the answer page without a new row:
 // its rows as they are now, less the firing ones that left the list. Of a
 // resolved one that is missing the answer does not tell: it holds only the
-// newest of them.
+// newest of them. The totals leave out the new rows too.
 function caughtUp(v: View, page: Page, at: Date): View {
   const now = new Map(page.items.map((a) => [a.id, a]));
   const left = (a: Alert) => a.status === 'firing' && !page.truncated && !now.has(a.id);
@@ -289,7 +289,19 @@ function caughtUp(v: View, page: Page, at: Date): View {
     v.items.filter((a) => !left(a)).map((a) => now.get(a.id) ?? a),
   );
   const ids = new Set(items.map((a) => a.id));
-  return { ...v, at, items, page: { ...page, items: page.items.filter((a) => ids.has(a.id)) } };
+  const fresh = page.items.filter((a) => !ids.has(a.id));
+  const firing = fresh.filter((a) => a.status === 'firing').length;
+  return {
+    ...v,
+    at,
+    items,
+    page: {
+      ...page,
+      items: page.items.filter((a) => ids.has(a.id)),
+      firing: page.firing - firing,
+      resolved: page.resolved - (fresh.length - firing),
+    },
+  };
 }
 
 function subscribeScroll(fn: () => void): () => void {
@@ -301,6 +313,7 @@ function subscribeScroll(fn: () => void): () => void {
 const scrolledDown = () => window.scrollY > 200;
 
 // changed reports whether the poll answer next differs from the shown prev.
+// Totals that moved alone are no change: the list would show the same rows.
 function changed(prev: Page, next: Page): boolean {
   const old = prev.items;
   return (
@@ -413,7 +426,14 @@ function FeedList({
         </button>
       )}
       {view.page.truncated && <p className="notice banner">{t('feed.truncated')}</p>}
-      {groups.length === 0 && <p className="muted">{t('feed.empty')}</p>}
+      {/* The totals of the answer shown: the resolved rows come by pages. */}
+      <p className="muted">
+        {groups.length === 0
+          ? t('feed.empty')
+          : f.status
+            ? t(`feed.total.${f.status}`, { n: view.page[f.status] })
+            : t('feed.counts', { firing: view.page.firing, resolved: view.page.resolved })}
+      </p>
       <ul className="groups">
         {groups.map((g) => {
           const open = mode === 'none' || (overrides.get(g.key) ?? g.firing > 0);

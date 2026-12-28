@@ -28,7 +28,14 @@ const dashboard: Dashboard = {
   truncated: false,
 };
 
-const page = (items: Alert[], next_cursor = ''): Page => ({ items, next_cursor, truncated: false, silenced_hidden: 0 });
+const page = (items: Alert[], next_cursor = ''): Page => ({
+  items,
+  next_cursor,
+  truncated: false,
+  silenced_hidden: 0,
+  firing: items.filter((a) => a.status === 'firing').length,
+  resolved: items.filter((a) => a.status === 'resolved').length,
+});
 
 // resolved is a resolved row that started at start and ended at end (HH:MM today).
 const resolved = (id: number, start: string, end: string, p: Partial<Alert> = {}) =>
@@ -476,6 +483,57 @@ test('Feed loads more resolved rows with the cursor', async () => {
   await tick(15_000);
   expect(requests).toHaveLength(3);
   expect(head('web')).toBeTruthy();
+});
+
+// totals is the line above the list that counts the alerts under the filter.
+const totals = () => document.querySelector('#alerts > p.muted')?.textContent;
+
+test('Feed counts every alert under the filter, not the loaded ones', async () => {
+  await load('/alerts', (q) =>
+    json(
+      200,
+      q.has('cursor')
+        ? { ...page([resolved(3, '10:00', '10:05')]), firing: 0, resolved: 0 }
+        : { ...page([makeAlert({ id: 1 }), resolved(2, '13:00', '13:05')], 'c2'), firing: 5210, resolved: 3400 },
+    ),
+  );
+  expect(totals()).toBe('firing 5210, resolved 3400');
+  fireEvent.click(screen.getByRole('button', { name: 'Load more resolved' }));
+  await tick(0);
+  expect(row(3)).toBeTruthy();
+  expect(totals()).toBe('firing 5210, resolved 3400');
+});
+
+test('Feed counts only the alerts of the chosen status, and none in an empty list', async () => {
+  await load('/alerts', (q) =>
+    json(200, page(q.has('q') ? [] : q.get('status') === 'resolved' ? [resolved(2, '13:00', '13:05')] : [makeAlert({ id: 1 })])),
+  );
+  fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'firing' } });
+  await tick(0);
+  expect(totals()).toBe('firing 1');
+  fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'resolved' } });
+  await tick(0);
+  expect(totals()).toBe('resolved 1');
+  fireEvent.change(screen.getByLabelText('Search'), { target: { value: 'x' } });
+  await tick(500);
+  expect([...document.querySelectorAll('#alerts > p')].map((p) => p.textContent)).toEqual(['No alerts for this filter.']);
+});
+
+// The totals are of the list shown: they wait with it, and moving alone (old
+// alerts deleted) they are no update to offer.
+test('Feed holds the totals while paused and offers no update for them alone', async () => {
+  let deleted = 0;
+  await load('/alerts', () => json(200, { ...page([makeAlert({ id: 1 })]), resolved: 900 - deleted }));
+  deleted = 100;
+  await tick(15_000);
+  expect(totals()).toBe('firing 1, resolved 800');
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  deleted = 200;
+  await tick(15_000);
+  expect(totals()).toBe('firing 1, resolved 800');
+  expect(screen.queryByRole('button', { name: 'Show the update' })).toBe(null);
+  fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+  expect(totals()).toBe('firing 1, resolved 700');
 });
 
 test('Feed tells how long a resolved row lasted, or when it was last seen if its source was lost or silent since', async () => {
