@@ -1332,6 +1332,26 @@ button[aria-pressed='true'] {
   .chart-windows > figure {
     margin-top: 0;
   }
+
+  /* Two windows share their rows, for their charts to be level whatever text is
+     around them or in place of one: the title, then the caption and the chart
+     of up to three resources; for the graph of the rule the title, the chart
+     and the legend. Margins do not collapse in a grid. */
+  .chart-windows > :not(:only-child),
+  .chart-windows > :not(:only-child) > figure {
+    display: grid;
+    grid-template: subgrid / minmax(0, 1fr);
+    align-items: start;
+    margin: 0 0 0.25rem;
+  }
+
+  .chart-windows > :not(:only-child) {
+    grid-row: 1 / span 7;
+  }
+
+  .chart-windows > :not(:only-child) > figure {
+    grid-row: span 2;
+  }
 }
 
 .legend {
