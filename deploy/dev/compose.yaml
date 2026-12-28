@@ -66,13 +66,13 @@ services:
     depends_on:
       seed: {condition: service_completed_successfully}
   vm:
-    image: victoriametrics/victoria-metrics:v1.158.0
+    image: victoriametrics/victoria-metrics:v1.159.0
     command: ["-promscrape.config=/etc/vm/scrape.yml", "-retentionPeriod=7d"]
     volumes:
       - ./scrape.yml:/etc/vm/scrape.yml:ro
     ports: ["127.0.0.1:${VM_PORT:-8428}:8428"]
   vmalert:
-    image: victoriametrics/vmalert:v1.158.0
+    image: victoriametrics/vmalert:v1.159.0
     command:
       - -rule=/config/rules.yml
       - -datasource.url=http://vm:8428
@@ -89,7 +89,7 @@ services:
   # The Watchdog, to am-e2e: without a heartbeat the dashboard shows cluster
   # e2e as NO HEARTBEAT. And a broken rule, for the broken rules banner.
   vmalert-e2e:
-    image: victoriametrics/vmalert:v1.158.0
+    image: victoriametrics/vmalert:v1.159.0
     command:
       - -rule=/config/rules-e2e.yml
       - -datasource.url=http://vm:8428
