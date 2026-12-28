@@ -4,7 +4,7 @@
 import i18n, { type TFunction } from 'i18next';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ResourcesResponse } from '../api/types';
+import type { PodsView, ResourcesResponse, ResourceWindow } from '../api/types';
 import { formatTime } from '../lib/format';
 import { usePoll } from '../lib/usePoll';
 import { Chart, type ChartWindow, num, windowTitle } from './Chart';
@@ -28,6 +28,10 @@ type Resource = {
   windows: { w: ChartWindow; last?: Last }[];
 };
 
+// Death is when the container of a line last died, and why. Times are Unix
+// seconds, that of the start NaN when not known.
+type Death = { line: number; started: number; at: number; text: string; oom: boolean };
+
 const gib = 1024 ** 3;
 
 // captionDigits are enough for a glance; the box under the cursor has them all.
@@ -37,6 +41,12 @@ const captionDigits = 3;
 function memoryUnit(bytes: number, t: TFunction): Unit {
   const [key, size] = bytes >= gib ? ['resources.gib', gib] : ['resources.mib', gib / 1024];
   return { size, format: (v, digits) => t(key, { v: num(v, digits) }) };
+}
+
+// memoryText is bytes in the unit they read well in, for a glance.
+function memoryText(bytes: number, t: TFunction): string {
+  const { size, format } = memoryUnit(bytes, t);
+  return format(bytes / size, captionDigits);
 }
 
 const percent: Format = (v, digits = 6) =>
@@ -71,10 +81,7 @@ const isShared = (r: ResourcesResponse, name: Name) =>
 // caption is l as text, the value and the limit each in the unit it reads well
 // in: the chart may be in GiB for the sake of another line.
 function caption({ name, unit }: Resource, { value, limit }: Last, t: TFunction): string {
-  const text = (v: number) => {
-    const { size, format } = name === 'memory' ? memoryUnit(v, t) : unit;
-    return format(v / size, captionDigits);
-  };
+  const text = (v: number) => (name === 'memory' ? memoryText(v, t) : unit.format(v / unit.size, captionDigits));
   return limit === undefined ? text(value) : t('resources.of', { value: text(value), limit: text(limit) });
 }
 
@@ -83,8 +90,7 @@ function ownLimits(r: ResourcesResponse, i: number, t: TFunction): string {
   const list = [];
   const memory = limitOf(r, 'memory', i);
   if (memory !== undefined && !isShared(r, 'memory')) {
-    const { size, format } = memoryUnit(memory, t);
-    list.push(format(memory / size, captionDigits));
+    list.push(memoryText(memory, t));
   }
   const cpu = limitOf(r, 'cpu', i);
   if (cpu !== undefined && !isShared(r, 'cpu')) {
@@ -131,12 +137,69 @@ function resources(r: ResourcesResponse, t: TFunction): Resource[] {
   ];
 }
 
+const inWindow = (w: ResourceWindow, at: number) => w.start <= at && at <= w.end;
+
+// deathsOf is the deaths of the containers of r in its windows, in the order of
+// time: the last one of each, all that a snapshot with pods knows. A success is none,
+// but an OOM kill is one even with the exit code 0, as when it hit a child process.
+function deathsOf(r: ResourcesResponse, pods: PodsView | undefined, t: TFunction): Death[] {
+  const deaths = (r.lines ?? []).flatMap((l, line) => {
+    const pod = pods?.pods.find((p) => p.name === l.pod);
+    const d = pod?.containers?.find((c) => c.name === l.container)?.last_terminated;
+    if (!d?.finished_at || d.reason === 'Completed' || (!d.reason && d.exit_code === 0)) {
+      return [];
+    }
+    const at = Date.parse(d.finished_at) / 1000;
+    const started = Date.parse(d.started_at ?? '') / 1000;
+    const text = `${d.reason || t('hint.exit', { code: d.exit_code })} ${formatTime(d.finished_at, undefined, true)}`;
+    return r.windows?.some((w) => inWindow(w, at)) ? [{ line, started, at, text, oom: d.reason === 'OOMKilled' }] : [];
+  });
+  return deaths.sort((a, b) => a.at - b.at);
+}
+
+// jumpText says that the memory may have jumped to the limit between two samples
+// of w, when the last value before the OOM kill d, of the same run and at most 5
+// minutes older, is under 90% of the limit; undefined otherwise. So must be the
+// point after d: the last sample before d may be drawn only there.
+function jumpText(r: ResourcesResponse, w: ResourceWindow, d: Death, t: TFunction): string | undefined {
+  const limit = limitOf(r, 'memory', d.line);
+  if (!d.oom || limit === undefined) {
+    return undefined;
+  }
+  const row = w.memory[d.line] ?? [];
+  const value = row.findLast((v, j) => {
+    const x = w.start + j * w.step;
+    return v !== null && x <= d.at && x >= d.at - 300 && !(x < d.started);
+  });
+  const after = row[Math.floor((d.at - w.start) / w.step) + 1] ?? 0;
+  const l = r.lines?.[d.line];
+  if (value == null || Math.max(value, after) >= 0.9 * limit || !l) {
+    return undefined;
+  }
+  return t((r.lines?.length ?? 0) > 1 ? 'resources.beforeCrashOf' : 'resources.beforeCrash', {
+    name: lineName(l),
+    value: memoryText(value, t),
+    limit: memoryText(limit, t),
+  });
+}
+
 // ResourcesSection draws the memory, CPU and CPU throttling of the alert's
 // pods against their limits, asking every 5 s while the snapshot, which names
 // the pods, is taken. It is not there until the first answer, nor for an alert
 // without pods or metrics. pod is the one the alert names, if any. waiting is why
-// that pod, or for an alert that names none any pod, has not started.
-export function ResourcesSection({ id, pod, waiting }: { id: number; pod?: string; waiting?: string }) {
+// that pod, or for an alert that names none any pod, has not started. pods, those
+// of the snapshot, tell when a container last died, which the charts mark.
+export function ResourcesSection({
+  id,
+  pod,
+  waiting,
+  pods,
+}: {
+  id: number;
+  pod?: string;
+  waiting?: string;
+  pods?: PodsView;
+}) {
   const { t } = useTranslation();
   const p = usePoll<ResourcesResponse>(`/api/v1/alerts/${id}/resources`, {
     intervalMs: 5000,
@@ -146,6 +209,10 @@ export function ResourcesSection({ id, pod, waiting }: { id: number; pod?: strin
   const [axis] = useState(sharedAxis);
   // A chart is drawn again when what it is given is new.
   const drawn = useMemo(() => (r?.status === 'ok' ? resources(r, t) : []), [r, t]);
+  const deaths = useMemo(() => (r?.status === 'ok' ? deathsOf(r, pods, t) : []), [r, pods, t]);
+  // The same times stay the same array, though each poll of the snapshot brings new pods.
+  const times = deaths.map((d) => d.at).join();
+  const marks = useMemo(() => (times ? times.split(',').map(Number) : undefined), [times]);
   const failed = p.error || r?.status === 'error';
   if (!failed && (!r || r.status === 'no_target' || r.status === 'not_configured')) {
     return null;
@@ -188,7 +255,7 @@ export function ResourcesSection({ id, pod, waiting }: { id: number; pod?: strin
               <div key={w.start}>
                 <p className="line">{windowTitle(windows, i, t)}</p>
                 {drawn.map((c) => (
-                  <ResourceChart key={c.name} c={c} i={i} r={r} axis={axis} />
+                  <ResourceChart key={c.name} c={c} i={i} r={r} axis={axis} marks={marks} />
                 ))}
               </div>
             ))}
@@ -215,6 +282,15 @@ export function ResourcesSection({ id, pod, waiting }: { id: number; pod?: strin
                   </li>
                 ),
             )}
+            {deaths.map((d) => {
+              const l = lines[d.line];
+              return (
+                <li key={`death ${d.line}`}>
+                  <span className="swatch death" />
+                  {l && lines.length > 1 ? `${d.text}, ${lineName(l)}` : d.text}
+                </li>
+              );
+            })}
             {r.firing && (
               <li>
                 <span className="swatch fire" />
@@ -222,6 +298,13 @@ export function ResourcesSection({ id, pod, waiting }: { id: number; pod?: strin
               </li>
             )}
           </ul>
+          {deaths
+            .flatMap((d) => (r.windows ?? []).flatMap((w) => jumpText(r, w, d, t) ?? []))
+            .map((s) => (
+              <p key={s} className="muted">
+                {s}
+              </p>
+            ))}
           {/* total counts lines without data too: with fewer than 5 it tells no cut. */}
           {lines.length === 5 && total > 5 && (
             <p className="muted">{t('graph.cut', { count: total, shown: 5 })}</p>
@@ -235,7 +318,20 @@ export function ResourcesSection({ id, pod, waiting }: { id: number; pod?: strin
 // ResourceChart is window i of c under its last value as text, with the swatch
 // of the line it is of when there are others. The limit of that line is
 // dashed: red when it is that of all lines, else in the color of the line.
-function ResourceChart({ c, i, r, axis }: { c: Resource; i: number; r: ResourcesResponse; axis: SharedAxis }) {
+// marks are the times of deaths.
+function ResourceChart({
+  c,
+  i,
+  r,
+  axis,
+  marks,
+}: {
+  c: Resource;
+  i: number;
+  r: ResourcesResponse;
+  axis: SharedAxis;
+  marks?: number[];
+}) {
   const { t } = useTranslation();
   const { w, last } = c.windows[i] ?? {};
   const line = last && r.lines?.[last.line];
@@ -261,6 +357,7 @@ function ResourceChart({ c, i, r, axis }: { c: Resource; i: number; r: Resources
           threshold={last.limit === undefined ? undefined : last.limit / c.unit.size}
           thresholdColor={c.shared ? undefined : color}
           firing={r.firing}
+          marks={marks}
           format={c.unit.format}
           height={120}
           fromZero

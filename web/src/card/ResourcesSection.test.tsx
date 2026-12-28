@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type uPlot from 'uplot';
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
-import type { ResourcesResponse, ResourceWindow } from '../api/types';
+import type { PodsView, ResourcesResponse, ResourceWindow, Terminated } from '../api/types';
 import { initI18n } from '../i18n';
 import { fetchStub, json } from '../test/fetchStub';
 import UPlotFake from '../test/uPlotFake';
@@ -63,7 +63,7 @@ async function tick(ms: number) {
 
 // show renders the section with rs as its answers, the last one again and
 // again, and returns its container and the request counter.
-async function show(rs: (ResourcesResponse | (() => Response))[], about: { pod?: string; waiting?: string } = {}) {
+async function show(rs: (ResourcesResponse | (() => Response))[], about: { pod?: string; waiting?: string; pods?: PodsView } = {}) {
   let calls = 0;
   fetchStub({
     'GET /api/v1/alerts/7/resources': () => {
@@ -71,9 +71,9 @@ async function show(rs: (ResourcesResponse | (() => Response))[], about: { pod?:
       return typeof r === 'function' ? r() : json(200, r);
     },
   });
-  const { container } = render(<ResourcesSection id={7} {...about} />);
+  const { container, rerender } = render(<ResourcesSection id={7} {...about} />);
   await tick(0);
-  return { container, calls: () => calls };
+  return { container, calls: () => calls, rerender };
 }
 
 // plain is s with its no-break spaces as spaces.
@@ -108,6 +108,52 @@ function dashed(c: UPlotFake) {
   const i = c.opts.series.findIndex((s) => s.dash);
   return i < 0 ? undefined : [c.data[i]?.[0], c.opts.series[i]?.stroke];
 }
+
+const oom = (finished_at?: string): Terminated => ({ reason: 'OOMKilled', exit_code: 137, finished_at });
+
+// died is a snapshot with the containers of pod checkout-1 that last ended so.
+const died = (containers: Record<string, Terminated | undefined>, name = 'checkout-1'): PodsView => ({
+  total: 1,
+  pods: [
+    {
+      namespace: 'shop',
+      name,
+      problem: true,
+      containers: Object.entries(containers).map(([name, last_terminated]) => ({
+        name,
+        ready: true,
+        restart_count: 1,
+        last_terminated,
+      })),
+    },
+  ],
+});
+
+// marked is where c, a chart of the minute from start on that is 60 px wide,
+// draws the dashed lines of its marks, in px, and in which color.
+function marked(c: UPlotFake | undefined, start: string): [number, string][] {
+  const at: [number, string][] = [];
+  let dash: number[] = [];
+  let x = 0;
+  const ctx = {
+    strokeStyle: '',
+    save() {},
+    restore() {},
+    fillRect() {},
+    beginPath() {},
+    closePath() {},
+    fill() {},
+    lineTo() {},
+    setLineDash: (d: number[]) => (dash = d),
+    moveTo: (to: number) => (x = to),
+    stroke: () => dash.length > 0 && at.push([x, ctx.strokeStyle]),
+  };
+  const u = { bbox: { left: 0, top: 0, width: 60, height: 100 }, valToPos: (v: number) => v - sec(start), ctx };
+  c?.opts.hooks?.draw?.forEach((h) => h?.(u as unknown as uPlot));
+  return at;
+}
+
+const jumps = () => screen.queryAllByText(/^Before the crash/).map((p) => plain(p.textContent));
 
 beforeEach(async () => {
   await initI18n('en');
@@ -521,6 +567,142 @@ test('ResourcesSection draws both windows of a long alert', async () => {
 test('ResourcesSection draws six charts when both windows have it all', async () => {
   await show([resources({ windows: [win('02:00'), win('14:58')] })]);
   expect(UPlotFake.made).toHaveLength(6);
+});
+
+// Killed between two samples: no metric shows that the limit was reached.
+test('ResourcesSection marks when its container died and tells of a jump the samples may lack', async () => {
+  document.documentElement.style.setProperty('--fg', 'ink');
+  onTestFinished(() => void document.documentElement.style.removeProperty('--fg'));
+  const r = resources({
+    limits: [{ memory: 700 * mib, cpu: 1 }],
+    windows: [win('14:58', { memory: [[395 * mib, 164 * mib]] })],
+  });
+  const pods = died({ app: oom('2026-12-18T14:58:20Z') });
+  const { container } = await show([r], { pods });
+  expect(UPlotFake.made.map((c) => marked(c, '14:58'))).toEqual([[[20, 'ink']], [[20, 'ink']], [[20, 'ink']]]);
+  // A mark is no series: neither the scale nor the box under the cursor know it.
+  expect(UPlotFake.made[0]?.data).toHaveLength(3);
+  expect(legend(container)).toEqual(['checkout-1 / app', 'limit', 'OOMKilled 14:58:20', 'firing time']);
+  expect(jumps()).toEqual([
+    'Before the crash 395 MiB of 700 MiB: a jump may have been shorter than the interval between samples',
+  ]);
+  expect(container.querySelector('.legend')?.nextElementSibling?.textContent).toMatch(/^Before the crash/);
+  cleanup();
+  await initI18n('ru');
+  await show([r], { pods });
+  expect(plain(screen.getByText(/^Перед падением/).textContent)).toBe(
+    'Перед падением 395 МиБ из 700 МиБ: скачок мог быть короче интервала замеров',
+  );
+});
+
+test('ResourcesSection says which of its containers died', async () => {
+  const r = two([{ memory: 512 * mib }, { memory: 512 * mib }]);
+  const pods = died({
+    app: { exit_code: 2, finished_at: '2026-12-18T14:58:40Z' },
+    proxy: oom('2026-12-18T14:58:10Z'),
+  });
+  const { container } = await show([r], { pods });
+  expect(marked(UPlotFake.made[0], '14:58').map(([x]) => x)).toEqual([10, 40]);
+  expect(legend(container).slice(3, 5)).toEqual([
+    'OOMKilled 14:58:10, checkout-1 / proxy',
+    'exit 2 14:58:40, checkout-1 / app',
+  ]);
+  expect(jumps()).toEqual([
+    'Before the crash of checkout-1 / proxy: 10 MiB of 512 MiB, a jump may have been shorter than the interval between samples',
+  ]);
+});
+
+test('ResourcesSection marks no death that it does not know or show, nor a success', async () => {
+  const at = '2026-12-18T14:58:20Z';
+  const cases: [string, PodsView | undefined][] = [
+    ['no snapshot', undefined],
+    ['another pod', died({ app: oom(at) }, 'checkout-2')],
+    ['another container', died({ proxy: oom(at) })],
+    ['never died', died({ app: undefined })],
+    ['no time', died({ app: oom() })],
+    ['before the window', died({ app: oom('2026-12-18T14:57:59Z') })],
+    ['after the window', died({ app: oom('2026-12-18T14:59:01Z') })],
+    ['completed', died({ app: { reason: 'Completed', exit_code: 1, finished_at: at } })],
+    ['exit 0 without a reason', died({ app: { exit_code: 0, finished_at: at } })],
+  ];
+  for (const [name, pods] of cases) {
+    const { container } = await show([resources({ limits: [{ memory: 700 * mib }] })], { pods });
+    expect([name, marked(UPlotFake.made.at(-3), '14:58'), legend(container), jumps()]).toEqual([
+      name,
+      [],
+      ['checkout-1 / app', 'limit', 'firing time'],
+      [],
+    ]);
+    cleanup();
+  }
+});
+
+// The kernel may kill a child process alone: the container then exits with 0.
+test('ResourcesSection marks an OOM kill whatever the exit code', async () => {
+  const { container } = await show([resources()], { pods: died({ app: { ...oom('2026-12-18T14:58:20Z'), exit_code: 0 } }) });
+  expect(marked(UPlotFake.made[0], '14:58')).toHaveLength(1);
+  expect(legend(container)).toContain('OOMKilled 14:58:20');
+});
+
+test('ResourcesSection marks a death at either end of its window', async () => {
+  for (const [at, x] of [['14:58:00', 0], ['14:59:00', 60]] as const) {
+    const { container } = await show([resources()], { pods: died({ app: oom(`2026-12-18T${at}Z`) }) });
+    expect(marked(UPlotFake.made.at(-3), '14:58').map(([left]) => left)).toEqual([x]);
+    expect(legend(container)).toContain(`OOMKilled ${at}`);
+    cleanup();
+  }
+});
+
+test('ResourcesSection tells of a jump only by a fresh value well under the limit', async () => {
+  const at = '2026-12-18T14:58:00Z';
+  const row = (...mibs: (number | null)[]) =>
+    win('14:52', { end: sec('14:59'), memory: [mibs.map((v) => v && v * mib)] });
+  const run = (started_at: string) => ({ ...oom(at), started_at });
+  const before = row(null, null, null, null, null, 50, null, 10);
+  const under = row(null, null, null, null, null, 89, 90, 10); // 90 is at the death itself
+  const cases: [name: string, w: ResourceWindow, limit: number | undefined, d: Terminated, told: string[]][] = [
+    ['at 90%', under, 100, oom(at), []],
+    ['under 90%', under, 101, oom(at), ['90 MiB of 101 MiB']],
+    ['no limit', under, undefined, oom(at), []],
+    ['another reason', under, 700, { ...oom(at), reason: 'Error' }, []],
+    ['5 min old', row(null, 50, null, null, null, null, null, 10), 100, oom(at), ['50 MiB of 100 MiB']],
+    ['6 min old', row(50, null, null, null, null, null, null, 10), 100, oom(at), []],
+    // The last sample before the death may be drawn only at the first point after it.
+    ['90% right after', row(null, null, null, null, null, 40, 50, 90), 100, oom(at), []],
+    ['under 90% right after', row(null, null, null, null, null, 40, 50, 89), 100, oom(at), ['50 MiB of 100 MiB']],
+    ['of the run before', before, 100, run('2026-12-18T14:57:01Z'), []],
+    ['of the run that died', before, 100, run('2026-12-18T14:57:00Z'), ['50 MiB of 100 MiB']],
+    ['an unknown start', before, 100, run(''), ['50 MiB of 100 MiB']],
+    ['none before', row(null, null, null, null, null, null, null, 10), 100, oom(at), []],
+  ];
+  for (const [name, w, limit, d, told] of cases) {
+    const memory = limit && limit * mib;
+    const { container } = await show([resources({ limits: [{ memory }], windows: [w] })], { pods: died({ app: d }) });
+    const said = jumps().map((s) => /crash (.*):/.exec(s ?? '')?.[1]);
+    // The mark is there all the same.
+    expect([name, said, legend(container).some((l) => l?.endsWith('14:58:00'))]).toEqual([name, told, true]);
+    cleanup();
+  }
+});
+
+test('ResourcesSection marks a death in the window it falls into', async () => {
+  const r = resources({ limits: [{ memory: 700 * mib }], windows: [win('02:00'), win('14:58')] });
+  const { container } = await show([r], { pods: died({ app: oom('2026-12-18T14:58:20Z') }) });
+  expect([marked(UPlotFake.made[0], '02:00'), marked(UPlotFake.made[3], '14:58')].map((m) => m.length)).toEqual([0, 1]);
+  // Once for the section, whichever window it is of.
+  expect(jumps()).toHaveLength(1);
+  expect(container.querySelector('.chart-windows')?.textContent).not.toMatch(/Before the crash/);
+});
+
+// While a snapshot is taken again the stored one comes anew with each poll.
+test('ResourcesSection draws its charts again only for another death', async () => {
+  const at = (s: string) => died({ app: oom(`2026-12-18T14:58:${s}Z`) });
+  const { rerender } = await show([resources()], { pods: at('20') });
+  rerender(<ResourcesSection id={7} pods={at('20')} />);
+  expect(UPlotFake.made).toHaveLength(3);
+  rerender(<ResourcesSection id={7} pods={at('40')} />);
+  expect(UPlotFake.made).toHaveLength(6);
+  expect(marked(UPlotFake.made[3], '14:58').map(([x]) => x)).toEqual([40]);
 });
 
 test('ResourcesSection speaks Russian, its numbers too', async () => {

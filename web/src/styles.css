@@ -1371,6 +1371,16 @@ button[aria-pressed='true'] {
   background: color-mix(in srgb, var(--fire) 15%, transparent);
 }
 
+/* The death of a container, a line under a wedge as on the chart. */
+.swatch.death {
+  width: 2px;
+  height: 0.5rem;
+  border: 4px solid transparent;
+  border-top: 5px solid var(--fg);
+  border-bottom: 0;
+  background: var(--fg) content-box;
+}
+
 .conditions {
   margin: 0.25rem 0;
 }

@@ -125,7 +125,12 @@ function CardBody({ id }: { id: string }) {
       />
       {!ctx.data && ctx.error && <LoadFailed onRetry={ctx.reload} />}
       <GraphSection id={a.id} labels={a.labels} onValueLine={setValueLine} />
-      <ResourcesSection id={a.id} pod={about.pod} waiting={notStarted(a.hint, { pods: snapshot?.pods, pod: about.pod })} />
+      <ResourcesSection
+        id={a.id}
+        pod={about.pod}
+        waiting={notStarted(a.hint, { pods: snapshot?.pods, pod: about.pod })}
+        pods={snapshot?.pods}
+      />
       <SnapshotSection
         id={a.id}
         labels={a.labels}
