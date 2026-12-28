@@ -1332,6 +1332,26 @@ button[aria-pressed='true'] {
   .chart-windows > figure {
     margin-top: 0;
   }
+
+  /* Two windows share their rows, for their charts to be level whatever text is
+     around them or in place of one: the title, then the caption and the chart
+     of up to three resources; for the graph of the rule the title, the chart
+     and the legend. Margins do not collapse in a grid. */
+  .chart-windows > :not(:only-child),
+  .chart-windows > :not(:only-child) > figure {
+    display: grid;
+    grid-template: subgrid / minmax(0, 1fr);
+    align-items: start;
+    margin: 0 0 0.25rem;
+  }
+
+  .chart-windows > :not(:only-child) {
+    grid-row: 1 / span 7;
+  }
+
+  .chart-windows > :not(:only-child) > figure {
+    grid-row: span 2;
+  }
 }
 
 .legend {
@@ -1369,6 +1389,16 @@ button[aria-pressed='true'] {
   border-top: 0;
   border-left: 1px solid var(--fire);
   background: color-mix(in srgb, var(--fire) 15%, transparent);
+}
+
+/* The death of a container, a line under a wedge as on the chart. */
+.swatch.death {
+  width: 2px;
+  height: 0.5rem;
+  border: 4px solid transparent;
+  border-top: 5px solid var(--fg);
+  border-bottom: 0;
+  background: var(--fg) content-box;
 }
 
 .conditions {

@@ -194,6 +194,21 @@ describe('styles.css on the page', () => {
     expect(shown(buttons, '.muted').color).toBe('rgb(255, 255, 255)');
   });
 
+  // Read as text: jsdom has no layout. Whatever text stands above a chart, or
+  // in place of one, the charts of two windows are level.
+  test('two windows of charts side by side share their rows', () => {
+    const at = css.indexOf('@media (width >= 900px)');
+    const block = css.slice(at, css.indexOf('\n}\n', at));
+    const both = /\.chart-windows > :not\(:only-child\),\s*\.chart-windows > :not\(:only-child\) > figure \{([^}]*)\}/;
+    expect(both.exec(block)?.[1]).toMatch(
+      // Stretched to its row, a short legend would have its lines pulled apart.
+      /display: grid;\s*grid-template: subgrid \/ [^;]*;\s*align-items: start;/,
+    );
+    // Without these the charts of a window lie on top of one another.
+    expect(block).toMatch(/\.chart-windows > :not\(:only-child\) \{\s*grid-row: 1 \/ span 7;/);
+    expect(block).toMatch(/\.chart-windows > :not\(:only-child\) > figure \{\s*grid-row: span 2;/);
+  });
+
   // A zoomed page can be 900.5 px wide: a block for wider screens starts
   // right above the width where the narrow one ends, not at the next whole
   // pixel, so no width gets neither.

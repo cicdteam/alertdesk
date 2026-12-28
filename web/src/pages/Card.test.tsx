@@ -459,6 +459,23 @@ test("Card counts the crashes of the alert's pod from its snapshot", async () =>
   ]);
 });
 
+test('Card marks on the resource charts when a container of the snapshot died', async () => {
+  const start = Date.parse('2026-12-18T14:58:00Z') / 1000;
+  const last_terminated = { reason: 'OOMKilled', exit_code: 137, finished_at: '2026-12-18T14:58:20Z' };
+  const containers = [{ name: 'app', ready: true, restart_count: 1, last_terminated }];
+  const pods: PodsView = { total: 1, pods: [{ namespace: 'shop', name: 'checkout-1', problem: true, containers }] };
+  await open('/a/7', {
+    snapshot: snapshot('ok', { status: 'skipped' }, 'checkout-1', { status: 'ok', data: pods }),
+    resources: () =>
+      json(200, {
+        status: 'ok',
+        lines: [{ pod: 'checkout-1', container: 'app' }],
+        windows: [{ start, end: start + 60, step: 60, memory: [[1, 1]], cpu: [[1, 1]], throttling: [[null, null]] }],
+      }),
+  });
+  expect(screen.getByText('OOMKilled 14:58:20')).toBeTruthy();
+});
+
 // The restarts went on since the snapshot: its findings say of when they are.
 test('Card tells of when the findings of the snapshot are', async () => {
   const container = await open('/a/7', { snapshot: snapshot('ok', { status: 'skipped' }) });

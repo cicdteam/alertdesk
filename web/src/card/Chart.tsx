@@ -75,6 +75,7 @@ type ChartProps = {
   threshold?: number; // else w.bound, if any
   thresholdColor?: string; // the CSS variable
   firing?: GraphResponse['firing'];
+  marks?: number[]; // times to mark, Unix seconds
   format?: (v: number) => string; // of the values on the axis and under the cursor
   height?: number; // px
   fromZero?: boolean; // the scale of the values starts at 0
@@ -92,6 +93,7 @@ export function Chart({
   threshold,
   thresholdColor = '--fire',
   firing,
+  marks,
   format = num,
   height = 140,
   fromZero = false,
@@ -177,6 +179,32 @@ export function Chart({
         u.ctx.restore();
       }
     };
+    // A dashed line under a wedge at each of marks on the plot: its shape tells it
+    // from the edges of the firing time, often a few px away, not its color alone.
+    const drawMarks = (u: uPlot) => {
+      const { left, top, width, height } = u.bbox;
+      const px = window.devicePixelRatio;
+      for (const mark of marks ?? []) {
+        const x = u.valToPos(mark, 'x', true);
+        if (x < left || x > left + width) {
+          continue;
+        }
+        u.ctx.save();
+        u.ctx.strokeStyle = u.ctx.fillStyle = color('--fg');
+        u.ctx.lineWidth = 2 * px;
+        u.ctx.setLineDash([4 * px, 3 * px]);
+        u.ctx.beginPath();
+        u.ctx.moveTo(x, top);
+        u.ctx.lineTo(x, top + height);
+        u.ctx.stroke();
+        u.ctx.beginPath();
+        u.ctx.moveTo(x - 5 * px, top);
+        u.ctx.lineTo(x + 5 * px, top);
+        u.ctx.lineTo(x, top + 7 * px);
+        u.ctx.fill();
+        u.ctx.restore();
+      }
+    };
     // The values under the cursor, with a threshold that changes, in a box
     // beside it; its colors follow the theme from the stylesheet.
     const names = w.series.map((s) => s.name ?? tipName(s, w.series));
@@ -234,7 +262,7 @@ export function Chart({
           },
         ],
         series,
-        hooks: { draw: [markFiring], setCursor: [showTip] },
+        hooks: { draw: [markFiring, drawMarks], setCursor: [showTip] },
       },
       data,
       el,
@@ -251,7 +279,7 @@ export function Chart({
       leave?.();
       u.destroy();
     };
-  }, [w, owned, op, colorOf, threshold, thresholdColor, firing, format, height, fromZero, shared, markLone, theme]);
+  }, [w, owned, op, colorOf, threshold, thresholdColor, firing, marks, format, height, fromZero, shared, markLone, theme]);
   return <div ref={ref} />;
 }
 

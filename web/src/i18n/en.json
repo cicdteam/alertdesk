@@ -344,6 +344,8 @@
     "gib": "{{v}}\u00a0GiB",
     "limits": "limits: {{list}}",
     "limit": "limit",
+    "beforeCrash": "Before the crash {{value}} of {{limit}}: a jump may have been shorter than the interval between samples",
+    "beforeCrashOf": "Before the crash of {{name}}: {{value}} of {{limit}}, a jump may have been shorter than the interval between samples",
     "noData": "No metrics for this time",
     "notStarted": "No metrics: the container did not start ({{reason}})",
     "ownNotStarted": "No metrics of {{pod}}: the container did not start ({{reason}})",
