@@ -680,6 +680,33 @@ func TestPollResolvesByRulesOnCleanScheduledPoll(t *testing.T) {
 	}
 }
 
+// TestPollResolvesByRulesOfActiveRule: a poll closes an absent alert whose
+// rule still fires another one as soon as it lists that one, not while a
+// restarted Alertmanager lists none.
+func TestPollResolvesByRulesOfActiveRule(t *testing.T) {
+	am := newAMFake(t)
+	e := newPollEnv(t, nil, am.srv.URL)
+	e.webhookUpsert(t, "0123456789abcdef", "Down", startA)
+	e.sql(t, "UPDATE alerts SET last_seen_at = now() - interval '1 minute'")
+	e.sql(t, `INSERT INTO rules (cluster, origin, group_name, name, expr, labels, annotations, last_evaluation, active_count, firing_count, active)
+		VALUES ('prod-1', 0, 'g', 'Down', 'vector(1)', '{}', '{}', now(), 1, 1, '[{"alertname": "Down", "pod": "p2"}]')`)
+	e.sql(t, "INSERT INTO rule_sources (cluster, origin, last_ok_at) VALUES ('prod-1', 0, now())")
+	e.poll()
+	if got := e.row(t, "prod-1", "0123456789abcdef"); got.Status != store.StatusFiring {
+		t.Errorf("row while no alert is listed = %s/%s, want firing", got.Status, got.ResolvedBy)
+	}
+	sibling := amJSON("0123456789abcde0", "Down", startA, "active")
+	sibling["labels"] = map[string]string{"alertname": "Down", "pod": "p2", "prometheus": "k8s"}
+	am.set(sibling)
+	e.poll()
+	if got := e.row(t, "prod-1", "0123456789abcdef"); got.Status != store.StatusResolved || got.ResolvedBy != "rules" {
+		t.Errorf("row once the sibling is listed = %s/%s, want resolved/rules", got.Status, got.ResolvedBy)
+	}
+	if got := e.row(t, "prod-1", "0123456789abcde0"); got.Status != store.StatusFiring {
+		t.Errorf("sibling = %s/%s, want firing", got.Status, got.ResolvedBy)
+	}
+}
+
 func TestPollSkipsResolveByRulesOnFailedURL(t *testing.T) {
 	healthy := newAMFake(t)
 	failed := newAMFake(t)

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -995,29 +996,370 @@ func TestResolveByRules(t *testing.T) {
 	}
 }
 
-func TestResolveByRulesSkipsRowRefreshedAfterCandidate(t *testing.T) {
+// podLabels are the labels of an alert Down of a pod, with more names and
+// values in pairs.
+func podLabels(pod string, more ...string) map[string]string {
+	l := map[string]string{"alertname": "Down", "pod": pod}
+	for i := 0; i < len(more); i += 2 {
+		l[more[i]] = more[i+1]
+	}
+	return l
+}
+
+// podAlert is a firing alert of source src in cluster prod-1 with the labels
+// that its evaluator lists and the external label it adds for Alertmanager.
+func podAlert(fp string, labels map[string]string) store.Alert {
+	a := downAlert("src")
+	a.Fingerprint, a.Labels = fp, maps.Clone(labels)
+	a.Labels["prometheus"] = "k8s"
+	return a
+}
+
+// activeRule is the rule Down of an origin of cluster prod-1 with alerts of
+// these labels, as the rules poller stores it.
+func activeRule(origin int, firing, pending []map[string]string) store.Rule {
+	return store.Rule{
+		Cluster: "prod-1", Origin: origin, Group: "g", Name: "Down", Health: "ok", LastEvaluation: t0,
+		ActiveCount: len(firing) + len(pending), FiringCount: len(firing), Active: slices.Concat(firing, pending),
+	}
+}
+
+func TestResolveByRulesOfActiveRule(t *testing.T) {
+	type sets = []map[string]string
+	pollStart := t0.Add(time.Hour)
+	p1, p2, p3 := podLabels("p1"), podLabels("p2"), podLabels("p3")
+	others := func(n int) sets {
+		var out sets
+		for i := range n {
+			out = append(out, podLabels(fmt.Sprintf("other-%d", i)))
+		}
+		return out
+	}
+	failed := func(r store.Rule) store.Rule {
+		r.Health, r.LastError = "err", "connection refused"
+		return r
+	}
+	inSource := func(source, cluster string, a store.Alert) store.Alert {
+		a.Source, a.Cluster = source, cluster
+		return a
+	}
+	long := strings.Repeat("x", 3000)
+	tests := []struct {
+		name   string
+		gone   map[string]string // labels of the alert that the poll did not list
+		listed []store.Alert     // by this poll
+		rules  []store.Rule
+		sql    string // run before the check
+		want   int64
+	}{
+		{
+			name: "one of three siblings ended", gone: p1,
+			listed: []store.Alert{podAlert("2", p2), podAlert("3", p3)},
+			rules:  []store.Rule{activeRule(0, sets{p2, p3}, nil)}, want: 1,
+		},
+		{
+			// The listed alert of the other replica has the labels of the rule too.
+			name: "still firing", gone: podLabels("p1", "replica", "a"),
+			listed: []store.Alert{podAlert("2", podLabels("p1", "replica", "b"))},
+			rules:  []store.Rule{activeRule(0, sets{p1}, nil)}, want: 0,
+		},
+		{
+			name: "pending again", gone: p1,
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, sets{p1})}, want: 0,
+		},
+		{
+			name: "another one pending, which Alertmanager never lists", gone: p1,
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, sets{p3})}, want: 1,
+		},
+		{
+			name: "Alertmanager restarted and lists none", gone: p1,
+			rules: []store.Rule{activeRule(0, sets{p2}, nil)}, want: 0,
+		},
+		{
+			name: "Alertmanager restarted and lists one of two", gone: p1,
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{p2, p3}, nil)}, want: 0,
+		},
+		{
+			name: "a label is rewritten on the way to Alertmanager", gone: podLabels("p1", "severity", "page"),
+			listed: []store.Alert{podAlert("2", podLabels("p2", "severity", "page"))},
+			rules:  []store.Rule{activeRule(0, sets{podLabels("p1", "severity", "critical"), podLabels("p2", "severity", "critical")}, nil)}, want: 0,
+		},
+		{
+			// Without a firing one nothing shows that labels do not compare.
+			name: "restarted with its evaluator, a label is rewritten", gone: podLabels("p1", "severity", "page"),
+			rules: []store.Rule{activeRule(0, nil, sets{podLabels("p1", "severity", "critical")})}, want: 0,
+		},
+		{
+			name: "restarted with the second evaluator, which rewrites a label", gone: podLabels("p1", "severity", "page"),
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil), activeRule(1, nil, sets{podLabels("p1", "severity", "critical")})}, want: 0,
+		},
+		{name: "only another one pending", gone: p1, rules: []store.Rule{activeRule(0, nil, sets{p2})}, want: 0},
+		{name: "idle, last evaluation failed", gone: p1, rules: []store.Rule{failed(activeRule(0, nil, nil))}, want: 0},
+		{
+			name: "active, last evaluation failed", gone: p1,
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{failed(activeRule(0, sets{p2}, nil))}, want: 0,
+		},
+		{
+			name: "last evaluation failed in the second origin", gone: p1,
+			rules: []store.Rule{activeRule(0, nil, nil), failed(activeRule(1, nil, nil))}, want: 0,
+		},
+		{
+			name: "200 active", gone: p1,
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, others(199))}, want: 1,
+		},
+		{
+			name: "201 active, one of them not stored", gone: p1,
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, others(200))}, want: 0,
+		},
+		{
+			name: "firing_count unknown", gone: p1,
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil)}, sql: "UPDATE rules SET firing_count = NULL", want: 0,
+		},
+		{
+			name: "firing_count unknown in the second origin", gone: p1,
+			listed: []store.Alert{podAlert("2", p2), podAlert("3", p3)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil), activeRule(1, sets{p3}, nil)},
+			sql:    "UPDATE rules SET firing_count = NULL WHERE origin = 1", want: 0,
+		},
+		{
+			name: "active in two origins", gone: p1,
+			listed: []store.Alert{podAlert("2", p2), podAlert("3", p3)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil), activeRule(1, sets{p3}, nil)}, want: 1,
+		},
+		{
+			name: "pending in the second origin", gone: p1,
+			listed: []store.Alert{podAlert("2", p2), podAlert("3", p3)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil), activeRule(1, sets{p3}, sets{p1})}, want: 0,
+		},
+		{
+			name: "the second origin fires one that is not listed", gone: p1,
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil), activeRule(1, sets{p3}, nil)}, want: 0,
+		},
+		{
+			name: "201 active in the second origin", gone: p1,
+			listed: []store.Alert{podAlert("2", p2), podAlert("3", p3)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil), activeRule(1, sets{p3}, others(200))}, want: 0,
+		},
+		{
+			name: "sibling listed by another source only", gone: p1,
+			listed: []store.Alert{inSource("other", "prod-1", podAlert("2", p2))},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil)}, want: 0,
+		},
+		{
+			name: "sibling listed in another cluster only", gone: p1,
+			listed: []store.Alert{inSource("src", "prod-2", podAlert("2", p2))},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil)}, want: 0,
+		},
+		{
+			name: "sibling listed by an earlier poll only", gone: p1,
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil)},
+			sql:    "UPDATE alerts SET last_seen_at = last_seen_at - interval '1 minute' WHERE fingerprint = '2'", want: 0,
+		},
+		{
+			name: "sibling resolved since the poll", gone: p1,
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{p2}, nil)},
+			sql:    "UPDATE alerts SET status = 'resolved', ends_at = last_seen_at WHERE fingerprint = '2'", want: 0,
+		},
+		{
+			name: "labels of the alert trimmed, still firing", gone: podLabels("p1", store.TrimmedLabel, "true"),
+			listed: []store.Alert{podAlert("2", p2)},
+			rules:  []store.Rule{activeRule(0, sets{podLabels("p1", "long", long), p2}, nil)}, want: 0,
+		},
+		{
+			name: "labels of a listed sibling trimmed", gone: p1,
+			listed: []store.Alert{podAlert("2", podLabels("p2", store.TrimmedLabel, "true"))},
+			rules:  []store.Rule{activeRule(0, sets{podLabels("p2", "long", long)}, nil)}, want: 0,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := storetest.New(t)
+			ctx := context.Background()
+			for _, a := range tt.listed {
+				upsert(t, s, a, web)
+			}
+			sqlExec(t, s, "UPDATE alerts SET last_seen_at=$1", pollStart)
+			id := upsert(t, s, podAlert("1", tt.gone), web).ID
+			sqlExec(t, s, "UPDATE alerts SET last_seen_at=$1 WHERE id=$2", pollStart.Add(-time.Minute), id)
+			for _, r := range tt.rules {
+				o := store.RuleOrigin{Cluster: r.Cluster, Origin: r.Origin}
+				if err := s.ReplaceRules(ctx, o, pollStart.Add(-10*time.Second), []store.Rule{r}); err != nil {
+					t.Fatalf("ReplaceRules() = %v", err)
+				}
+			}
+			if tt.sql != "" {
+				sqlExec(t, s, tt.sql)
+			}
+
+			n, err := s.ResolveByRules(ctx, "src", pollStart)
+			if err != nil {
+				t.Fatalf("ResolveByRules() = %v", err)
+			}
+			if n != tt.want {
+				t.Errorf("ResolveByRules() = %d rows, want %d", n, tt.want)
+			}
+			if got, closed := get(t, s, id), tt.want == 1; (got.ResolvedBy == "rules") != closed {
+				t.Errorf("row = %s/%s, want closed by rules = %v", got.Status, got.ResolvedBy, closed)
+			}
+		})
+	}
+}
+
+// Rules of one name tell nothing about those of another name or cluster.
+func TestResolveByRulesJudgesEachNameByItself(t *testing.T) {
 	s := storetest.New(t)
 	ctx := context.Background()
-	r := upsert(t, s, downAlert("src"), web)
-	sqlExec(t, s, "UPDATE alerts SET last_seen_at = now() - interval '1 hour'")
-	// A rules read after the refresh below, so only the poll start keeps the row.
-	insertRules(t, s, []ruleRow{{"prod-1", 0, "Down", 0, true}},
-		[]ruleOriginRow{{"prod-1", 0, new(time.Now().Add(time.Hour)), nil}})
-	pollStart, err := s.Now(ctx)
-	if err != nil {
-		t.Fatalf("Now() = %v", err)
+	alert := func(cluster, name string) store.Alert {
+		a := podAlert(cluster+name, map[string]string{"alertname": name})
+		a.Cluster, a.Alertname = cluster, name
+		return a
 	}
-	// A poll saw the alert after the candidate was chosen.
-	upsert(t, s, downAlert("src"), store.UpsertOptions{Origin: store.OriginPoll})
-	n, err := s.ResolveByRules(ctx, "src", pollStart)
-	if err != nil {
-		t.Fatalf("ResolveByRules() = %v", err)
+	for _, a := range []store.Alert{alert("prod-1", "Down"), alert("prod-1", "Slow"), alert("prod-2", "Down")} {
+		upsert(t, s, a, web)
 	}
-	if n != 0 {
-		t.Errorf("ResolveByRules() = %d rows, want 0", n)
+	for _, r := range []struct {
+		cluster string
+		rules   []store.Rule
+	}{
+		{"prod-1", []store.Rule{activeRule(0, nil, nil), {Name: "Slow", LastEvaluation: t0, ActiveCount: 1, FiringCount: 1, Active: []map[string]string{{"alertname": "Slow"}}}}},
+		{"prod-2", []store.Rule{activeRule(0, []map[string]string{podLabels("p2")}, nil)}},
+	} {
+		if err := s.ReplaceRules(ctx, store.RuleOrigin{Cluster: r.cluster}, dbNow(t, s), r.rules); err != nil {
+			t.Fatalf("ReplaceRules() = %v", err)
+		}
 	}
-	if g := get(t, s, r.ID); g.Status != store.StatusFiring {
-		t.Errorf("status = %s, want firing", g.Status)
+	if n, err := s.ResolveByRules(ctx, "src", dbNow(t, s)); err != nil || n != 1 {
+		t.Errorf("ResolveByRules() = %d, %v, want 1 row", n, err)
+	}
+	if n := count(t, s, "fingerprint = 'prod-1Down' AND resolved_by = 'rules'"); n != 1 {
+		t.Errorf("closed alerts of the idle rule = %d, want 1", n)
+	}
+}
+
+func TestResolveByRulesMoreThanOneBatch(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	batch := make([]store.Alert, 250)
+	for i := range batch {
+		batch[i] = podAlert(fmt.Sprintf("%016x", i), podLabels(fmt.Sprintf("p%d", i)))
+	}
+	if _, err := s.UpsertAlerts(ctx, batch, web); err != nil {
+		t.Fatalf("UpsertAlerts() = %v", err)
+	}
+	if err := s.ReplaceRules(ctx, store.RuleOrigin{Cluster: "prod-1"}, dbNow(t, s), []store.Rule{activeRule(0, nil, nil)}); err != nil {
+		t.Fatalf("ReplaceRules() = %v", err)
+	}
+	pollStart := dbNow(t, s)
+	var n int64
+	if held := heldLocks(t, s, batch[150].Fingerprint, func() (err error) {
+		n, err = s.ResolveByRules(ctx, "src", pollStart)
+		return err
+	}); held > 100 {
+		t.Errorf("ResolveByRules held %d advisory locks, want at most 100", held)
+	}
+	if n != 250 {
+		t.Errorf("ResolveByRules() = %d rows, want 250", n)
+	}
+}
+
+// Concurrent resolvers and upserts lock alerts in one order, the byte order
+// of the fingerprints, or they deadlock. The names sort the other way.
+func TestResolveByRulesClosesInByteOrder(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	want := []string{"a-b", "a-c", "aa", "ab", "b-a", "ba"}
+	var rules []store.Rule
+	for i, fp := range want {
+		a := podAlert(fp, map[string]string{"alertname": fmt.Sprintf("Down%d", len(want)-i)})
+		upsert(t, s, a, web)
+		r := activeRule(0, nil, nil)
+		r.Name = a.Labels["alertname"]
+		rules = append(rules, r)
+	}
+	if err := s.ReplaceRules(ctx, store.RuleOrigin{Cluster: "prod-1"}, dbNow(t, s), rules); err != nil {
+		t.Fatalf("ReplaceRules() = %v", err)
+	}
+	if n, err := s.ResolveByRules(ctx, "src", dbNow(t, s)); err != nil || int(n) != len(want) {
+		t.Fatalf("ResolveByRules() = %d, %v, want %d rows", n, err, len(want))
+	}
+	if diff := cmp.Diff(want, queryText(t, s, "SELECT fingerprint FROM alerts ORDER BY updated_at")); diff != "" {
+		t.Errorf("order of closing mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestResolveByRulesSkipsRowChangedAfterCandidate(t *testing.T) {
+	for _, tt := range []struct {
+		name, change   string
+		wantStatus     store.Status
+		wantResolvedBy string
+	}{
+		{"refreshed", "UPDATE alerts SET last_seen_at = clock_timestamp() WHERE status = 'firing'", store.StatusFiring, ""},
+		{"resolved by the webhook", "UPDATE alerts SET status = 'resolved', ends_at = last_seen_at, resolved_by = 'am' WHERE status = 'firing'", store.StatusResolved, "am"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := storetest.New(t)
+			ctx := context.Background()
+			alert := downAlert("src")
+			earlier := alert
+			earlier.Status, earlier.StartsAt, earlier.EndsAt = store.StatusResolved, t0.Add(-2*time.Hour), t0.Add(-time.Hour)
+			earlierID := upsert(t, s, earlier, web).ID
+			id := upsert(t, s, alert, web).ID
+			sqlExec(t, s, "UPDATE alerts SET last_seen_at = now() - interval '1 hour'")
+			insertRules(t, s, []ruleRow{{"prod-1", 0, "Down", 0, true}},
+				[]ruleOriginRow{{"prod-1", 0, new(time.Now().Add(time.Hour)), nil}})
+			pollStart := dbNow(t, s)
+
+			// The change comes after the alert was chosen, before it is closed.
+			hold := dial(t, s)
+			tx, err := hold.Begin(ctx)
+			if err != nil {
+				t.Fatalf("Begin() = %v", err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('src/' || $1, 0))`, alert.Fingerprint); err != nil {
+				t.Fatalf("locking: %v", err)
+			}
+			type result struct {
+				n   int64
+				err error
+			}
+			done := make(chan result, 1)
+			go func() {
+				n, err := s.ResolveByRules(ctx, "src", pollStart)
+				done <- result{n, err}
+			}()
+			mon := dial(t, s)
+			eventually(t, "the resolve to wait for the alert", func() bool {
+				_, ok := blocked(t, mon, int64(hold.PgConn().PID()))
+				return ok
+			})
+			if _, err := tx.Exec(ctx, tt.change); err != nil {
+				t.Fatalf("changing: %v", err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatalf("Commit() = %v", err)
+			}
+			if got := <-done; got.err != nil || got.n != 0 {
+				t.Errorf("ResolveByRules() = %d, %v, want 0 rows", got.n, got.err)
+			}
+			if g := get(t, s, id); g.Status != tt.wantStatus || g.ResolvedBy != tt.wantResolvedBy {
+				t.Errorf("row = %s/%s, want %s/%s", g.Status, g.ResolvedBy, tt.wantStatus, tt.wantResolvedBy)
+			}
+			if g := get(t, s, earlierID); g.ResolvedBy != "am" {
+				t.Errorf("earlier episode resolved_by = %q, want am", g.ResolvedBy)
+			}
+		})
 	}
 }
 

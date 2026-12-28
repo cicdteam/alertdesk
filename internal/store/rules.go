@@ -27,7 +27,8 @@ type Rule struct {
 	LastError      string              `json:"last_error,omitempty"`
 	LastEvaluation time.Time           `json:"last_evaluation,omitzero"`
 	ActiveCount    int                 `json:"active_count"`
-	Active         []map[string]string `json:"-"` // label sets of active alerts, at most 200
+	FiringCount    int                 `json:"-"` // how many of ActiveCount fire; stored, not read back
+	Active         []map[string]string `json:"-"` // label sets of active alerts, the firing ones first, at most 200
 }
 
 // RuleOrigin identifies one rules endpoint of a cluster.
@@ -76,10 +77,10 @@ func (s *Store) ReplaceRules(ctx context.Context, o RuleOrigin, readStart time.T
 			active = []map[string]string{}
 		}
 		b.Queue(`INSERT INTO rules (cluster, origin, group_name, group_file, name, expr, for_ms, labels, annotations,
-				state, health, last_error, last_evaluation, active_count, active)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+				state, health, last_error, last_evaluation, active_count, firing_count, active)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			o.Cluster, o.Origin, r.Group, r.File, r.Name, r.Expr, r.For.Milliseconds(), nonNilMap(r.Labels), nonNilMap(r.Annotations),
-			r.State, r.Health, truncate(r.LastError), nullTime(r.LastEvaluation), r.ActiveCount, active)
+			r.State, r.Health, truncate(r.LastError), nullTime(r.LastEvaluation), r.ActiveCount, r.FiringCount, active)
 	}
 	if err := tx.SendBatch(ctx, &b).Close(); err != nil {
 		return fmt.Errorf("inserting rules: %w", err)

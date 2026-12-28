@@ -116,8 +116,8 @@ func TestPollerReplacesAndKeepsOnError(t *testing.T) {
 			{
 				Type: "alerting", Name: "A", Query: "up == 0", Duration: 5 * time.Minute, Labels: lbl("severity", "page"),
 				State: "firing", Health: "ok", LastEvaluation: evalAt, Alerts: []prom.APIAlert{
-					{Labels: lbl("alertname", "A", "pod", "p1"), State: "firing"},
 					{Labels: lbl("alertname", "A", "pod", "p2"), State: "pending"},
+					{Labels: lbl("alertname", "A", "pod", "p1"), State: "firing"},
 					{Labels: lbl("alertname", "A", "pod", "p3"), State: "inactive"},
 				},
 			},
@@ -134,7 +134,8 @@ func TestPollerReplacesAndKeepsOnError(t *testing.T) {
 	want := []store.Rule{{
 		Cluster: "prod-1", Origin: 0, Group: "g", File: "f.yml", Name: "A", Expr: "up == 0",
 		For: 5 * time.Minute, Labels: lbl("severity", "page"), State: "firing", Health: "ok", LastEvaluation: evalAt,
-		ActiveCount: 2, Active: []map[string]string{lbl("alertname", "A", "pod", "p1"), lbl("alertname", "A", "pod", "p2")},
+		// The firing ones come first.
+		ActiveCount: 2, FiringCount: 1, Active: []map[string]string{lbl("alertname", "A", "pod", "p1"), lbl("alertname", "A", "pod", "p2")},
 	}}
 	if diff := cmp.Diff(want, st.replaced[ok]); diff != "" {
 		t.Errorf("replaced rules mismatch (-want +got):\n%s", diff)
@@ -149,8 +150,8 @@ func TestPollerReplacesAndKeepsOnError(t *testing.T) {
 
 func TestPollerCapsActive(t *testing.T) {
 	o := store.RuleOrigin{Cluster: "prod-1"}
-	var alerts []prom.APIAlert
-	for i := range 250 {
+	alerts := []prom.APIAlert{{Labels: lbl("alertname", "A"), State: "pending"}}
+	for i := range 249 {
 		alerts = append(alerts, prom.APIAlert{Labels: lbl("alertname", "A", "n", string(rune('a'+i%26))), State: "firing"})
 	}
 	f := map[store.RuleOrigin]Fetcher{o: fetcherStub{groups: []prom.RuleGroup{{Name: "g", Rules: []prom.APIRule{
@@ -159,8 +160,8 @@ func TestPollerCapsActive(t *testing.T) {
 	st := &storeFake{}
 	newTestPoller(st, f).PollOnce(context.Background())
 	r := st.replaced[o][0]
-	if len(r.Active) != 200 || r.ActiveCount != 250 {
-		t.Errorf("len(Active) = %d, ActiveCount = %d, want 200, 250", len(r.Active), r.ActiveCount)
+	if len(r.Active) != 200 || r.ActiveCount != 250 || r.FiringCount != 249 {
+		t.Errorf("len(Active) = %d, ActiveCount = %d, FiringCount = %d, want 200, 250, 249", len(r.Active), r.ActiveCount, r.FiringCount)
 	}
 	if len(r.LastError) != 512 {
 		t.Errorf("len(LastError) = %d, want 512", len(r.LastError))
