@@ -89,7 +89,7 @@ func (h *logsHandler) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, logsResponse{Status: "not_configured"})
 		return
 	}
-	doc, docCluster, hasDoc, pending, err := snapshotDoc(r.Context(), h.rd, id)
+	doc, docCluster, hasDoc, pending, err := snapshotDoc(r.Context(), h.cfg, h.rd, a)
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -109,7 +109,7 @@ func (h *logsHandler) serve(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if resp.Target == nil {
-		resp.Target, cluster = h.labelTarget(a)
+		resp.Target, cluster = h.labelTarget(a, docCluster)
 	}
 	if resp.Target == nil {
 		resp.Status, resp.Reason = "no_target", "no pod to read logs of"
@@ -128,8 +128,11 @@ func (h *logsHandler) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // snapshotDoc reads the snapshot document and its target cluster; hasDoc is false while there is none.
-func snapshotDoc(ctx context.Context, rd Reader, id int64) (doc snapshot.Document, cluster string, hasDoc, pending bool, err error) {
-	v, err := rd.SnapshotOf(ctx, id)
+// cluster is empty when cfg has no cluster of that name, as after a rename:
+// nothing can be read there, and the caller takes the alert's cluster. It stays
+// when alertdesk_cluster gave the name: the alert's cluster is then another one.
+func snapshotDoc(ctx context.Context, cfg *config.Config, rd Reader, a store.Alert) (doc snapshot.Document, cluster string, hasDoc, pending bool, err error) {
+	v, err := rd.SnapshotOf(ctx, a.ID)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return doc, "", false, false, err
 	}
@@ -140,19 +143,27 @@ func snapshotDoc(ctx context.Context, rd Reader, id int64) (doc snapshot.Documen
 		return doc, "", false, false, nil
 	}
 	if err := json.Unmarshal(v.Snapshot.Data, &doc); err != nil {
-		slog.Warn("decoding snapshot document", "alert", id, "err", err)
+		slog.Warn("decoding snapshot document", "alert", a.ID, "err", err)
 		return snapshot.Document{}, "", false, false, nil
 	}
-	return doc, v.Snapshot.Cluster, true, false, nil
+	if name := v.Snapshot.Cluster; name == a.Labels["alertdesk_cluster"] || slices.Contains(cfg.ClusterNames(), name) {
+		cluster = name
+	}
+	return doc, cluster, true, false, nil
 }
 
 // labelTarget plans a pod target from the alert labels, for alerts whose
 // snapshot has no pods (or with no Kubernetes access at all). It returns nil
-// unless the plan is a single pod.
-func (h *logsHandler) labelTarget(a store.Alert) (*logsTarget, string) {
-	pl := h.planner.Labels(a.Labels, a.Cluster)
+// unless the plan is a single pod. A docCluster that the config does not have
+// stays the cluster: the planner would not take that name from the labels.
+func (h *logsHandler) labelTarget(a store.Alert, docCluster string) (*logsTarget, string) {
+	cluster := a.Cluster
+	if docCluster != "" && !slices.Contains(h.cfg.ClusterNames(), docCluster) {
+		cluster = docCluster
+	}
+	pl := h.planner.Labels(a.Labels, cluster)
 	if pl.Skip != "" || pl.Kind != snapshot.TargetPod {
-		return nil, a.Cluster
+		return nil, cluster
 	}
 	return &logsTarget{Namespace: pl.Namespace, Pods: []string{pl.Name}, Container: pl.Container, From: "labels"}, pl.Cluster
 }

@@ -156,10 +156,12 @@ func run(cfgPath string) error {
 	return runErr
 }
 
-// leadTerm runs the jobs of the leader until ctx is done. It brings the schema
-// up first: a database lost and created anew while alertdesk runs ends every
-// term, and is empty at the next. If that fails it returns, so that the lock is
-// given up and the term tried again.
+// leadTerm runs the jobs of the leader until ctx is done or one of them returns
+// by itself, as the poller does when it reaches no source: that ends the others
+// too. It returns once every job has, so that the lock is given up after the
+// last of them. It brings the schema up first: a database lost and created anew
+// while alertdesk runs ends every term, and is empty at the next. If that fails
+// it returns, so that the lock is given up and the term tried again.
 func leadTerm(ctx context.Context, gauge prometheus.Gauge, migrate func(context.Context) error, jobs ...func(context.Context)) {
 	mctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	err := migrate(mctx)
@@ -173,9 +175,14 @@ func leadTerm(ctx context.Context, gauge prometheus.Gauge, migrate func(context.
 	gauge.Set(1)
 	defer gauge.Set(0)
 	slog.Info("became leader")
+	ctx, end := context.WithCancel(ctx)
+	defer end()
 	var wg sync.WaitGroup
 	for _, job := range jobs {
-		wg.Go(func() { job(ctx) })
+		wg.Go(func() {
+			defer end()
+			job(ctx)
+		})
 	}
 	wg.Wait()
 	slog.Info("stopped leading")
