@@ -97,14 +97,28 @@ func Uncaptured(a Alert, now time.Time) string {
 	return ""
 }
 
-// DueMetrics returns up to limit captures that are due, oldest next_at first.
-func (s *Store) DueMetrics(ctx context.Context, limit int) ([]MetricsTask, error) {
+// DueMetrics returns up to limit captures of the alerts of cluster that are
+// due, oldest next_at first.
+func (s *Store) DueMetrics(ctx context.Context, cluster string, limit int) ([]MetricsTask, error) {
+	return s.dueMetrics(ctx, `a.cluster = $3`, cluster, limit)
+}
+
+// DueMetricsBeside is DueMetrics of the alerts of every cluster not in clusters.
+func (s *Store) DueMetricsBeside(ctx context.Context, clusters []string, limit int) ([]MetricsTask, error) {
+	return s.dueMetrics(ctx, `a.cluster <> ALL($3)`, nonNilSlice(clusters), limit)
+}
+
+// dueMetrics returns the due captures that inQueue, a condition on arg as $3,
+// selects. It reads them off alert_metrics_due_idx, which has a row for every
+// alert that fires: about 5 ms for 5000 of them, whatever the history.
+func (s *Store) dueMetrics(ctx context.Context, inQueue string, arg any, limit int) ([]MetricsTask, error) {
 	rows, err := s.pool.Query(ctx, `SELECT now(), a.*, `+metricsColumns+`, m.created_at,
 		  (SELECT count(*) FROM rule_sources rs WHERE rs.cluster = a.cluster AND rs.last_ok_at > m.created_at)
 		FROM (SELECT `+alertColumns+` FROM `+alertFrom+`) a JOIN alert_metrics m ON m.alert_id = a.id
 		WHERE m.next_at <= now() AND (m.status = 'pending'
 		   OR (m.status IN ('ok','no_series','failed') AND NOT m.tail_done AND a.status = 'resolved' AND a.ends_at + $2::interval <= now()))
-		ORDER BY m.next_at LIMIT $1`, limit, tailAfterResolve)
+		  AND `+inQueue+`
+		ORDER BY m.next_at LIMIT $1`, limit, tailAfterResolve, arg)
 	if err != nil {
 		return nil, fmt.Errorf("querying due metrics: %w", err)
 	}

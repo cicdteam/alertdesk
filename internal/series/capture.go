@@ -4,17 +4,23 @@
 package series
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 
 	"github.com/cicdteam/alertdesk/internal/config"
+	"github.com/cicdteam/alertdesk/internal/prom"
 	"github.com/cicdteam/alertdesk/internal/rules"
 	"github.com/cicdteam/alertdesk/internal/snapshot"
 	"github.com/cicdteam/alertdesk/internal/store"
@@ -22,8 +28,9 @@ import (
 
 const (
 	captureEvery   = 15 * time.Second
-	captureBatch   = 50
-	captureWorkers = 4
+	captureBatch   = 50 // of one cluster
+	captureWorkers = 2  // of a queue without a metrics backend
+	addressQueries = 4  // at once to one host and port, over all clusters
 	maxAttempts    = 10
 	queryRetry     = time.Minute
 	rulesWaitMult  = 3         // wait this many rules intervals for the poll to see a new alert
@@ -33,7 +40,8 @@ const (
 // Store is the part of store.Store the capturer uses.
 type Store interface {
 	EnqueueMetrics(ctx context.Context) (int, error)
-	DueMetrics(ctx context.Context, limit int) ([]store.MetricsTask, error)
+	DueMetrics(ctx context.Context, cluster string, limit int) ([]store.MetricsTask, error)
+	DueMetricsBeside(ctx context.Context, clusters []string, limit int) ([]store.MetricsTask, error)
 	SaveMetrics(ctx context.Context, alertID int64, u store.MetricsUpdate) error
 	RulesNamed(ctx context.Context, cluster, name string) ([]store.Rule, error)
 }
@@ -52,12 +60,84 @@ func NewCapturer(cfg *config.Config, st Store, q map[string]Querier, m *Metrics)
 	return &Capturer{cfg: cfg, st: st, q: q, m: m, log: slog.Default()}
 }
 
-// Run captures every 15s until ctx is done.
+// queue is the captures that wait for one another: those of one cluster, so that
+// a metrics backend that is slow or hangs holds up only its own.
+type queue struct {
+	name    string  // for the log
+	backend Querier // nil if there is none
+	workers int
+	due     func(ctx context.Context, limit int) ([]store.MetricsTask, error)
+}
+
+// queues returns a queue for every cluster the config names and one for the
+// alerts of all others, as those stored before a cluster was renamed: these
+// have no backend to wait for. The clusters whose metrics are at one host and
+// port, as the tenants of a central VictoriaMetrics, share the slots of it.
+func (c *Capturer) queues() []queue {
+	names := c.cfg.ClusterNames()
+	qs := make([]queue, 0, len(names)+1)
+	slots := map[string]chan struct{}{} // by address
+	for _, name := range names {
+		q := queue{name: name, backend: c.q[name], workers: captureWorkers, due: func(ctx context.Context, limit int) ([]store.MetricsTask, error) {
+			return c.st.DueMetrics(ctx, name, limit)
+		}}
+		if cl, _ := c.cfg.Cluster(name); cl.Metrics != nil && q.backend != nil {
+			addr := address(cl.Metrics.URL)
+			if slots[addr] == nil {
+				slots[addr] = make(chan struct{}, addressQueries)
+			}
+			q.backend = slotQuerier{q.backend, slots[addr]}
+			// More would hold a slot while they wait for the client.
+			q.workers = min(addressQueries, cl.Metrics.Concurrency)
+		}
+		qs = append(qs, q)
+	}
+	return append(qs, queue{name: "(not in the config)", workers: captureWorkers, due: func(ctx context.Context, limit int) ([]store.MetricsTask, error) {
+		return c.st.DueMetricsBeside(ctx, names, limit)
+	}})
+}
+
+// address is the host and port of a metrics URL.
+func address(metricsURL string) string {
+	u, _ := url.Parse(metricsURL) // the config has checked it
+	port := cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+// Run enqueues new alerts every 15s until ctx is done and has every queue
+// captured after that, each at its own pace: one still at work goes on, and
+// starts again when it is done. Run returns after the last of them has stopped.
 func (c *Capturer) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	var wakes []chan struct{}
+	for _, q := range c.queues() {
+		wake := make(chan struct{}, 1)
+		wakes = append(wakes, wake)
+		wg.Go(func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-wake:
+				}
+				if err := c.captureDue(ctx, q); err != nil && ctx.Err() == nil {
+					c.log.Error("capturing metrics", "cluster", q.name, "err", err)
+				}
+			}
+		})
+	}
 	t := time.NewTicker(captureEvery)
 	defer t.Stop()
 	for {
-		if err := c.RunOnce(ctx); err != nil && ctx.Err() == nil {
+		if _, err := c.st.EnqueueMetrics(ctx); err == nil {
+			for _, wake := range wakes {
+				select {
+				case wake <- struct{}{}:
+				default: // it has yet to start on the last one
+				}
+			}
+		} else if ctx.Err() == nil {
 			c.log.Error("capturing metrics", "err", err)
 		}
 		select {
@@ -68,36 +148,56 @@ func (c *Capturer) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce enqueues new alerts and captures the due ones. It returns the first
-// store error; a query error for one alert never fails the run.
-func (c *Capturer) RunOnce(ctx context.Context) error {
-	if _, err := c.st.EnqueueMetrics(ctx); err != nil {
-		return err
-	}
-	tasks, err := c.st.DueMetrics(ctx, captureBatch)
+// captureDue captures the due alerts of q, up to q.workers at a time, and
+// returns the first store error.
+func (c *Capturer) captureDue(ctx context.Context, q queue) error {
+	tasks, err := q.due(ctx, captureBatch)
 	if err != nil {
 		return err
 	}
 	var g errgroup.Group
-	g.SetLimit(captureWorkers)
+	g.SetLimit(q.workers)
 	for _, t := range tasks {
-		g.Go(func() error { return c.capture(ctx, t) })
+		g.Go(func() error {
+			if ctx.Err() != nil {
+				return nil // shutting down: leave the rest due
+			}
+			return c.capture(ctx, q.backend, t)
+		})
 	}
 	return g.Wait()
 }
 
-func (c *Capturer) capture(ctx context.Context, t store.MetricsTask) error {
+// slotQuerier sends a query once it has one of slots, which it shares with
+// others. The timeout of the query starts after that.
+type slotQuerier struct {
+	Querier
+	slots chan struct{}
+}
+
+// QueryRange implements Querier.
+func (s slotQuerier) QueryRange(ctx context.Context, expr string, start, end time.Time, step time.Duration) ([]prom.Series, error) {
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("waiting for a slot: %w", ctx.Err())
+	}
+	return s.Querier.QueryRange(ctx, expr, start, end, step)
+}
+
+func (c *Capturer) capture(ctx context.Context, q Querier, t store.MetricsTask) error {
 	phase := "fire"
 	var u store.MetricsUpdate
 	var result string
 	if t.Metrics.Status == store.MetricsPending {
 		var err error
-		if u, result, err = c.fire(ctx, t); err != nil {
+		if u, result, err = c.fire(ctx, q, t); err != nil {
 			return err // store failure: leave the task untouched, no attempt is burnt
 		}
 	} else {
 		phase = "tail"
-		u, result = c.tail(ctx, t)
+		u, result = c.tail(ctx, q, t)
 	}
 	if ctx.Err() != nil {
 		return nil // shutting down: leave the row due
@@ -122,7 +222,7 @@ func (c *Capturer) capture(ctx context.Context, t store.MetricsTask) error {
 }
 
 // fire finds the rule and captures the points; the update and the result label are returned.
-func (c *Capturer) fire(ctx context.Context, t store.MetricsTask) (store.MetricsUpdate, string, error) {
+func (c *Capturer) fire(ctx context.Context, q Querier, t store.MetricsTask) (store.MetricsUpdate, string, error) {
 	a := t.Alert
 	cl, _ := c.cfg.Cluster(a.Cluster)
 	if ns := snapshot.Namespace(a.Labels, c.cfg.Snapshot.LabelAliases); ns != "" && slices.Contains(cl.ExcludeNamespaces, ns) {
@@ -148,7 +248,6 @@ func (c *Capturer) fire(ctx context.Context, t store.MetricsTask) (store.Metrics
 	if err != nil {
 		return c.failed(t, nil, err)
 	}
-	q := c.q[a.Cluster]
 	if cl.Metrics == nil || q == nil {
 		return store.MetricsUpdate{Status: store.MetricsOK, Rule: ruleJSON, Reason: "no metrics source", TailDone: true}, "ok", nil
 	}
@@ -191,11 +290,10 @@ func (c *Capturer) noRule(t store.MetricsTask, origins int, reason string) (stor
 	return store.MetricsUpdate{Status: store.MetricsNoRule, Reason: reason, TailDone: true}, "no_rule"
 }
 
-func (c *Capturer) tail(ctx context.Context, t store.MetricsTask) (store.MetricsUpdate, string) {
+func (c *Capturer) tail(ctx context.Context, q Querier, t store.MetricsTask) (store.MetricsUpdate, string) {
 	a, keep := t.Alert, t.Metrics
 	u := store.MetricsUpdate{Status: keep.Status, Reason: keep.Reason, TailDone: true}
 	var rule AlertRule
-	q := c.q[a.Cluster]
 	if err := json.Unmarshal(keep.Rule, &rule); err != nil || q == nil {
 		u.Reason = "tail not captured: no rule or metrics source"
 		return u, "failed"

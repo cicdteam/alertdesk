@@ -7,10 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/cicdteam/alertdesk/internal/store"
@@ -28,7 +30,7 @@ func enqueueMetrics(t *testing.T, s *store.Store) int {
 
 func dueMetrics(t *testing.T, s *store.Store) []store.MetricsTask {
 	t.Helper()
-	got, err := s.DueMetrics(context.Background(), 100)
+	got, err := s.DueMetrics(context.Background(), "c1", 100)
 	if err != nil {
 		t.Fatalf("DueMetrics() = %v", err)
 	}
@@ -84,6 +86,43 @@ func TestDueMetricsTail(t *testing.T) {
 	}
 	if got := dueMetrics(t, s); len(got) != 0 {
 		t.Errorf("DueMetrics() after tail done = %d rows, want 0", len(got))
+	}
+}
+
+// Each cluster has a queue of its own: what waits in one takes no place in the
+// batch of another.
+func TestDueMetricsByCluster(t *testing.T) {
+	s := storetest.New(t)
+	ctx := context.Background()
+	ids := map[string][]int64{}
+	for _, cluster := range []string{"c1", "c1", "c1", "c2", "c3", "c4"} { // in the order they are due
+		a := firing(fmt.Sprintf("f%d", len(ids["c1"])+len(ids)), t0)
+		a.Cluster = cluster
+		ids[cluster] = append(ids[cluster], upsert(t, s, a, web).ID)
+		enqueueMetrics(t, s)
+	}
+	for _, tc := range []struct {
+		name string
+		due  func() ([]store.MetricsTask, error)
+		want []int64
+	}{
+		{"c1", func() ([]store.MetricsTask, error) { return s.DueMetrics(ctx, "c1", 2) }, ids["c1"][:2]},
+		{"c2", func() ([]store.MetricsTask, error) { return s.DueMetrics(ctx, "c2", 2) }, ids["c2"]},
+		{"unknown", func() ([]store.MetricsTask, error) { return s.DueMetrics(ctx, "c5", 2) }, nil},
+		{"beside c1 and c2", func() ([]store.MetricsTask, error) { return s.DueMetricsBeside(ctx, []string{"c1", "c2"}, 2) }, []int64{ids["c3"][0], ids["c4"][0]}},
+		{"beside none", func() ([]store.MetricsTask, error) { return s.DueMetricsBeside(ctx, nil, 2) }, ids["c1"][:2]},
+	} {
+		tasks, err := tc.due()
+		if err != nil {
+			t.Fatalf("%s: due metrics = %v", tc.name, err)
+		}
+		var got []int64
+		for _, x := range tasks {
+			got = append(got, x.Alert.ID)
+		}
+		if d := cmp.Diff(tc.want, got); d != "" {
+			t.Errorf("%s: due alerts (-want +got):\n%s", tc.name, d)
+		}
 	}
 }
 
@@ -178,7 +217,7 @@ func TestDueMetricsLongHistory(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	got, err := s.DueMetrics(ctx, 100)
+	got, err := s.DueMetrics(ctx, "c1", 100)
 	if err != nil {
 		t.Fatalf("DueMetrics() beside 10000 other alerts = %v, want an answer within 2 s", err)
 	}
