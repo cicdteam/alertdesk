@@ -4,7 +4,7 @@
 name: alertdesk-dev
 services:
   postgres:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_PASSWORD: postgres
     healthcheck:
@@ -138,7 +138,7 @@ services:
   # The browser tests' alertdesk (make e2e) on a database of its own,
   # alertdesk_e2e: e2e-db creates it, make e2e empties it before each run.
   e2e-db:
-    image: postgres:18
+    image: postgres:19
     environment: {PGHOST: postgres, PGUSER: postgres, PGPASSWORD: postgres}
     command:
       - sh
