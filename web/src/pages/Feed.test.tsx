@@ -200,6 +200,16 @@ test('Feed drops a start window for all alerts', async () => {
   expect(location()).toBe('/alerts?cluster=dev');
 });
 
+test('Feed words a window that has only one side, in the select as in the chip', async () => {
+  await load('/alerts?from=2026-12-18T03:00:00Z', () => json(200, page([])));
+  expect(selected('Period')).toBe('since 03:00');
+  expect(chip('since 03:00')).toBeTruthy();
+  cleanup();
+  await load('/alerts?to=2026-12-18T14:58:00Z', () => json(200, page([])));
+  expect(selected('Period')).toBe('until 14:58');
+  expect(chip('until 14:58')).toBeTruthy();
+});
+
 test('Feed words a start window that has only its end', async () => {
   await load('/alerts?started_to=2026-12-18T14:58:00Z', () => json(200, page([])));
   expect(selected('Period')).toBe('started before 14:58');

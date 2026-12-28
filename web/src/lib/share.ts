@@ -60,6 +60,18 @@ export function startedText(
   return to ? t('feed.startedBefore', { to: format(to) }) : undefined;
 }
 
+// windowText words the window from f.from to f.to, with one side set as
+// "since 14:00" or "until 14:30"; undefined without one.
+export function windowText({ from, to }: FeedFilters, t: TFunction): string | undefined {
+  if (from && to) {
+    return t('feed.window', { from: formatTime(from), to: formatTime(to) });
+  }
+  if (from) {
+    return t('dashboard.since', { time: formatTime(from) });
+  }
+  return to ? t('silences.until', { time: formatTime(to) }) : undefined;
+}
+
 // FilterPart is one filter of the feed: its name ('' when the value says it
 // all) and value as a chip and the share text show it, the patch that removes it, and whether the filter bar
 // has a control for it (a select, an input, checkboxes).
@@ -88,18 +100,14 @@ export function filterParts(f: FeedFilters, t: TFunction): FilterPart[] {
   add('q', f.q, { q: undefined }, true);
   labels.filter(([k]) => !(f.app && k === 'namespace')).forEach(([k, v]) => add(k, v, without(k)));
   add('started', startedText(f, t), { started_from: undefined, started_to: undefined }, true);
-  // The period as the select words it: a window, else a range.
-  const range =
-    f.from || f.to
-      ? t('feed.window', { from: f.from ? formatTime(f.from) : '', to: f.to ? formatTime(f.to) : '' })
-      : f.range && formatDuration(ranges[f.range]);
-  add('range', range, { range: undefined, from: undefined, to: undefined }, true);
+  add('window', windowText(f, t), { from: undefined, to: undefined }, true);
+  add('range', f.range && formatDuration(ranges[f.range]), { range: undefined }, true);
   return parts;
 }
 
-// partText words p as "name=value"; the start window and a silence name themselves.
+// partText words p as "name=value"; a window and a silence name themselves.
 export function partText(p: FilterPart): string {
-  return !p.name || p.name === 'started' ? p.value : `${p.name}=${p.value}`;
+  return ['', 'started', 'window'].includes(p.name) ? p.value : `${p.name}=${p.value}`;
 }
 
 // fixed is f as it stands at now, so a link shows what the sender saw: a
@@ -128,7 +136,7 @@ export function shareFeedText(f: FeedFilters, origin: string, now: Date, t: TFun
   const { from, to } = seen;
   // The window follows the filters.
   const parts = filterParts(seen, t)
-    .filter((p) => p.name !== 'range')
+    .filter((p) => p.name !== 'window')
     .map((p) => (p.name === 'started' ? (startedText(seen, t, formatStamp) ?? '') : partText(p)));
   if (f.silenced) {
     parts.push(t('share.silenced'));

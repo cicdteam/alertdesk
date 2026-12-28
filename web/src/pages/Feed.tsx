@@ -278,12 +278,13 @@ function shown(v: View | undefined, page: Page, at: Date): View {
 }
 
 // caughtUp is v brought up to date with the answer page without a new row:
-// its rows as they are now, less the firing ones that left the list. Of a
-// resolved one that is missing the answer does not tell: it holds only the
-// newest of them. The totals leave out the new rows too.
+// its rows as they are now, less those that left the list. Of a missing row
+// the answer tells only when it holds all of its kind: the firing ones unless
+// truncated, the resolved ones, those of later pages too, when it has no next
+// page. The totals leave out the new rows too.
 function caughtUp(v: View, page: Page, at: Date): View {
   const now = new Map(page.items.map((a) => [a.id, a]));
-  const left = (a: Alert) => a.status === 'firing' && !page.truncated && !now.has(a.id);
+  const left = (a: Alert) => !now.has(a.id) && !(a.status === 'firing' ? page.truncated : page.next_cursor);
   const items = keepUnchanged(
     v.items,
     v.items.filter((a) => !left(a)).map((a) => now.get(a.id) ?? a),

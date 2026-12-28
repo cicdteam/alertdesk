@@ -6,7 +6,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { initI18n } from '../i18n';
 import { makeAlert } from '../test/alert';
 import { parseFeed } from './feedUrl';
-import { copy, filterParts, shareAlertText, shareFeedText, shareFeedUrl, startedText } from './share';
+import { copy, filterParts, partText, shareAlertText, shareFeedText, shareFeedUrl, startedText } from './share';
 
 const now = new Date('2026-12-18T15:00:00Z');
 const t = () => i18n.getFixedT('en');
@@ -248,18 +248,20 @@ test('filterParts names the node, the status, the search, the start window and t
     ['q', 'oom', true],
     ['namespace', 'shop', false],
     ['started', 'started since 14:28', true],
-    ['range', '14:00 - ', true],
+    ['window', 'since 14:00', true],
   ]);
   expect(parts.at(-2)?.remove).toEqual({ started_from: undefined, started_to: undefined });
-  expect(parts.at(-1)?.remove).toEqual({ range: undefined, from: undefined, to: undefined });
+  expect(parts.at(-1)?.remove).toEqual({ from: undefined, to: undefined });
   expect(filterParts({ range: '24h' }, t()).map((p) => [p.name, p.value])).toEqual([['range', '1d']]);
-  // A window is the period as the select words it.
-  expect(
-    filterParts({ from: '2026-12-18T14:00:00Z', to: '2026-12-18T14:30:00Z' }, t()).map((p) => [
-      p.name,
-      p.value,
-    ]),
-  ).toEqual([['range', '14:00 - 14:30']]);
+});
+
+test('filterParts words a window, one-sided too, and its chip needs no name', async () => {
+  vi.useFakeTimers({ now, toFake: ['Date'] });
+  const [from, to] = ['2026-12-17T14:00:00Z', '2026-12-18T14:30:00Z'];
+  const chips = () => [{ from, to }, { from }, { to }].map((f) => filterParts(f, i18n.t).map(partText));
+  expect(chips()).toEqual([['Dec 17, 14:00 - 14:30'], ['since Dec 17, 14:00'], ['until 14:30']]);
+  await initI18n('ru');
+  expect(chips()).toEqual([['17 дек., 14:00 - 14:30'], ['с 17 дек., 14:00'], ['до 14:30']]);
 });
 
 test('copy writes to the clipboard', async () => {

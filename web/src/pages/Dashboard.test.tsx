@@ -268,10 +268,10 @@ test('Dashboard links the tiles, the burst and the noisy rows to the feed', asyn
     '/alerts?cluster=prod-1&status=firing&started_from=2026-12-18T01%3A05%3A00Z&started_to=2026-12-18T01%3A40%3A00Z',
   );
 
-  // Counted by their start, as the range selects.
-  expect(href(screen.getByRole('link', { name: 'checkout 14' }))).toBe('/alerts?cluster=prod-1&app=checkout&range=24h');
+  // Counted by their start, as the range selects, silenced and inhibited too.
+  expect(href(screen.getByRole('link', { name: 'checkout 14' }))).toBe('/alerts?cluster=prod-1&app=checkout&range=24h&inhibited=include&silenced=include');
   expect(href(screen.getByRole('link', { name: 'NodeClockSkew 9' }))).toBe(
-    '/alerts?cluster=prod-1&alertname=NodeClockSkew&range=24h',
+    '/alerts?cluster=prod-1&alertname=NodeClockSkew&range=24h&inhibited=include&silenced=include',
   );
 });
 
@@ -408,8 +408,8 @@ test('Dashboard names the cluster of noisy rows when they come from several', as
       ],
     }),
   );
-  expect(href(screen.getByRole('link', { name: 'checkout (prod-1) 14' }))).toBe('/alerts?cluster=prod-1&app=checkout&range=24h');
-  expect(href(screen.getByRole('link', { name: 'checkout (prod-2) 4' }))).toBe('/alerts?cluster=prod-2&app=checkout&range=24h');
+  expect(href(screen.getByRole('link', { name: 'checkout (prod-1) 14' }))).toBe('/alerts?cluster=prod-1&app=checkout&range=24h&inhibited=include&silenced=include');
+  expect(href(screen.getByRole('link', { name: 'checkout (prod-2) 4' }))).toBe('/alerts?cluster=prod-2&app=checkout&range=24h&inhibited=include&silenced=include');
 });
 
 test('Dashboard names a noisy app by its namespace and keeps it in the link', async () => {
@@ -423,10 +423,10 @@ test('Dashboard names a noisy app by its namespace and keeps it in the link', as
     }),
   );
   expect(href(screen.getByRole('link', { name: 'shop/checkout 14' }))).toBe(
-    '/alerts?cluster=prod-1&app=checkout&label.namespace=shop&range=24h',
+    '/alerts?cluster=prod-1&app=checkout&label.namespace=shop&range=24h&inhibited=include&silenced=include',
   );
   expect(href(screen.getByRole('link', { name: 'shop2/checkout 4' }))).toBe(
-    '/alerts?cluster=prod-1&app=checkout&label.namespace=shop2&range=24h',
+    '/alerts?cluster=prod-1&app=checkout&label.namespace=shop2&range=24h&inhibited=include&silenced=include',
   );
 });
 

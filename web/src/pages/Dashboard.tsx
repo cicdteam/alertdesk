@@ -504,6 +504,9 @@ export function Dashboard() {
                     ? { app: n.app, ...(n.namespace && { labels: { namespace: n.namespace } }) }
                     : { alertname: n.alertname }),
                   range: '24h',
+                  // Counted in every state.
+                  inhibited: true,
+                  silenced: true,
                 })}
                 title={n.cluster}
               >

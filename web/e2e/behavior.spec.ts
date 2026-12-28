@@ -169,11 +169,14 @@ test('feed: the period of 1 h leaves out what started 3 h ago, firing or resolve
   const resolved = rowOf(page, 'E2EOldResolved');
   await expect(firing).toHaveCount(1);
   await expect(resolved).toHaveCount(1);
+  // Only the new list asks for a start: the old one is off the page by then.
+  const asked = page.waitForRequest((r) => r.url().includes('started_from='));
   await page.getByLabel('Период').selectOption('1h');
-  await expect(firing).toHaveCount(0);
-  await expect(resolved).toHaveCount(0);
+  await asked;
   // The new list is in, not a page without one.
   await expect(rowOf(page, 'E2ESingle')).toHaveCount(1);
+  await expect(firing).toHaveCount(0);
+  await expect(resolved).toHaveCount(0);
   await page.getByLabel('Период').selectOption('24h');
   await expect(firing).toHaveCount(1);
   await expect(resolved).toHaveCount(1);
