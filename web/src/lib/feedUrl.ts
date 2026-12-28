@@ -28,8 +28,8 @@ export type FeedFilters = {
   severity?: string[];
   q?: string;
   labels?: Record<string, string>; // label.<name>=<value>
-  range?: Range; // default 24h
-  from?: string; // RFC 3339; from and to replace range when set
+  range?: Range; // started in the last range; never beside one of the four times below
+  from?: string; // RFC 3339: active in [from, to]
   to?: string;
   started_from?: string; // RFC 3339, as the API gave it: started in [started_from, started_to]
   started_to?: string;
@@ -64,7 +64,7 @@ function query(f: FeedFilters): URLSearchParams {
   f.severity?.forEach((s) => add('severity', s));
   add('q', f.q);
   Object.entries(f.labels ?? {}).forEach(([k, v]) => add(`label.${k}`, v));
-  add('range', f.range === '24h' ? undefined : f.range);
+  add('range', f.range);
   add('from', f.from);
   add('to', f.to);
   add('started_from', f.started_from);
@@ -150,7 +150,8 @@ export function parseFeed(search: URLSearchParams): FeedFilters {
     f.labels = Object.fromEntries(labels.map(([k, v]) => [k.slice('label.'.length), v]));
   }
   const range = oneOf(search.get('range'), Object.keys(ranges) as Range[]);
-  if (range) {
+  // An explicit window replaces the range.
+  if (range && !f.from && !f.to && !f.started_from && !f.started_to) {
     f.range = range;
   }
   const g = search.get('group');
@@ -168,10 +169,8 @@ export function parseFeed(search: URLSearchParams): FeedFilters {
 }
 
 // apiQuery is the query of GET /api/v1/alerts for f at now: the names of
-// the feed's URL without range and group; from and to as they are, else
-// from = now - range. The default range goes as no time at all: the API
-// then takes the 24 hours before each request.
+// the feed's URL without group, and started_from = now - range for range.
 export function apiQuery(f: FeedFilters, now: Date): URLSearchParams {
-  const from = f.from || f.to || !f.range ? f.from : new Date(now.getTime() - ranges[f.range]).toISOString();
-  return query({ ...f, range: undefined, group: undefined, from });
+  const started_from = f.range ? new Date(now.getTime() - ranges[f.range]).toISOString() : f.started_from;
+  return query({ ...f, range: undefined, group: undefined, started_from });
 }

@@ -1444,10 +1444,10 @@ func TestAlertsFilter(t *testing.T) {
 	})
 }
 
-// With no time parameter the feed lists every firing alert, also one that
-// starts ahead of alertdesk's clock, and the alerts resolved in the last 24
-// hours; an explicit to still bounds the firing ones.
-func TestFeedDefaultShowsFutureStartedFiring(t *testing.T) {
+// With no time parameter the feed lists every alert, also a firing one that
+// starts ahead of alertdesk's clock and one that ended long ago; an explicit
+// to still bounds the firing ones.
+func TestFeedDefaultShowsEveryAlert(t *testing.T) {
 	s := storetest.New(t)
 	now := time.Now()
 	for _, a := range []store.Alert{
@@ -1464,7 +1464,7 @@ func TestFeedDefaultShowsFutureStartedFiring(t *testing.T) {
 		query string
 		want  []string
 	}{
-		{query: "", want: []string{"ahead", "behind", "recent"}},
+		{query: "", want: []string{"ahead", "behind", "old", "recent"}},
 		// No from: every row that started by to, so neither firing alert.
 		{query: "?to=" + now.Add(-10*time.Minute).UTC().Format(time.RFC3339), want: []string{"old", "recent"}},
 	} {
@@ -1664,7 +1664,7 @@ func TestMutedAlerts(t *testing.T) {
 	s := storetest.New(t)
 	poll := store.UpsertOptions{Origin: store.OriginPoll, PollStart: t0}
 	silenced := func(fp string, by ...string) store.Alert {
-		a := firing(fp, t0) // long before the 24 h of the feed
+		a := firing(fp, t0) // long ago
 		a.State, a.SilencedBy = "suppressed", by
 		return a
 	}

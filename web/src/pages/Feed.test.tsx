@@ -146,7 +146,7 @@ test('Feed puts a filter change into the URL and refetches', async () => {
   await tick(0);
   expect(location()).toBe('/alerts?cluster=prod-1&status=resolved&severity=critical&range=6h');
   expect(requests.at(-1)?.toString()).toBe(
-    'cluster=prod-1&status=resolved&severity=critical&from=2026-12-18T09%3A00%3A00.000Z',
+    'cluster=prod-1&status=resolved&severity=critical&started_from=2026-12-18T09%3A00%3A00.000Z',
   );
 });
 
@@ -167,10 +167,30 @@ test('Feed shows a start window as the period, sends it as it is and drops it fo
   expect(location()).toBe('/alerts?cluster=dev&range=1h');
 });
 
-test('Feed shows a range kept beside a start window and sends both', async () => {
-  await load('/alerts?range=7d&started_from=2026-12-18T14:28:00Z', () => json(200, page([])));
-  expect(selected('Period')).toBe('7d, started since 14:28');
-  expect(requests.map(String)).toEqual(['from=2026-12-11T15%3A00%3A00.000Z&started_from=2026-12-18T14%3A28%3A00Z']);
+test('Feed has no period until one is chosen, and 24 h is one', async () => {
+  await load('/alerts', () => json(200, page([])));
+  expect(selected('Period')).toBe('all');
+  expect(requests.map(String)).toEqual(['']);
+
+  fireEvent.change(screen.getByLabelText('Period'), { target: { value: '24h' } });
+  await tick(0);
+  expect(location()).toBe('/alerts?range=24h');
+  expect(selected('Period')).toBe('1d');
+  expect(chip('range=1d')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Filters (1)' })).toBeTruthy();
+  expect(requests.at(-1)?.toString()).toBe('started_from=2026-12-17T15%3A00%3A00.000Z');
+
+  fireEvent.change(screen.getByLabelText('Period'), { target: { value: '' } });
+  await tick(0);
+  expect(location()).toBe('/alerts');
+  expect(requests.at(-1)?.toString()).toBe('');
+});
+
+test('Feed drops a start window for all alerts', async () => {
+  await load('/alerts?cluster=dev&started_from=2026-12-18T14:28:00Z', () => json(200, page([])));
+  fireEvent.change(screen.getByLabelText('Period'), { target: { value: '' } });
+  await tick(0);
+  expect(location()).toBe('/alerts?cluster=dev');
 });
 
 test('Feed words a start window that has only its end', async () => {
@@ -504,18 +524,15 @@ test('Feed shows the share text when the clipboard is missing', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Chat text' }));
   await tick(0);
   const text = (screen.getByLabelText('Text to share') as HTMLInputElement).value;
-  expect(text).toContain(
-    '/alerts?cluster=prod-1&from=2026-12-17T15%3A00%3A00.000Z&to=2026-12-18T15%3A00%3A00.000Z',
-  );
+  expect(text).toContain('/alerts?cluster=prod-1&to=2026-12-18T15%3A00%3A00.000Z');
 });
 
 test('Feed shares the link alone', async () => {
   await load('/alerts?cluster=prod-1&silenced=include', () => json(200, page([])));
   fireEvent.click(screen.getByRole('button', { name: 'Link' }));
   await tick(0);
-  const span = 'from=2026-12-17T15%3A00%3A00.000Z&to=2026-12-18T15%3A00%3A00.000Z';
   expect((screen.getByLabelText('Link to share') as HTMLInputElement).value).toBe(
-    `${window.location.origin}/alerts?cluster=prod-1&${span}&silenced=include`,
+    `${window.location.origin}/alerts?cluster=prod-1&to=2026-12-18T15%3A00%3A00.000Z&silenced=include`,
   );
 });
 
@@ -523,12 +540,12 @@ test('Feed moves the window of a range at every poll and keeps the list', async 
   await load('/alerts?range=6h', () =>
     json(200, page([makeAlert({ id: 1 }), makeAlert({ id: 2, starts_at: '2026-12-18T13:00:00Z' })])),
   );
-  expect(requests.at(-1)?.get('from')).toBe('2026-12-18T09:00:00.000Z');
+  expect(requests.at(-1)?.get('started_from')).toBe('2026-12-18T09:00:00.000Z');
   // A firing group is open; closed by the user it does not pause the list.
   fireEvent.click(screen.getByRole('button', { name: /^Alerts of the group/ }));
 
   await tick(15_000);
-  expect(requests.at(-1)?.get('from')).toBe('2026-12-18T09:00:15.000Z');
+  expect(requests.at(-1)?.get('started_from')).toBe('2026-12-18T09:00:15.000Z');
   // The same list: the closed group stays closed.
   expect(screen.getByRole('button', { name: /^Alerts of the group/ }).getAttribute('aria-expanded')).toBe('false');
 });

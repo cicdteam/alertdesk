@@ -74,15 +74,12 @@ test('shareAlertText keeps to one short line without marks, and gives no reason 
   expect(text.length).toBeLessThan(300);
 });
 
-test('shareFeedText turns the relative range into the window as seen', () => {
+test('shareFeedText turns the range into the start window as seen', () => {
   const text = shareFeedText({ cluster: 'prod-1', range: '24h' }, 'https://alertdesk.example.com', now, t());
-  expect(text).toContain('from=');
-  expect(text).toContain('to=');
-  expect(text).not.toContain('range=');
   expect(text).toBe(
-    'Alerts cluster=prod-1 from Dec 17, 15:00 UTC to Dec 18, 15:00: ' +
+    'Alerts cluster=prod-1, started Dec 17, 15:00 UTC - Dec 18, 15:00: ' +
       'https://alertdesk.example.com/alerts?cluster=prod-1' +
-      '&from=2026-12-17T15%3A00%3A00.000Z&to=2026-12-18T15%3A00%3A00.000Z',
+      '&started_from=2026-12-17T15%3A00%3A00.000Z&started_to=2026-12-18T15%3A00%3A00.000Z',
   );
 });
 
@@ -109,45 +106,53 @@ test('shareFeedText keeps a fixed window and describes every filter', () => {
   );
 });
 
-test('shareFeedText without filters', () => {
-  expect(shareFeedText({ range: '1h' }, 'https://alertdesk.example.com', now, t())).toBe(
-    'Alerts from Dec 18, 14:00 UTC to 15:00: https://alertdesk.example.com/alerts' +
-      '?from=2026-12-18T14%3A00%3A00.000Z&to=2026-12-18T15%3A00%3A00.000Z',
+test('shareFeedText without filters', async () => {
+  const origin = 'https://alertdesk.example.com';
+  expect(shareFeedText({ range: '1h' }, origin, now, t())).toBe(
+    'Alerts started Dec 18, 14:00 UTC - 15:00: https://alertdesk.example.com/alerts' +
+      '?started_from=2026-12-18T14%3A00%3A00.000Z&started_to=2026-12-18T15%3A00%3A00.000Z',
   );
+  expect(shareFeedText({ from: '2026-12-18T14:00:00Z' }, origin, now, t())).toBe(
+    'Alerts from Dec 18, 14:00 UTC to 15:00: https://alertdesk.example.com/alerts' +
+      '?from=2026-12-18T14%3A00%3A00Z&to=2026-12-18T15%3A00%3A00.000Z',
+  );
+  const url = 'https://alertdesk.example.com/alerts?to=2026-12-18T15%3A00%3A00.000Z';
+  expect(shareFeedText({}, origin, now, t())).toBe(`Alerts until Dec 18, 15:00 UTC: ${url}`);
+  await initI18n('ru');
+  expect(shareFeedText({}, origin, now, i18n.getFixedT('ru'))).toBe(`Алерты по 18 дек., 15:00 UTC: ${url}`);
 });
 
 test('shareFeedText says when the silenced alerts are shown too', async () => {
   const f = { cluster: 'prod-1', silenced: true };
   const origin = 'https://alertdesk.example.com';
-  expect(shareFeedText(f, origin, now, t())).toMatch(/^Alerts cluster=prod-1, including silenced from /);
-  expect(shareFeedText({ silenced: true }, origin, now, t())).toMatch(/^Alerts including silenced from /);
+  expect(shareFeedText(f, origin, now, t())).toMatch(/^Alerts cluster=prod-1, including silenced until /);
+  expect(shareFeedText({ silenced: true }, origin, now, t())).toMatch(/^Alerts including silenced until /);
   await initI18n('ru');
-  expect(shareFeedText(f, origin, now, i18n.getFixedT('ru'))).toMatch(/^Алерты cluster=prod-1, включая заглушённые с /);
+  expect(shareFeedText(f, origin, now, i18n.getFixedT('ru'))).toMatch(/^Алерты cluster=prod-1, включая заглушённые по /);
 });
 
 test('shareFeedText says when the inhibited alerts are shown too', async () => {
   const origin = 'https://alertdesk.example.com';
-  expect(shareFeedText({ inhibited: true }, origin, now, t())).toMatch(/^Alerts including inhibited from /);
+  expect(shareFeedText({ inhibited: true }, origin, now, t())).toMatch(/^Alerts including inhibited until /);
   const both = { cluster: 'prod-1', silenced: true, inhibited: true };
   expect(shareFeedText(both, origin, now, t())).toMatch(
-    /^Alerts cluster=prod-1, including silenced, including inhibited from /,
+    /^Alerts cluster=prod-1, including silenced, including inhibited until /,
   );
   await initI18n('ru');
-  expect(shareFeedText({ inhibited: true }, origin, now, i18n.getFixedT('ru'))).toMatch(/^Алерты включая подавленные с /);
+  expect(shareFeedText({ inhibited: true }, origin, now, i18n.getFixedT('ru'))).toMatch(/^Алерты включая подавленные по /);
 });
 
 test('shareFeedUrl is the link in shareFeedText', () => {
   const origin = 'https://alertdesk.example.com';
   expect(shareFeedUrl({ cluster: 'prod-1', silenced: true }, origin, now)).toBe(
     'https://alertdesk.example.com/alerts?cluster=prod-1' +
-      '&from=2026-12-17T15%3A00%3A00.000Z&to=2026-12-18T15%3A00%3A00.000Z&silenced=include',
+      '&to=2026-12-18T15%3A00%3A00.000Z&silenced=include',
   );
   for (const f of [
     { cluster: 'prod-1', range: '6h', group: 'none', silenced: true },
     { app: 'api', from: '2026-12-18T14:00:00Z', to: '2026-12-18T14:30:00Z' },
     { to: '2026-12-18T14:30:00Z' },
     { started_from: '2026-12-18T14:28:00Z' },
-    { range: '6h', started_to: '2026-12-18T14:58:00Z' },
     {},
   ] as const) {
     expect(shareFeedText(f, origin, now, t())).toMatch(/: (\S+)$/);
@@ -158,10 +163,11 @@ test('shareFeedUrl is the link in shareFeedText', () => {
 // "from Dec 19, 00:40 to 00:40" read like an empty window.
 test('shareFeedText dates the end of the window when its day is not the day of the start', () => {
   const at = new Date('2026-12-20T00:40:00Z');
-  expect(shareFeedText({ cluster: 'dev' }, 'https://alertdesk.example.com', at, t())).toBe(
+  const f = { cluster: 'dev', from: '2026-12-19T00:40:00Z' };
+  expect(shareFeedText(f, 'https://alertdesk.example.com', at, t())).toBe(
     'Alerts cluster=dev from Dec 19, 00:40 UTC to Dec 20, 00:40: ' +
       'https://alertdesk.example.com/alerts?cluster=dev' +
-      '&from=2026-12-19T00%3A40%3A00.000Z&to=2026-12-20T00%3A40%3A00.000Z',
+      '&from=2026-12-19T00%3A40%3A00Z&to=2026-12-20T00%3A40%3A00.000Z',
   );
 });
 
@@ -170,7 +176,7 @@ const startedTo = '2026-12-18T14:58:00.123456Z';
 
 test('shareFeedText names the fingerprint filter', () => {
   expect(shareFeedText({ fingerprint: '0123456789abcdef' }, 'https://alertdesk.example.com', now, t())).toMatch(
-    /^Alerts fingerprint=0123456789abcdef from /,
+    /^Alerts fingerprint=0123456789abcdef until /,
   );
 });
 
@@ -185,7 +191,7 @@ test('startedText words the start window', () => {
   );
 });
 
-test('shareFeedUrl and shareFeedText keep a start window without a period as it is', () => {
+test('shareFeedUrl and shareFeedText keep a start window as it is', () => {
   vi.useFakeTimers({ now, toFake: ['Date'] });
   const origin = 'https://alertdesk.example.com';
   const f = { cluster: 'dev', started_from: startedFrom, started_to: startedTo };
@@ -194,21 +200,6 @@ test('shareFeedUrl and shareFeedText keep a start window without a period as it 
     '&started_from=2026-12-18T14%3A28%3A00.123456Z&started_to=2026-12-18T14%3A58%3A00.123456Z';
   expect(shareFeedUrl(f, origin, now)).toBe(url);
   expect(shareFeedText(f, origin, now, t())).toBe(`Alerts cluster=dev, started Dec 18, 14:28 UTC - 14:58: ${url}`);
-});
-
-// A link may carry a range beside a start window (an old link, an edit by
-// hand): the shared link keeps both.
-test('shareFeedUrl fixes the range and keeps the start window beside it', () => {
-  vi.useFakeTimers({ now, toFake: ['Date'] });
-  const origin = 'https://alertdesk.example.com';
-  expect(shareFeedUrl({ range: '7d', started_from: startedFrom }, origin, now)).toBe(
-    'https://alertdesk.example.com/alerts' +
-      '?from=2026-12-11T15%3A00%3A00.000Z&to=2026-12-18T15%3A00%3A00.000Z' +
-      '&started_from=2026-12-18T14%3A28%3A00.123456Z',
-  );
-  expect(shareFeedText({ range: '7d', started_from: startedFrom }, origin, now, t())).toMatch(
-    /^Alerts started since Dec 18, 14:28 UTC from Dec 11, 15:00 UTC to Dec 18, 15:00: /,
-  );
 });
 
 // The same app name in another namespace is another app: the namespace goes
@@ -233,9 +224,9 @@ test('filterParts names each filter, the app in its namespace, and marks those w
   expect(parts[5]?.remove).toEqual({ labels: { namespace: 'shop' } });
   const text = shareFeedText(f, 'https://alertdesk.example.com', now, t());
   expect(text).toMatch(
-    /^Alerts source=dev, cluster=dev, app=shop\/checkout, alertname=X, severity=critical\|warning, team=a from /,
+    /^Alerts source=dev, cluster=dev, app=shop\/checkout, alertname=X, severity=critical\|warning, team=a until /,
   );
-  expect(text.split(' from ')[0]).not.toContain('namespace');
+  expect(text.split(' until ')[0]).not.toContain('namespace');
 });
 
 test('filterParts names the node, the status, the search, the start window and the period', () => {
@@ -247,7 +238,7 @@ test('filterParts names the node, the status, the search, the start window and t
     q: 'oom',
     labels: { namespace: 'shop' },
     started_from: startedFrom,
-    range: '6h',
+    from: '2026-12-18T14:00:00Z',
   } as const;
   const parts = filterParts(f, t());
   expect(parts.map((p) => [p.name, p.value, p.control])).toEqual([
@@ -257,14 +248,14 @@ test('filterParts names the node, the status, the search, the start window and t
     ['q', 'oom', true],
     ['namespace', 'shop', false],
     ['started', 'started since 14:28', true],
-    ['range', '6h', true],
+    ['range', '14:00 - ', true],
   ]);
   expect(parts.at(-2)?.remove).toEqual({ started_from: undefined, started_to: undefined });
   expect(parts.at(-1)?.remove).toEqual({ range: undefined, from: undefined, to: undefined });
-  // The default period is no filter; a window is the period as the select words it.
-  expect(filterParts({ range: '24h' }, t())).toEqual([]);
+  expect(filterParts({ range: '24h' }, t()).map((p) => [p.name, p.value])).toEqual([['range', '1d']]);
+  // A window is the period as the select words it.
   expect(
-    filterParts({ range: '6h', from: '2026-12-18T14:00:00Z', to: '2026-12-18T14:30:00Z' }, t()).map((p) => [
+    filterParts({ from: '2026-12-18T14:00:00Z', to: '2026-12-18T14:30:00Z' }, t()).map((p) => [
       p.name,
       p.value,
     ]),

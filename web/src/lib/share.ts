@@ -66,7 +66,7 @@ export function startedText(
 export type FilterPart = { name: string; value: string; remove: FeedFilters; control: boolean };
 
 // filterParts are the filters of f in the order of its URL. The app names
-// its namespace and goes with it; the default period is no filter.
+// its namespace and goes with it.
 export function filterParts(f: FeedFilters, t: TFunction): FilterPart[] {
   const parts: FilterPart[] = [];
   const add = (name: string, value: string | undefined, remove: FeedFilters, control = false) => {
@@ -88,13 +88,11 @@ export function filterParts(f: FeedFilters, t: TFunction): FilterPart[] {
   add('q', f.q, { q: undefined }, true);
   labels.filter(([k]) => !(f.app && k === 'namespace')).forEach(([k, v]) => add(k, v, without(k)));
   add('started', startedText(f, t), { started_from: undefined, started_to: undefined }, true);
-  // The period as the select words it: a window, else a range but the default.
+  // The period as the select words it: a window, else a range.
   const range =
     f.from || f.to
       ? t('feed.window', { from: f.from ? formatTime(f.from) : '', to: f.to ? formatTime(f.to) : '' })
-      : f.range && f.range !== '24h'
-        ? formatDuration(ranges[f.range])
-        : undefined;
+      : f.range && formatDuration(ranges[f.range]);
   add('range', range, { range: undefined, from: undefined, to: undefined }, true);
   return parts;
 }
@@ -104,34 +102,34 @@ export function partText(p: FilterPart): string {
   return !p.name || p.name === 'started' ? p.value : `${p.name}=${p.value}`;
 }
 
-// fixedWindow is the window of the feed showing f at now: a relative range
-// becomes the window it covers, so a link shows what the sender saw. A start
-// window alone stands for itself: no window then.
-function fixedWindow(f: FeedFilters, now: Date): { from?: string; to?: string } {
-  const relative = !f.from && !f.to;
-  if (relative && !f.range && (f.started_from || f.started_to)) {
-    return {};
+// fixed is f as it stands at now, so a link shows what the sender saw: a
+// range becomes the start window it covers, any other feed ends at now. A
+// start window alone stands for itself.
+function fixed(f: FeedFilters, now: Date): FeedFilters {
+  const to = now.toISOString();
+  if (f.range) {
+    const started_from = new Date(now.getTime() - ranges[f.range]).toISOString();
+    return { ...f, range: undefined, started_from, started_to: to };
   }
-  const from = relative ? new Date(now.getTime() - ranges[f.range ?? '24h']).toISOString() : f.from;
-  return { from, to: f.to || now.toISOString() };
+  return !f.from && !f.to && (f.started_from || f.started_to) ? f : { ...f, to: f.to || to };
 }
 
 // shareFeedUrl is the link on origin to the feed showing f, over its window
 // at now.
 export function shareFeedUrl(f: FeedFilters, origin: string, now: Date): string {
-  const { from, to } = fixedWindow(f, now);
-  return origin + feedUrl({ ...f, range: undefined, from, to });
+  return origin + feedUrl(fixed(f, now));
 }
 
 // shareFeedText is the line to paste into a chat about the feed showing f:
 // its filters, whether it shows the silenced and the inhibited alerts, and
 // shareFeedUrl.
 export function shareFeedText(f: FeedFilters, origin: string, now: Date, t: TFunction): string {
-  const { from, to } = fixedWindow(f, now);
+  const seen = fixed(f, now);
+  const { from, to } = seen;
   // The window follows the filters.
-  const parts = filterParts(f, t)
+  const parts = filterParts(seen, t)
     .filter((p) => p.name !== 'range')
-    .map((p) => (p.name === 'started' ? (startedText(f, t, formatStamp) ?? '') : partText(p)));
+    .map((p) => (p.name === 'started' ? (startedText(seen, t, formatStamp) ?? '') : partText(p)));
   if (f.silenced) {
     parts.push(t('share.silenced'));
   }
@@ -142,11 +140,18 @@ export function shareFeedText(f: FeedFilters, origin: string, now: Date, t: TFun
   if (!to) {
     return t('share.feedNoWindow', { filters: parts.join(', '), url });
   }
+  if (!from) {
+    return t(parts.length ? 'share.feedUntil' : 'share.feedAllUntil', {
+      filters: parts.join(', '),
+      to: formatStamp(to),
+      url,
+    });
+  }
   return t(parts.length ? 'share.feed' : 'share.feedAll', {
     filters: parts.join(', '),
-    from: from ? formatStamp(from) : '',
+    from: formatStamp(from),
     // Dated against the start: "from Dec 19, 00:40 to 00:40" would read as an empty window.
-    to: from ? formatTime(to, new Date(from)) : formatStamp(to),
+    to: formatTime(to, new Date(from)),
     url,
   });
 }

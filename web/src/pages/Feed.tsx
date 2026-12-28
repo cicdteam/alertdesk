@@ -340,7 +340,7 @@ function FeedList({
 }) {
   const { t } = useTranslation();
   // The list is keyed by its filters, so here f changes only in its grouping.
-  // The path is built at each request: from of a range moves with time.
+  // The path is built at each request: the start of a range moves with time.
   const [path] = useState(() => () => `/api/v1/alerts?${apiQuery(f, new Date())}`);
   const { data, error, updatedAt, offline, reload } = usePoll<Page>(path);
   const [view, setView] = useKept<View | undefined>('view', undefined);

@@ -168,6 +168,8 @@
     "resolved": "resolved, {{end}}",
     "feed": "Алерты {{filters}} с {{from}} по {{to}}: {{url}}",
     "feedAll": "Алерты с {{from}} по {{to}}: {{url}}",
+    "feedUntil": "Алерты {{filters}} по {{to}}: {{url}}",
+    "feedAllUntil": "Алерты по {{to}}: {{url}}",
     "feedNoWindow": "Алерты {{filters}}: {{url}}",
     "silenced": "включая заглушённые",
     "inhibited": "включая подавленные"

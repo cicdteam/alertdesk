@@ -210,22 +210,13 @@ func TestListAlertsDeployment(t *testing.T) {
 	}
 }
 
-func TestListAlertsDefaultWindow(t *testing.T) {
+// Without a time parameter the feed is every alert, however long ago it ended.
+func TestListAlertsNoWindow(t *testing.T) {
 	r := &readerFake{}
-	before := time.Now()
 	serve(t, r, "GET", "/api/v1/alerts")
-	after := time.Now()
-	if lo, hi := before.Add(-24*time.Hour), after.Add(-24*time.Hour); r.filter.From.Before(lo) || r.filter.From.After(hi) {
-		t.Errorf("From = %v, want between %v and %v", r.filter.From, lo, hi)
-	}
-	// To stays open: a firing alert that starts ahead of the clock is listed.
-	if !r.filter.To.IsZero() {
-		t.Errorf("To = %v, want zero", r.filter.To)
-	}
-	// An explicit started window disables the default.
-	serve(t, r, "GET", "/api/v1/alerts?started_from=2026-01-01T00:00:00Z")
-	if !r.filter.From.IsZero() || !r.filter.To.IsZero() {
-		t.Errorf("From/To = %v/%v, want zero", r.filter.From, r.filter.To)
+	want := store.Filter{KnownSeverities: []string{"critical", "warning", "info"}, HideSilenced: true}
+	if diff := cmp.Diff(want, r.filter); diff != "" {
+		t.Errorf("filter mismatch (-want +got):\n%s", diff)
 	}
 }
 

@@ -4,7 +4,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CopyLink, ShareButton } from '../components/ShareButton';
-import { feedUrl, ranges, type FeedFilters, type Range } from '../lib/feedUrl';
+import { feedUrl, ranges, type FeedFilters } from '../lib/feedUrl';
 import { formatDuration, formatTime } from '../lib/format';
 import { filterParts, partText, shareFeedText, shareFeedUrl, startedText } from '../lib/share';
 
@@ -127,10 +127,10 @@ export function FilterBar({
         <label>
           {t('feed.range')}{' '}
           <select
-            value={fixed ? '' : (f.range ?? '24h')}
+            value={fixed ? 'window' : (f.range ?? '')}
             onChange={(e) =>
               set({
-                range: e.target.value as Range,
+                range: (e.target.value || undefined) as FeedFilters['range'],
                 from: undefined,
                 to: undefined,
                 started_from: undefined,
@@ -139,17 +139,17 @@ export function FilterBar({
             }
           >
             {fixed && (
-              <option value="">
+              <option value="window">
                 {[
-                  f.from || f.to
-                    ? t('feed.window', { from: f.from ? formatTime(f.from) : '', to: f.to ? formatTime(f.to) : '' })
-                    : f.range && formatDuration(ranges[f.range]), // a range kept beside a start window
+                  (f.from || f.to) &&
+                    t('feed.window', { from: f.from ? formatTime(f.from) : '', to: f.to ? formatTime(f.to) : '' }),
                   started,
                 ]
                   .filter(Boolean)
                   .join(', ')}
               </option>
             )}
+            <option value="">{t('feed.all')}</option>
             {Object.entries(ranges).map(([r, ms]) => (
               <option key={r} value={r}>
                 {formatDuration(ms)}

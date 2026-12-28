@@ -179,7 +179,7 @@ func internalError(w http.ResponseWriter, r *http.Request, err error) {
 
 func listAlerts(cfg *config.Config, rd Reader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f, msg := parseFilter(r, time.Now())
+		f, msg := parseFilter(r)
 		if msg != "" {
 			writeError(w, http.StatusBadRequest, msg)
 			return
@@ -240,11 +240,9 @@ func writePage(w http.ResponseWriter, page store.Page) error {
 }
 
 // parseFilter builds the filter from the query; msg is non-empty on bad input.
-// With no time parameter at all the active window starts 24 hours before now
-// and stays open at the end, so a firing alert that starts ahead of the
-// clock is still listed. If only one of from/to is given the other bound
-// stays open (zero).
-func parseFilter(r *http.Request, now time.Time) (f store.Filter, msg string) {
+// A time parameter not given leaves its bound open (zero): with none at all
+// every alert is listed.
+func parseFilter(r *http.Request) (f store.Filter, msg string) {
 	q := r.URL.Query()
 	f = store.Filter{
 		Source: q.Get("source"), Cluster: q.Get("cluster"), Alertname: q.Get("alertname"), App: q.Get("app"),
@@ -268,9 +266,6 @@ func parseFilter(r *http.Request, now time.Time) (f store.Filter, msg string) {
 			return f, "invalid limit"
 		}
 		f.Limit = n
-	}
-	if f.From.IsZero() && f.To.IsZero() && f.StartedFrom.IsZero() && f.StartedTo.IsZero() {
-		f.From = now.Add(-24 * time.Hour)
 	}
 	return f, ""
 }

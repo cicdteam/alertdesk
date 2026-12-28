@@ -10,7 +10,7 @@ import { SeverityBadge } from '../components/Badges';
 import { Freshness, LoadFailed } from '../components/Freshness';
 import { SilenceButton } from '../components/SilenceButton';
 import { appName } from '../lib/feed';
-import { feedUrl } from '../lib/feedUrl';
+import { feedUrl, ranges } from '../lib/feedUrl';
 import { formatTime, since } from '../lib/format';
 import { hintParts, hintTitle } from '../lib/hint';
 import { useKept, useKeptScroll } from '../lib/useKept';
@@ -413,6 +413,7 @@ export function Dashboard() {
   const order = settings.severity_order;
   const resolved = nonZero(data.resolved_12h, order);
   const at = new Date(data.now);
+  const resolvedFrom = new Date(at.getTime() - ranges['12h']).toISOString();
   const tiled = new Set(data.clusters.map((c) => c.name));
   // The same app may be noisy in two clusters: then each row names its own.
   const manyClusters = new Set(data.noisy_24h.map((n) => n.cluster)).size > 1;
@@ -477,9 +478,10 @@ export function Dashboard() {
           {resolved.map((b, i) => (
             <Fragment key={b}>
               {i > 0 && ', '}
-              {/* data-count is the number of alerts the link leads to, read by e2e/crawl.spec.ts. */}
+              {/* data-count is the number of alerts the link leads to, read by e2e/crawl.spec.ts:
+                  counted by their end, while a range selects by the start. */}
               <Link
-                to={feedUrl({ status: 'resolved', range: '12h', severity: [b] })}
+                to={feedUrl({ status: 'resolved', from: resolvedFrom, severity: [b] })}
                 data-count={data.resolved_12h[b]}
               >
                 {`${data.resolved_12h[b]} ${b}`}
