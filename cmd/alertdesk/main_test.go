@@ -8,7 +8,10 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/prometheus/client_golang/prometheus"
@@ -71,4 +74,31 @@ func TestLeadTermMigratesFirst(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A job that returns by itself, as the poller does once it reaches no source,
+// ends the whole term: the lock is given up only after every other job stopped.
+func TestLeadTermEndsWhole(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gauge := prometheus.NewGauge(prometheus.GaugeOpts{Name: "leader"})
+		var stopped atomic.Int32
+		sibling := func(ctx context.Context) {
+			<-ctx.Done()
+			time.Sleep(time.Second) // what it does last still counts as leading
+			if testutil.ToFloat64(gauge) != 1 {
+				t.Error("leader gauge = 0 while a job still runs, want 1")
+			}
+			stopped.Add(1)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		defer cancel()
+		begin := time.Now()
+		leadTerm(ctx, gauge, func(context.Context) error { return nil }, sibling, func(context.Context) {}, sibling)
+		if took := time.Since(begin); took != time.Second || stopped.Load() != 2 {
+			t.Errorf("leadTerm() returned after %v with %d of 2 other jobs stopped, want 1s and both", took, stopped.Load())
+		}
+		if v := testutil.ToFloat64(gauge); v != 0 {
+			t.Errorf("leader gauge after the term = %v, want 0", v)
+		}
+	})
 }

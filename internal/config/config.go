@@ -250,6 +250,26 @@ func (c *Config) Cluster(name string) (Cluster, bool) {
 	return Cluster{}, false
 }
 
+// ClusterNames lists every cluster the config names, each once: those of
+// clusters, then those that only a source names.
+func (c *Config) ClusterNames() []string {
+	var names []string
+	add := func(name string) {
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for i := range c.Clusters {
+		add(c.Clusters[i].Name)
+	}
+	for i := range c.Sources {
+		for _, name := range c.Sources[i].ClusterNames() {
+			add(name)
+		}
+	}
+	return names
+}
+
 // ExcludedNamespaces are the namespaces of the named cluster that alertdesk must
 // not read. What was stored under a name the config no longer has, as before a
 // rename, may be of any cluster: for such a name they are those of all. A
@@ -258,10 +278,8 @@ func (c *Config) ExcludedNamespaces(cluster string) []string {
 	if cl, ok := c.Cluster(cluster); ok {
 		return cl.ExcludeNamespaces
 	}
-	for i := range c.Sources {
-		if slices.Contains(c.Sources[i].ClusterNames(), cluster) {
-			return nil
-		}
+	if slices.Contains(c.ClusterNames(), cluster) {
+		return nil
 	}
 	var all []string
 	for _, cl := range c.Clusters {
